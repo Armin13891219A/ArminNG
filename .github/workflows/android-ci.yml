@@ -20,6 +20,10 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: android-actions/setup-android@v3
+      - name: Fetch libv2ray.aar
+        run: |
+          mkdir -p app/libs
+          curl -L -o app/libs/libv2ray.aar https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.4/libv2ray.aar
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
       - name: Build debug APK
