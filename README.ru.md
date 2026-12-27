@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
-[🚀](#install) • [💡](#features) • [📸](#screenshots) • [🛠️](#build-from-source) • [❓](#faq)
+[🚀](#install) • [💡](#features) • [🛠️](#build-from-source) • [❓](#faq)
 
 [🇬🇧 English](README.md) • [🇮🇷 فارسی](README.fa.md) • **🇷🇺 Русский** • [🇨🇳 中文](README.zh-CN.md) • [🇸🇦 العربية](README.ar.md)
 
@@ -38,16 +38,6 @@
 - 🛠️ **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2**
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass, DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU, QS tile
 - 🗄️ Android Keystore encrypted storage, password-encrypted backup, sanitized bug reports
-
-<a id="screenshots"></a>
-## 📸 Скриншоты
-
-| 🏠 Подключено | 🌍 Конфигурации | 📥 Подписка | 🛡️ Защита |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home-connected.png" width="200"> | <img src="docs/screenshots/configs.png" width="200"> | <img src="docs/screenshots/subscription.png" width="200"> | <img src="docs/screenshots/settings.png" width="200"> |
-
-> 📸 Мокапы интерфейса на основе текущего UI и темы 1.1.8 — честно помечены как мокапы, а не снимки с устройства.
-
 
 <a id="install"></a>
 ## 🚀 Установка

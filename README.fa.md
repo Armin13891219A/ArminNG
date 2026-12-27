@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
-[🚀 شروع سریع](#install) • [💡 قابلیت‌ها](#features) • [📸 اسکرین‌شات](#screenshots) • [🛠️ بیلد](#build-from-source) • [❓ پرسش‌ها](#faq)
+[🚀 شروع سریع](#install) • [💡 قابلیت‌ها](#features) • [🛠️ بیلد](#build-from-source) • [❓ پرسش‌ها](#faq)
 
 [🇬🇧 English](README.md) • **🇮🇷 فارسی** • [🇷🇺 Русский](README.ru.md) • [🇨🇳 中文](README.zh-CN.md) • [🇸🇦 العربية](README.ar.md)
 
@@ -74,16 +74,6 @@
 - 🗄️ ذخیره‌سازی رمزنگاری‌شده با Android Keystore ‏(`AES-256-GCM`)
 - 💾 بکاپ/بازیابی رمزدار (`PBKDF2WithHmacSHA256` + `AES-256-GCM`)
 - 🧹 گزارش باگ پاک‌سازی‌شده — بدون افشای کانفیگ و سکرت
-
-<a id="screenshots"></a>
-## 📸 اسکرین‌شات‌ها
-
-| 🏠 متصل | 🌍 کانفیگ‌ها | 📥 ساب | 🛡️ محافظت |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home-connected.png" width="200"> | <img src="docs/screenshots/configs.png" width="200"> | <img src="docs/screenshots/subscription.png" width="200"> | <img src="docs/screenshots/settings.png" width="200"> |
-
-> 📸 موکاپ رابط کاربری بر اساس UI و تم فعلی 1.1.8 — صادقانه برچسب موکاپ خورده‌اند و اسکرین‌شات واقعی دستگاه نیستند.
-
 
 <a id="install"></a>
 ## 🚀 شروع سریع / نصب

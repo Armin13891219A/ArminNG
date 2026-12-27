@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
-[🚀 Quick Start](#install) • [💡 Features](#features) • [📸 Screenshots](#screenshots) • [🛠️ Build](#build-from-source) • [❓ FAQ](#faq)
+[🚀 Quick Start](#install) • [💡 Features](#features) • [🛠️ Build](#build-from-source) • [❓ FAQ](#faq)
 
 **🇬🇧 English** • [🇮🇷 فارسی](README.fa.md) • [🇷🇺 Русский](README.ru.md) • [🇨🇳 中文](README.zh-CN.md) • [🇸🇦 العربية](README.ar.md)
 
@@ -73,15 +73,6 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 - 🗄️ Android Keystore encrypted storage (`AES-256-GCM`)
 - 💾 Password-encrypted backup/restore (`PBKDF2WithHmacSHA256` + `AES-256-GCM`)
 - 🧹 Sanitized bug reports — no configs or secrets leak
-
-## 📸 Screenshots
-
-| 🏠 Connected | 🌍 Configs | 📥 Subscription | 🛡️ Protection |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home-connected.png" width="200"> | <img src="docs/screenshots/configs.png" width="200"> | <img src="docs/screenshots/subscription.png" width="200"> | <img src="docs/screenshots/settings.png" width="200"> |
-
-> 📸 UI mockups based on the current 1.1.8 interface and theme — labeled as mockups, not device captures.
-
 
 <a id="install"></a>
 ## 🚀 Quick Start / Install

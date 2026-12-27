@@ -10,7 +10,7 @@
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
-[🚀](#install) • [💡](#features) • [📸](#screenshots) • [🛠️](#build-from-source) • [❓](#faq)
+[🚀](#install) • [💡](#features) • [🛠️](#build-from-source) • [❓](#faq)
 
 [🇬🇧 English](README.md) • [🇮🇷 فارسی](README.fa.md) • [🇷🇺 Русский](README.ru.md) • **🇨🇳 中文** • [🇸🇦 العربية](README.ar.md)
 
@@ -38,16 +38,6 @@
 - 🛠️ **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2**
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass, DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU, QS tile
 - 🗄️ Android Keystore encrypted storage, password-encrypted backup, sanitized bug reports
-
-<a id="screenshots"></a>
-## 📸 截图
-
-| 🏠 已连接 | 🌍 配置 | 📥 订阅 | 🛡️ 保护 |
-|:---:|:---:|:---:|:---:|
-| <img src="docs/screenshots/home-connected.png" width="200"> | <img src="docs/screenshots/configs.png" width="200"> | <img src="docs/screenshots/subscription.png" width="200"> | <img src="docs/screenshots/settings.png" width="200"> |
-
-> 📸 基于当前 1.1.8 界面与主题的 UI 模型图 — 已诚实标注为模型图，并非真机截图。
-
 
 <a id="install"></a>
 ## 🚀 安装
