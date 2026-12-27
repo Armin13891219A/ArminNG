@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import app.subscanner.android.MainActivity
 import app.subscanner.android.R
+import app.subscanner.android.core.ConnectProbe
 import app.subscanner.android.core.LogLevel
 import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.VerifiedNode
@@ -58,6 +59,11 @@ class SubScannerVpnService : VpnService() {
     private var activeNode: VerifiedNode? = null
     private val failedKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val coreLock = Any()
+
+    // Bumped on every start/switch/stop so a stale readiness probe can
+    // never resurrect CONNECTED after the user disconnected or switched.
+    @Volatile
+    private var connectGeneration = 0
 
     override fun onCreate() {
         super.onCreate()
@@ -118,7 +124,7 @@ class SubScannerVpnService : VpnService() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundCompat(buildNotification(node, 0, 0L, 0L))
+                startForegroundCompat(buildNotification(node, 0, 0L, 0L, connecting = true))
                 scope.launch {
                     establishAndStart(node)
                 }
@@ -142,6 +148,7 @@ class SubScannerVpnService : VpnService() {
     }
 
     private suspend fun establishAndStart(node: VerifiedNode) {
+        val gen = ++connectGeneration
         try {
             failedKeys.clear()
             VpnManager.updateState {
@@ -249,13 +256,30 @@ class SubScannerVpnService : VpnService() {
                 return
             }
 
+            // Honest state: startLoop returning only means the core process
+            // is up; traffic flows seconds later. Stay CONNECTING until the
+            // first real probe through the tunnel succeeds.
+            updateNotification(effectiveNode, 0, 0L, 0L, connecting = true)
+            val readyMs = awaitTunnelReady(gen)
+            if (gen != connectGeneration) return
+            if (readyMs == null) {
+                VpnManager.logVpn("Tunnel did not become ready in time", LogLevel.ERR)
+                VpnManager.resetDisconnected("Tunnel did not become ready — try again or pick another config")
+                requestTileRefresh()
+                stopCore()
+                closeTun()
+                stopForeground(STOP_FOREGROUND_REMOVE)
+                stopSelf()
+                return
+            }
+
             activeNode = effectiveNode
             val now = System.currentTimeMillis()
             VpnManager.updateState {
                 it.copy(
                     status = VpnStatus.CONNECTED,
                     activeNode = effectiveNode,
-                    pingMs = effectiveNode.pingMs,
+                    pingMs = readyMs.toInt(),
                     isTestingPing = false,
                     rxBytes = 0L,
                     txBytes = 0L,
@@ -279,7 +303,7 @@ class SubScannerVpnService : VpnService() {
                 if (settings.enableLocalProxy) add("SOCKS/HTTP")
             }.joinToString("/")
             VpnManager.logVpn("VPN connected ($flags) -> ${effectiveNode.countryCode} ${effectiveNode.exitIp}", LogLevel.OK)
-            updateNotification(effectiveNode, effectiveNode.pingMs, 0L, 0L)
+            updateNotification(effectiveNode, readyMs.toInt(), 0L, 0L)
             startMonitorLoop()
         } catch (e: Exception) {
             val msg = e.message ?: e.javaClass.simpleName
@@ -334,6 +358,7 @@ class SubScannerVpnService : VpnService() {
             establishAndStart(next)
             return
         }
+        val gen = ++connectGeneration
         VpnManager.updateState {
             it.copy(
                 status = if (isFailover) VpnStatus.RECONNECTING else VpnStatus.CONNECTING,
@@ -343,12 +368,23 @@ class SubScannerVpnService : VpnService() {
         }
         requestTileRefresh()
         if (startXrayOnCurrentTun(next)) {
+            // Same honesty rule as initial connect: CONNECTING/RECONNECTING
+            // until the new node really carries traffic.
+            val readyMs = awaitTunnelReady(gen)
+            if (gen != connectGeneration) return
+            if (readyMs == null) {
+                VpnManager.logVpn("Switched tunnel did not become ready in time", LogLevel.ERR)
+                VpnManager.resetDisconnected("Tunnel did not become ready — try again or pick another config")
+                requestTileRefresh()
+                stopVpnAndSelf(keepError = true)
+                return
+            }
             activeNode = next
             VpnManager.updateState {
                 it.copy(
                     status = VpnStatus.CONNECTED,
                     activeNode = next,
-                    pingMs = next.pingMs,
+                    pingMs = readyMs.toInt(),
                     failoverCount = if (isFailover) it.failoverCount + 1 else it.failoverCount,
                     errorMessage = "",
                 )
@@ -357,11 +393,18 @@ class SubScannerVpnService : VpnService() {
             val tag = if (isFailover) "Auto-failover" else "VPN switched"
             VpnManager.logVpn("$tag -> ${next.countryCode} ${next.exitIp}", LogLevel.OK)
             val snap = VpnManager.state.value
-            updateNotification(next, next.pingMs, snap.rxBytesPerSec, snap.txBytesPerSec)
+            updateNotification(next, readyMs.toInt(), snap.rxBytesPerSec, snap.txBytesPerSec)
         } else {
             stopVpnAndSelf(keepError = true)
         }
     }
+
+    /** First successful through-tunnel probe delay, or null on timeout/cancel. */
+    private suspend fun awaitTunnelReady(gen: Int): Long? =
+        ConnectProbe.awaitReady(isCancelled = { gen != connectGeneration }) {
+            val ctrl = synchronized(coreLock) { controller } ?: return@awaitReady -1L
+            runCatching { ctrl.measureDelay(DELAY_PROBE_URL) }.getOrDefault(-1L)
+        }
 
     private fun startMonitorLoop() {
         monitorJob?.cancel()
@@ -409,7 +452,7 @@ class SubScannerVpnService : VpnService() {
 
                     // Periodic health check & Auto-Failover
                     val failoverEnabled = ScanManager.state.value.settings.autoFailover
-                    if (failoverEnabled && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null && curNode.details.protocol != "firefox") {
+                    if (failoverEnabled && VpnManager.state.value.status == VpnStatus.CONNECTED && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null && curNode.details.protocol != "firefox") {
                         val delayMs = runCatching { ctrl.measureDelay(DELAY_PROBE_URL) }.getOrDefault(-1L)
                         if (delayMs > 0L) {
                             consecutiveFails = 0
@@ -456,6 +499,7 @@ class SubScannerVpnService : VpnService() {
     }
 
     private fun stopVpnAndSelf(keepError: Boolean = false) {
+        connectGeneration++
         val wasFirefox = activeNode?.details?.protocol == "firefox"
         monitorJob?.cancel()
         monitorJob = null
@@ -530,12 +574,12 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
-    private fun updateNotification(node: VerifiedNode, pingMs: Int, rxBps: Long, txBps: Long) {
+    private fun updateNotification(node: VerifiedNode, pingMs: Int, rxBps: Long, txBps: Long, connecting: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
-        nm.notify(NOTIF_ID, buildNotification(node, pingMs, rxBps, txBps))
+        nm.notify(NOTIF_ID, buildNotification(node, pingMs, rxBps, txBps, connecting))
     }
 
-    private fun buildNotification(node: VerifiedNode, pingMs: Int, rxBps: Long, txBps: Long): Notification {
+    private fun buildNotification(node: VerifiedNode, pingMs: Int, rxBps: Long, txBps: Long, connecting: Boolean = false): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -556,7 +600,7 @@ class SubScannerVpnService : VpnService() {
         )
         val label = SubParser.extractRemark(node.rawConfig).ifBlank { node.exitIp }.take(28)
         val title = "${node.countryCode} · $label" + if (pingMs > 0) " (${pingMs}ms)" else ""
-        val speedText = "↓ ${formatRate(rxBps)}  ↑ ${formatRate(txBps)}"
+        val speedText = if (connecting) "Connecting…" else "↓ ${formatRate(rxBps)}  ↑ ${formatRate(txBps)}"
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_scan)

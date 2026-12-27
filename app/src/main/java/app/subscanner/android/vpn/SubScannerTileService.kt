@@ -83,7 +83,8 @@ class SubScannerTileService : TileService() {
                 }
             }
             VpnStatus.CONNECTING, VpnStatus.RECONNECTING -> {
-                tile.state = Tile.STATE_ACTIVE
+                // Not active until the tunnel really carries traffic.
+                tile.state = Tile.STATE_INACTIVE
                 tile.label = "ArminNg"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     tile.subtitle = if (st.status == VpnStatus.RECONNECTING) "Switching…" else "Connecting…"

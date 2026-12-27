@@ -1,5 +1,6 @@
 package app.subscanner.android
 
+import app.subscanner.android.core.ConnectProbe
 import app.subscanner.android.core.ImportedTextSource
 import app.subscanner.android.core.NodeDetails
 import app.subscanner.android.core.ParsedNode
@@ -16,6 +17,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import java.io.File
 import java.util.Base64
@@ -1208,5 +1210,50 @@ class CoreTests {
         )
         assertEquals("اسم دلخواه", state.importedFiles[0].displayName)
         assertEquals("اسم دلخواه", state.sourceTagsByNodeKey()[node.details.dedupKey()])
+    }
+
+    @Test
+    fun connectProbeWaitsForFirstRealSuccess() = runBlocking {
+        var attempts = 0
+        var clock = 0L
+        val ready = ConnectProbe.awaitReady(
+            timeoutMs = 20_000L,
+            retryDelayMs = 1L,
+            nowMs = { clock },
+        ) {
+            attempts++
+            clock += 3_000L
+            if (attempts < 3) -1L else 123L
+        }
+        assertEquals(123L, ready)
+        assertEquals(3, attempts)
+    }
+
+    @Test
+    fun connectProbeTimesOutHonestly() = runBlocking {
+        var clock = 0L
+        val ready = ConnectProbe.awaitReady(
+            timeoutMs = 5_000L,
+            retryDelayMs = 1L,
+            nowMs = { clock },
+        ) {
+            clock += 3_000L
+            -1L
+        }
+        assertNull(ready)
+    }
+
+    @Test
+    fun connectProbeStopsWhenCancelled() = runBlocking {
+        var cancelled = false
+        val ready = ConnectProbe.awaitReady(
+            timeoutMs = 60_000L,
+            retryDelayMs = 1L,
+            isCancelled = { cancelled },
+        ) {
+            cancelled = true
+            -1L
+        }
+        assertNull(ready)
     }
 }
