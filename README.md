@@ -8,7 +8,7 @@
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#-نصب)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#-معماری)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Release](https://img.shields.io/badge/release-1.1.4-success)](#-نصب)
+[![Release](https://img.shields.io/badge/release-1.1.5-success)](#-نصب)
 
 **فارسی 🇮🇷 | [English](#-english)**
 
@@ -21,7 +21,7 @@
 **ArminNg** یک اپ اندرویدی برای پیدا کردن، آزمودن و وصل شدن به کانفیگ‌های VPN است 🔍📡
 اپ اول کانفیگ‌ها را با یک پیش‌بررسی سریع TCP غربال می‌کند، بعد هر کاندید را واقعاً با موتور **Xray-core** تست می‌کند تا IP خروجی و کشورش مشخص شود 🌍✅ و در نهایت با همان نودِ تأییدشده وصل می‌شود 🔐
 
-> 📌 نسخه منتشرشده فعلی **1.1.4** (versionCode 27) است.
+> 📌 نسخه منتشرشده فعلی **1.1.5** (versionCode 28) است.
 > نام نمایشی برنامه **ArminNg** است؛ `applicationId` برای حفظ امکان آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` باقی مانده است.
 
 ## ✨ قابلیت‌ها
@@ -178,7 +178,7 @@ app/src/main/java/app/subscanner/android/
 **ArminNg** is an Android app for finding, testing, and connecting to VPN configs 🔍📡
 It first screens configs with a fast TCP pre-check, then really tests each candidate through **Xray-core** to learn its exit IP and country 🌍✅, and finally connects with the verified node 🔐
 
-> 📌 Current released version: **1.1.4** (versionCode 27).
+> 📌 Current released version: **1.1.5** (versionCode 28).
 > The display name is **ArminNg**; `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
 
 ### ✨ Features

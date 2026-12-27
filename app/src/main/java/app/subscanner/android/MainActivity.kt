@@ -282,7 +282,7 @@ private fun SubScannerRoot(
 
     // Keep open bottom sheet synced with live scan results
     val activeSheetGroup = selectedCountry?.let { opened ->
-        state.countries.firstOrNull { it.code == opened.code }
+        state.mergedCountries().firstOrNull { it.code == opened.code } ?: opened
     }
 
     Box(
@@ -522,6 +522,11 @@ private fun SubScannerRoot(
                                 importTxtLauncher.launch(arrayOf("text/plain", "text/*", "application/octet-stream"))
                             },
                             onRemoveImportedFile = ScanManager::removeImportedFile,
+                            onProbeImportedFile = { id ->
+                                ScanManager.probeImportedFileConfigs(id) { ok, total ->
+                                    Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             onScanNow = {
                                 if (!state.isRunning) ScanManager.startScan(context)
                             },
@@ -614,6 +619,7 @@ private fun SubScannerRoot(
             ?.takeIf { vpnState.status == VpnStatus.CONNECTED || vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING }
         CountryDetailSheet(
             group = activeSheetGroup,
+            sourceTags = state.sourceTagsByNodeKey(),
             pinnedIds = pinnedIds,
             activeNodeKey = activeKey,
             onDismiss = { selectedCountry = null },

@@ -279,8 +279,9 @@ private fun VpnCockpitView(
         isConnected || isBusy || state.countries.isNotEmpty() || state.pinnedNodes.isNotEmpty()
     }
 
-    val fastestScanned = remember(state.countries) {
-        state.countries.flatMap { it.items }.minByOrNull { it.rankMs }
+    // Sub/txt configs compete here too, merged by country like the rest.
+    val fastestScanned = remember(state) {
+        state.mergedCountries().flatMap { it.items }.minByOrNull { it.rankMs }
     }
     val previewNode = vpnState.activeNode
         ?: fastestScanned
@@ -837,8 +838,9 @@ private fun ScannerCockpitView(
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
-    val fastestGroup = remember(state.countries) {
-        state.countries.minByOrNull { it.bestPingMs }
+    val mergedCountries = remember(state) { state.mergedCountries() }
+    val fastestGroup = remember(mergedCountries) {
+        mergedCountries.minByOrNull { it.bestPingMs }
     }
 
     LazyColumn(
@@ -1026,7 +1028,7 @@ private fun ScannerCockpitView(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
-                if (state.countries.isNotEmpty()) {
+                if (mergedCountries.isNotEmpty()) {
                     Text(
                         text = s.seeAll,
                         fontFamily = VazirmatnFontFamily,
@@ -1042,7 +1044,7 @@ private fun ScannerCockpitView(
             }
         }
 
-        if (state.countries.isEmpty()) {
+        if (mergedCountries.isEmpty()) {
             item {
                 MinimalEmptyState(
                     title = s.emptyCountriesTitle,
@@ -1050,7 +1052,7 @@ private fun ScannerCockpitView(
                 )
             }
         } else {
-            items(state.countries.take(6), key = { it.code }) { group ->
+            items(mergedCountries.take(6), key = { it.code }) { group ->
                 CountryRowCard(
                     group = group,
                     isTop = group.code == fastestGroup?.code,

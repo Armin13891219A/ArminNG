@@ -649,7 +649,28 @@ object ScanManager {
             onFinished?.invoke(0, 0)
             return
         }
-        val parseable = target.cachedConfigs.mapNotNull { raw ->
+        probeSourceConfigs(id, target.cachedConfigs, target.name, onFinished)
+    }
+
+    /** Ping an imported .txt source's configs, same as a private sub. */
+    fun probeImportedFileConfigs(
+        id: String,
+        onFinished: ((okCount: Int, totalCount: Int) -> Unit)? = null,
+    ) {
+        val target = _state.value.importedFiles.firstOrNull { it.id == id } ?: run {
+            onFinished?.invoke(0, 0)
+            return
+        }
+        probeSourceConfigs(id, target.cachedConfigs, target.fileName, onFinished)
+    }
+
+    private fun probeSourceConfigs(
+        id: String,
+        configs: List<String>,
+        displayName: String,
+        onFinished: ((okCount: Int, totalCount: Int) -> Unit)? = null,
+    ) {
+        val parseable = configs.mapNotNull { raw ->
             val d = SubParser.parseConfig(raw) ?: return@mapNotNull null
             ParsedNode(rawConfig = raw, details = d)
         }
@@ -658,7 +679,7 @@ object ScanManager {
             return
         }
         _state.update { it.copy(probingSubIds = it.probingSubIds + id) }
-        appendLog("Testing ${parseable.size} configs in private sub ${target.name}…", LogLevel.INFO)
+        appendLog("Testing ${parseable.size} configs in source $displayName…", LogLevel.INFO)
         scope.launch(Dispatchers.IO) {
             val found = ConcurrentHashMap<String, VerifiedNode>()
             val timeoutSec = maxOf(_state.value.settings.timeoutSec, 6)
@@ -683,9 +704,9 @@ object ScanManager {
                         },
                     )
                 }
-                appendLog("Private sub scan complete: ${found.size}/${parseable.size} reachable (${target.name})", LogLevel.OK)
+                appendLog("Source scan complete: ${found.size}/${parseable.size} reachable ($displayName)", LogLevel.OK)
             } catch (e: Exception) {
-                appendLog("Private sub scan error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
+                appendLog("Source scan error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
             } finally {
                 _state.update { it.copy(probingSubIds = it.probingSubIds - id) }
             }
@@ -837,6 +858,7 @@ object ScanManager {
                     filePath = target.absolutePath,
                     configCount = extracted.size,
                     addedAt = logTimeFmt.format(Date()),
+                    cachedConfigs = extracted.take(500),
                 )
             }.getOrNull()
 
@@ -845,6 +867,9 @@ object ScanManager {
                 saveImportedFiles(next)
                 _state.update { it.copy(importedFiles = next) }
                 appendLog("Imported ${imported.configCount} configs from ${imported.fileName}", LogLevel.OK)
+                // A txt import is a local sub: ping its configs right away,
+                // exactly like a freshly pasted personal sub.
+                probeImportedFileConfigs(imported.id)
             } else {
                 appendLog("Skipped file: no supported configs found", LogLevel.WARN)
             }
@@ -857,7 +882,13 @@ object ScanManager {
         val target = current.firstOrNull { it.id == id } ?: return
         val next = current.filterNot { it.id == id }
         saveImportedFiles(next)
-        _state.update { it.copy(importedFiles = next) }
+        _state.update {
+            it.copy(
+                importedFiles = next,
+                probingSubIds = it.probingSubIds - id,
+                privateSubNodeResults = it.privateSubNodeResults - id,
+            )
+        }
         importedDir?.let { dir ->
             scope.launch(Dispatchers.IO) {
                 runCatching {
@@ -897,6 +928,9 @@ object ScanManager {
                         filePath = f.absolutePath,
                         configCount = obj.optInt("configCount", 0),
                         addedAt = obj.optString("addedAt", ""),
+                        cachedConfigs = runCatching {
+                            SubParser.extractConfigLines(f.readText(Charsets.UTF_8)).take(500)
+                        }.getOrDefault(emptyList()),
                     ),
                 )
             }
@@ -1025,6 +1059,9 @@ object ScanManager {
         _state.value.privateSubs
             .filter { it.cachedConfigs.isNotEmpty() }
             .forEach { probePrivateSubConfigs(it.id) }
+        _state.value.importedFiles
+            .filter { it.cachedConfigs.isNotEmpty() }
+            .forEach { probeImportedFileConfigs(it.id) }
     }
 
     fun startScan(context: Context, preserveExistingResults: Boolean = false) {

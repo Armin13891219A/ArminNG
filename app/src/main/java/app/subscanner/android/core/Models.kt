@@ -225,6 +225,12 @@ data class ImportedTextSource(
     val filePath: String,
     val configCount: Int,
     val addedAt: String,
+    /**
+     * Configs read from the imported .txt file (the file on disk stays the
+     * source of truth; this is loaded from it). Lets a txt import behave
+     * exactly like a pasted/private sub: merged into country lists with a tag, ping on entry.
+     */
+    val cachedConfigs: List<String> = emptyList(),
 )
 
 data class PrivateSub(
@@ -276,6 +282,57 @@ data class ScanUiState(
     val lastUpdatedAt: String = "",
     val settings: ScanSettings = ScanSettings(),
 ) {
+    /**
+     * Node key -> owning source name (personal sub / imported .txt).
+     * Sub configs live in the normal country lists like every other
+     * config, carrying this tag so their origin stays visible
+     * (Armin, 2026-12-27 — no expandable section under the sub card).
+     */
+    fun sourceTagsByNodeKey(): Map<String, String> {
+        val tags = LinkedHashMap<String, String>()
+        for (sub in privateSubs) {
+            val label = sub.name.ifBlank { sub.url }
+            for (key in privateSubNodeResults[sub.id].orEmpty().keys) {
+                if (key !in tags) tags[key] = label
+            }
+        }
+        for (file in importedFiles) {
+            for (key in privateSubNodeResults[file.id].orEmpty().keys) {
+                if (key !in tags) tags[key] = file.fileName
+            }
+        }
+        return tags
+    }
+
+    /**
+     * Scan country groups with verified personal-sub / txt configs merged
+     * in by country, deduplicated by node key and sorted like the rest.
+     */
+    fun mergedCountries(): List<CountryGroup> {
+        val byKey = LinkedHashMap<String, VerifiedNode>()
+        for (group in countries) {
+            for (node in group.items) byKey.putIfAbsent(node.details.dedupKey(), node)
+        }
+        val sourceIds = privateSubs.map { it.id } + importedFiles.map { it.id }
+        for (id in sourceIds) {
+            for (node in privateSubNodeResults[id].orEmpty().values) {
+                if (node.pingMs > 0 && node.countryCode.isNotBlank()) {
+                    byKey.putIfAbsent(node.details.dedupKey(), node)
+                }
+            }
+        }
+        return byKey.values
+            .groupBy { it.countryCode }
+            .map { (code, items) ->
+                CountryGroup(
+                    code = code,
+                    country = items.first().country.ifBlank { code },
+                    items = items.sortedBy { it.pingMs },
+                )
+            }
+            .sortedBy { it.bestPingMs }
+    }
+
     val workingCount: Int get() = countries.sumOf { it.count }
     val countryCount: Int get() = countries.size
     val bestPingMs: Int get() = countries.minOfOrNull { it.bestPingMs } ?: 0

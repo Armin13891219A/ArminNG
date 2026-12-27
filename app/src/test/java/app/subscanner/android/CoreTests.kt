@@ -1,6 +1,10 @@
 package app.subscanner.android
 
+import app.subscanner.android.core.ImportedTextSource
+import app.subscanner.android.core.NodeDetails
 import app.subscanner.android.core.ParsedNode
+import app.subscanner.android.core.PrivateSub
+import app.subscanner.android.core.ScanUiState
 import app.subscanner.android.core.ResultsExporter
 import app.subscanner.android.core.SubFetcher
 import app.subscanner.android.core.SubParser
@@ -1126,6 +1130,46 @@ class CoreTests {
         assertTrue(threw)
         fx.throwIfApiError(JSONObject().put("ok", true))
     }
+
+    @Test
+    fun subAndTxtConfigsMergeIntoCountryListsWithSourceTags() {
+        fun node(host: String, ping: Int, cc: String, country: String) = VerifiedNode(
+            rawConfig = "vless://u@$host:443#x",
+            details = NodeDetails(protocol = "vless", host = host, port = 443, uuid = "u-$host"),
+            pingMs = ping,
+            exitIp = host,
+            country = country,
+            countryCode = cc,
+        )
+        val scanDe = node("scan.example", 120, "DE", "Germany")
+        val subDe = node("sub.example", 80, "DE", "Germany")
+        val subNl = node("sub2.example", 60, "NL", "Netherlands")
+        val txtDe = node("txt.example", 200, "DE", "Germany")
+        val dupOfScan = node("scan.example", 90, "DE", "Germany")
+        val state = ScanUiState(
+            countries = listOf(app.subscanner.android.core.CountryGroup("DE", "Germany", listOf(scanDe))),
+            privateSubs = listOf(PrivateSub(id = "s1", name = "MySub", url = "https://x/sub")),
+            importedFiles = listOf(
+                ImportedTextSource("f1", "mine.txt", "/tmp/mine.txt", 1, "", listOf(txtDe.rawConfig)),
+            ),
+            privateSubNodeResults = mapOf(
+                "s1" to mapOf(
+                    subDe.details.dedupKey() to subDe,
+                    subNl.details.dedupKey() to subNl,
+                    dupOfScan.details.dedupKey() to dupOfScan,
+                ),
+                "f1" to mapOf(txtDe.details.dedupKey() to txtDe),
+            ),
+        )
+        val merged = state.mergedCountries()
+        // NL (best 60) before DE (best 80); DE holds scan+sub+txt, deduped.
+        assertEquals(listOf("NL", "DE"), merged.map { it.code })
+        assertEquals(listOf(80, 120, 200), merged[1].items.map { it.pingMs })
+        val tags = state.sourceTagsByNodeKey()
+        assertEquals("MySub", tags[subDe.details.dedupKey()])
+        assertEquals("MySub", tags[scanDe.details.dedupKey()])
+        assertEquals("mine.txt", tags[txtDe.details.dedupKey()])
+        // txt source carries its configs like a sub.
+        assertEquals(listOf(txtDe.rawConfig), state.importedFiles[0].cachedConfigs)
+    }
 }
-
-
