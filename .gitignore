@@ -1,0 +1,35 @@
+# Android / Gradle build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+captures/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.ssdelta
+
+# Local machine configuration
+local.properties
+.gradle-user-home/
+
+# Signing secrets — NEVER commit!
+signing.properties
+keystore.properties
+*.jks
+*.keystore
+*.p12
+*.pfx
+*.key
+*.pem
+!app/src/main/assets/**/*.pem
+*.env
+.env.*
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
+*.log
