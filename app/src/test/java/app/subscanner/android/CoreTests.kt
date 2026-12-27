@@ -1172,4 +1172,41 @@ class CoreTests {
         // txt source carries its configs like a sub.
         assertEquals(listOf(txtDe.rawConfig), state.importedFiles[0].cachedConfigs)
     }
+
+    @Test
+    fun scanLinksMigrateToRenamableSubsAndTagsFollowCustomName() {
+        val existing = listOf(PrivateSub(id = "s0", name = "Mine", url = "https://x.example/sub"))
+        val links = listOf(
+            app.subscanner.android.core.DEFAULT_LINKS,
+            "https://x.example/sub", // already a sub: skipped
+            "https://github.com/owner/repo",
+            "https://y.example/list.txt#My%20List",
+            "not-a-url",
+            app.subscanner.android.core.DEFAULT_LINKS, // duplicate: skipped
+        ).joinToString("\n")
+        val migrated = app.subscanner.android.core.migrateScanLinksToSubs(links, existing)
+        assertEquals(3, migrated.size)
+        assertEquals("0xRadikal · ایران", migrated[0].name)
+        assertEquals("owner/repo", migrated[1].name)
+        assertEquals("My List", migrated[2].name)
+        assertTrue(migrated.all { it.nameCustomized })
+
+        // Renamed txt/pasted sub: tag shows the custom name, not the file.
+        val node = VerifiedNode(
+            rawConfig = "vless://u@h.example:443#x",
+            details = NodeDetails(protocol = "vless", host = "h.example", port = 443, uuid = "u"),
+            pingMs = 50, exitIp = "h.example", country = "Germany", countryCode = "DE",
+        )
+        val state = ScanUiState(
+            importedFiles = listOf(
+                ImportedTextSource(
+                    "f1", "mine.txt", "/tmp/mine.txt", 1, "", listOf(node.rawConfig),
+                    customName = "اسم دلخواه", origin = "paste",
+                ),
+            ),
+            privateSubNodeResults = mapOf("f1" to mapOf(node.details.dedupKey() to node)),
+        )
+        assertEquals("اسم دلخواه", state.importedFiles[0].displayName)
+        assertEquals("اسم دلخواه", state.sourceTagsByNodeKey()[node.details.dedupKey()])
+    }
 }

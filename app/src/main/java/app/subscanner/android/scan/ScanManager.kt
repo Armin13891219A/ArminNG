@@ -201,7 +201,15 @@ object ScanManager {
         val savedLinks = app.subscanner.android.core.migrateDefaultLinks(
             app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_LINKS, DEFAULT_LINKS),
         )
-        val privateSubs = loadPrivateSubs(p)
+        val loadedSubs = loadPrivateSubs(p)
+        // 1.1.7: scan links are gone; every legacy link (incl. the
+        // default) becomes a renamable sub row. Nothing is lost.
+        val migratedSubs = app.subscanner.android.core.migrateScanLinksToSubs(savedLinks, loadedSubs)
+        val privateSubs = loadedSubs + migratedSubs
+        if (migratedSubs.isNotEmpty()) {
+            savePrivateSubs(privateSubs)
+            app.subscanner.android.core.SecureStore.putString(p, KEY_LINKS, "")
+        }
         val imported = loadImportedFiles(p, impDir)
         val pinned = loadPinnedNodes(p)
         val cachedScan = lastScanFile?.let { ResultsExporter.loadLastScan(it) }
@@ -209,7 +217,7 @@ object ScanManager {
         _state.update {
             it.copy(
                 settings = settings,
-                linksText = savedLinks,
+                linksText = "",
                 privateSubs = privateSubs,
                 importedFiles = imported,
                 pinnedNodes = pinned,
@@ -537,9 +545,66 @@ object ScanManager {
 
     fun getExportsDir(): File? = exportsDir
 
-    fun updateLinks(text: String) {
-        prefs?.let { app.subscanner.android.core.SecureStore.putString(it, KEY_LINKS, text) }
-        _state.update { it.copy(linksText = text) }
+    /** Rename a sub to a custom name (Armin, 2026-12-27); persists and retags its configs. */
+    fun renamePrivateSub(id: String, newName: String) {
+        val clean = newName.trim().take(60)
+        if (clean.isEmpty()) return
+        val next = _state.value.privateSubs.map {
+            if (it.id == id) it.copy(name = clean, nameCustomized = true) else it
+        }
+        savePrivateSubs(next)
+        _state.update { it.copy(privateSubs = next) }
+    }
+
+    /** Rename a local sub (txt import / pasted configs); blank resets to the file name. */
+    fun renameImportedFile(id: String, newName: String) {
+        val clean = newName.trim().take(60)
+        val next = _state.value.importedFiles.map {
+            if (it.id == id) it.copy(customName = clean) else it
+        }
+        saveImportedFiles(next)
+        _state.update { it.copy(importedFiles = next) }
+    }
+
+    /**
+     * Pasted configs become a local sub (Armin, 2026-12-27: everything is
+     * added sub-style) — same storage/probe path as a .txt import.
+     */
+    fun addPastedConfigsAsSub(
+        name: String,
+        rawText: String,
+        onDone: ((ImportedTextSource?) -> Unit)? = null,
+    ) {
+        val extracted = SubParser.extractConfigLines(rawText)
+        val dir = importedDir
+        if (extracted.isEmpty() || dir == null) {
+            onDone?.invoke(null)
+            return
+        }
+        scope.launch(Dispatchers.IO) {
+            val created = runCatching {
+                val id = UUID.randomUUID().toString()
+                val target = File(dir, "$id.txt")
+                target.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
+                ImportedTextSource(
+                    id = id,
+                    fileName = name.trim().ifBlank { "Pasted configs" },
+                    filePath = target.absolutePath,
+                    configCount = extracted.size,
+                    addedAt = logTimeFmt.format(Date()),
+                    cachedConfigs = extracted.take(500),
+                    origin = "paste",
+                )
+            }.getOrNull()
+            if (created != null) {
+                val next = _state.value.importedFiles + created
+                saveImportedFiles(next)
+                _state.update { it.copy(importedFiles = next) }
+                appendLog("Pasted ${created.configCount} configs as sub ${created.displayName}", LogLevel.OK)
+                probeImportedFileConfigs(created.id)
+            }
+            withContext(Dispatchers.Main) { onDone?.invoke(created) }
+        }
     }
 
     fun addPrivateSub(
@@ -599,7 +664,7 @@ object ScanManager {
                         val ui = res.userInfo
                         val nextItem = if (res.error.isEmpty()) {
                             item.copy(
-                                name = if (item.name.isBlank() || item.name == shortUrl(item.url).take(28)) {
+                                name = if (!item.nameCustomized && (item.name.isBlank() || item.name == shortUrl(item.url).take(28))) {
                                     res.profileTitle?.takeIf { it.isNotBlank() } ?: item.name
                                 } else item.name,
                                 uploadBytes = ui?.uploadBytes ?: item.uploadBytes,
@@ -613,7 +678,7 @@ object ScanManager {
                             )
                         } else {
                             item.copy(
-                                name = if (item.name.isBlank() || item.name == shortUrl(item.url).take(28)) {
+                                name = if (!item.nameCustomized && (item.name.isBlank() || item.name == shortUrl(item.url).take(28))) {
                                     res.profileTitle?.takeIf { it.isNotBlank() } ?: item.name
                                 } else item.name,
                                 uploadBytes = ui?.uploadBytes ?: item.uploadBytes,
@@ -661,7 +726,7 @@ object ScanManager {
             onFinished?.invoke(0, 0)
             return
         }
-        probeSourceConfigs(id, target.cachedConfigs, target.fileName, onFinished)
+        probeSourceConfigs(id, target.cachedConfigs, target.displayName, onFinished)
     }
 
     private fun probeSourceConfigs(
@@ -755,6 +820,7 @@ object ScanManager {
                     lastRefreshedAt = o.optString("lastRefreshedAt", ""),
                     configCount = o.optInt("configCount", cfgs.size).coerceAtLeast(0),
                     cachedConfigs = cfgs,
+                    nameCustomized = o.optBoolean("nameCustomized", false),
                 ),
             )
         }
@@ -777,7 +843,8 @@ object ScanManager {
                     .put("expireEpochSec", item.expireEpochSec)
                     .put("lastRefreshedAt", item.lastRefreshedAt)
                     .put("configCount", item.configCount)
-                    .put("cachedConfigs", cfgsArr),
+                    .put("cachedConfigs", cfgsArr)
+                    .put("nameCustomized", item.nameCustomized),
             )
         }
         prefs?.let { app.subscanner.android.core.SecureStore.putString(it, KEY_PRIVATE_SUBS, arr.toString()) }
@@ -786,7 +853,7 @@ object ScanManager {
     fun buildBackupPayload(): app.subscanner.android.core.BackupManager.BackupPayload {
         val st = _state.value
         return app.subscanner.android.core.BackupManager.BackupPayload(
-            linksText = st.linksText,
+            linksText = "",
             privateSubs = st.privateSubs,
             pinnedNodes = st.pinnedNodes,
             settings = st.settings,
@@ -794,20 +861,22 @@ object ScanManager {
     }
 
     fun applyBackupPayload(payload: app.subscanner.android.core.BackupManager.BackupPayload) {
-        updateLinks(payload.linksText)
-        savePrivateSubs(payload.privateSubs)
+        // Old backups carry scan links; they become subs like at init.
+        val restoredSubs = payload.privateSubs +
+            app.subscanner.android.core.migrateScanLinksToSubs(payload.linksText, payload.privateSubs)
+        savePrivateSubs(restoredSubs)
         savePinnedNodes(payload.pinnedNodes)
         updateSettings { payload.settings }
         _state.update {
             it.copy(
-                linksText = payload.linksText,
-                privateSubs = payload.privateSubs,
+                linksText = "",
+                privateSubs = restoredSubs,
                 pinnedNodes = payload.pinnedNodes,
                 settings = payload.settings,
             )
         }
         appendLog(
-            "Backup restored: ${payload.pinnedNodes.size} pinned, ${payload.privateSubs.size} private subs",
+            "Backup restored: ${payload.pinnedNodes.size} pinned, ${restoredSubs.size} subs",
             LogLevel.OK,
         )
     }
@@ -931,6 +1000,8 @@ object ScanManager {
                         cachedConfigs = runCatching {
                             SubParser.extractConfigLines(f.readText(Charsets.UTF_8)).take(500)
                         }.getOrDefault(emptyList()),
+                        customName = obj.optString("customName", ""),
+                        origin = obj.optString("origin", "txt"),
                     ),
                 )
             }
@@ -947,7 +1018,9 @@ object ScanManager {
                     .put("fileName", item.fileName)
                     .put("filePath", item.filePath)
                     .put("configCount", item.configCount)
-                    .put("addedAt", item.addedAt),
+                    .put("addedAt", item.addedAt)
+                    .put("customName", item.customName)
+                    .put("origin", item.origin),
             )
         }
         prefs?.edit()?.putString(KEY_IMPORTED_FILES, arr.toString())?.apply()
@@ -1047,8 +1120,7 @@ object ScanManager {
     fun autoStartOnLaunch(context: Context) {
         init(context)
         if (autoStartedOnLaunch || _state.value.isRunning) return
-        val links = (_state.value.linksText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList() +
-            _state.value.privateSubs.map { it.url }).distinct()
+        val links = _state.value.privateSubs.map { it.url }.distinct()
         val localFiles = _state.value.importedFiles
         if (links.isEmpty() && localFiles.isEmpty()) return
         autoStartedOnLaunch = true
@@ -1056,9 +1128,18 @@ object ScanManager {
         startScan(context, preserveExistingResults = true)
         // Personal-sub configs get their ping measured on app entry too,
         // not only via the manual "ping all" button.
-        _state.value.privateSubs
-            .filter { it.cachedConfigs.isNotEmpty() }
-            .forEach { probePrivateSubConfigs(it.id) }
+        _state.value.privateSubs.forEach { sub ->
+            if (sub.cachedConfigs.isNotEmpty()) {
+                probePrivateSubConfigs(sub.id)
+            } else {
+                // Migrated/default sub never fetched yet: fetch, then ping.
+                refreshPrivateSub(sub.id) { refreshed ->
+                    if (refreshed != null && refreshed.cachedConfigs.isNotEmpty()) {
+                        probePrivateSubConfigs(sub.id)
+                    }
+                }
+            }
+        }
         _state.value.importedFiles
             .filter { it.cachedConfigs.isNotEmpty() }
             .forEach { probeImportedFileConfigs(it.id) }
@@ -1067,11 +1148,10 @@ object ScanManager {
     fun startScan(context: Context, preserveExistingResults: Boolean = false) {
         init(context)
         if (_state.value.isRunning) return
-        val links = (_state.value.linksText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList() +
-            _state.value.privateSubs.map { it.url }).distinct()
+        val links = _state.value.privateSubs.map { it.url }.distinct()
         val localFiles = _state.value.importedFiles
         if (links.isEmpty() && localFiles.isEmpty()) {
-            appendLog("Add at least one subscription link, GitHub repo URL, or .txt file.", LogLevel.WARN)
+            appendLog("Add at least one subscription or .txt file.", LogLevel.WARN)
             return
         }
         cancelRequested = false
@@ -1081,7 +1161,7 @@ object ScanManager {
             runScanLoop(context.applicationContext, links, localFiles, preserveExistingResults)
         }
         // Global scan (Armin, 2026-12-27): ONE scan covers everything —
-        // scan links + default sub + personal subs (in the loop above)
+        // every sub incl. the default (in the loop above)
         // and each sub/txt config's own ping (here), so tagged configs
         // in the country lists refresh together with the scan results.
         _state.value.privateSubs

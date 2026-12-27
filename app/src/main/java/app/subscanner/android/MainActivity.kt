@@ -436,12 +436,15 @@ private fun SubScannerRoot(
                                 Toast.makeText(context, s.pinRemovedToast, Toast.LENGTH_SHORT).show()
                             },
                             onPasteSingleConfig = {
+                                // Everything is added sub-style (Armin,
+                                // 2026-12-27): pasted configs become a
+                                // local sub, a pasted URL a subscription.
                                 val raw = ExportHelper.readClipboardText(context)
                                 val rawConfigs = app.subscanner.android.core.SubParser.extractConfigLines(raw)
                                 val nonConfigText = raw.lineSequence()
                                     .filterNot { line ->
-                                        val t = line.trim()
-                                        app.subscanner.android.core.SubParser.SUPPORTED_SCHEMES.any { t.startsWith(it, ignoreCase = true) }
+                                        val tx = line.trim()
+                                        app.subscanner.android.core.SubParser.SUPPORTED_SCHEMES.any { tx.startsWith(it, ignoreCase = true) }
                                     }
                                     .joinToString("\n")
                                 val subUrls = if (rawConfigs.isEmpty()) {
@@ -449,30 +452,24 @@ private fun SubScannerRoot(
                                 } else {
                                     app.subscanner.android.core.SubParser.extractSubscriptionUrls(nonConfigText)
                                 }
-                                var singleId: String? = null
-                                val added = if (rawConfigs.isNotEmpty()) {
-                                    ScanManager.addMultiplePinnedFromRawConfig(raw) { ok, total ->
-                                        if (total == 1) {
-                                            if (ok > 0) {
-                                                val probed = ScanManager.state.value.pinnedNodes.firstOrNull {
-                                                    it.id == singleId && it.lastPingMs > 0
-                                                }
-                                                val msg = if (probed != null) {
-                                                    s.pingTestedToast(probed.countryCode, probed.lastPingMs)
+                                if (rawConfigs.isNotEmpty()) {
+                                    val subName = if (isFa) "ساب چسبانده‌شده" else "Pasted configs"
+                                    ScanManager.addPastedConfigsAsSub(subName, raw) { created ->
+                                        if (created != null) {
+                                            Toast.makeText(
+                                                context,
+                                                if (isFa) {
+                                                    "ساب «${created.displayName}» اضافه شد (${created.configCount} کانفیگ) · ${s.probingPing}"
                                                 } else {
-                                                    s.scanPinnedDoneToast(ok, total)
-                                                }
-                                                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                                            } else {
-                                                Toast.makeText(context, s.pingUnreachable, Toast.LENGTH_SHORT).show()
-                                            }
+                                                    "Sub «${created.displayName}» added (${created.configCount} configs) · ${s.probingPing}"
+                                                },
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
                                         } else {
-                                            Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
+                                            Toast.makeText(context, s.pasteConfigInvalid, Toast.LENGTH_SHORT).show()
                                         }
                                     }
-                                } else emptyList()
-                                singleId = added.firstOrNull()?.id
-
+                                }
                                 if (subUrls.isNotEmpty()) {
                                     subUrls.forEach { subUrl ->
                                         ScanManager.addPrivateSub("", subUrl) { sub ->
@@ -491,33 +488,20 @@ private fun SubScannerRoot(
                                             }
                                         }
                                     }
-                                    if (added.isEmpty()) {
+                                    if (rawConfigs.isEmpty()) {
                                         Toast.makeText(
                                             context,
-                                            if (isFa) "در حال دریافت ${subUrls.size} ساب شخصی..." else "Importing ${subUrls.size} subscription(s)...",
+                                            if (isFa) "در حال دریافت ${subUrls.size} ساب..." else "Importing ${subUrls.size} subscription(s)...",
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     }
                                 }
-
-                                if (added.isEmpty() && subUrls.isEmpty()) {
+                                if (rawConfigs.isEmpty() && subUrls.isEmpty()) {
                                     Toast.makeText(context, s.pasteConfigInvalid, Toast.LENGTH_SHORT).show()
-                                } else if (added.size == 1 && subUrls.isEmpty()) {
-                                    val first = added.first()
-                                    Toast.makeText(
-                                        context,
-                                        "${s.pasteConfigSuccess(first.remark.ifBlank { first.exitIp })} · ${s.probingPing}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                } else if (added.size > 1) {
-                                    Toast.makeText(
-                                        context,
-                                        "${s.pasteMultipleSuccess(added.size)} · ${s.probingPing}",
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
                                 }
                             },
-                            onUpdateLinks = ScanManager::updateLinks,
+                            onRenamePrivateSub = ScanManager::renamePrivateSub,
+                            onRenameImportedFile = ScanManager::renameImportedFile,
                             onImportTxt = {
                                 importTxtLauncher.launch(arrayOf("text/plain", "text/*", "application/octet-stream"))
                             },

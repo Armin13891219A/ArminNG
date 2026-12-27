@@ -231,7 +231,13 @@ data class ImportedTextSource(
      * exactly like a pasted/private sub: merged into country lists with a tag, ping on entry.
      */
     val cachedConfigs: List<String> = emptyList(),
-)
+    /** User-chosen name (Armin, 2026-12-27); blank = use [fileName]. */
+    val customName: String = "",
+    /** "txt" for imported files, "paste" for pasted configs. */
+    val origin: String = "txt",
+) {
+    val displayName: String get() = customName.ifBlank { fileName }
+}
 
 data class PrivateSub(
     val id: String,
@@ -245,6 +251,8 @@ data class PrivateSub(
     val configCount: Int = 0,
     val cachedConfigs: List<String> = emptyList(),
     val lastError: String = "",
+    /** True once the user renamed the sub; refresh must never overwrite it. */
+    val nameCustomized: Boolean = false,
 ) {
     val usedBytes: Long get() = (uploadBytes + downloadBytes).coerceAtLeast(0L)
     val isUnlimited: Boolean get() = totalBytes <= 0L
@@ -272,7 +280,7 @@ data class ScanUiState(
     val pinnedNodes: List<PinnedNode> = emptyList(),
     val probingPinnedIds: Set<String> = emptySet(),
     val logs: List<LogEntry> = emptyList(),
-    val linksText: String = DEFAULT_LINKS,
+    val linksText: String = "",
     val privateSubs: List<PrivateSub> = emptyList(),
     val refreshingSubIds: Set<String> = emptySet(),
     val probingSubIds: Set<String> = emptySet(),
@@ -298,7 +306,7 @@ data class ScanUiState(
         }
         for (file in importedFiles) {
             for (key in privateSubNodeResults[file.id].orEmpty().keys) {
-                if (key !in tags) tags[key] = file.fileName
+                if (key !in tags) tags[key] = file.displayName
             }
         }
         return tags
@@ -359,4 +367,52 @@ val OLD_DEFAULT_LINKS: String = listOf(
 fun migrateDefaultLinks(saved: String): String {
     val normalized = saved.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
     return if (normalized == OLD_DEFAULT_LINKS) DEFAULT_LINKS else saved
+}
+
+/** Display name for a sub migrated from a legacy scan link. */
+fun subNameForUrl(url: String): String {
+    val clean = url.substringBefore("#").trim()
+    if (clean.equals(DEFAULT_LINKS, ignoreCase = true)) return "0xRadikal · ایران"
+    val frag = url.substringAfter("#", "").takeIf { url.contains("#") && it.isNotBlank() }
+        ?.let { runCatching { java.net.URLDecoder.decode(it, Charsets.UTF_8.name()) }.getOrDefault(it).trim() }
+    if (!frag.isNullOrBlank()) return frag.take(40)
+    val repo = Regex("""^https?://github\.com/([^/\s?#]+)/([^/\s?#]+?)(?:\.git)?(?:/.*)?$""", RegexOption.IGNORE_CASE)
+        .find(clean)
+    if (repo != null) return "${repo.groupValues[1]}/${repo.groupValues[2]}"
+    val path = clean.substringAfter("://", clean).substringBefore("?")
+    val host = path.substringBefore("/")
+    val last = path.substringAfterLast("/").substringBefore(".")
+        .replace(Regex("[_\\-]+"), " ").trim()
+    return (last.takeIf { it.length >= 3 } ?: host).take(40).ifBlank { clean.take(40) }
+}
+
+/**
+ * 1.1.7 (Armin, 2026-12-27): scan links are gone — everything is a sub.
+ * Each legacy scan-link URL becomes a [PrivateSub] (skipping URLs that
+ * already are subs), so the default sub and every user link keep working
+ * as tappable, renamable sub rows covered by the global scan.
+ */
+fun migrateScanLinksToSubs(linksText: String, existing: List<PrivateSub>): List<PrivateSub> {
+    val existingUrls = existing.map { it.url.lowercase() }.toSet()
+    val seen = HashSet<String>()
+    val out = ArrayList<PrivateSub>()
+    for (line in linksText.lineSequence()) {
+        val raw = line.trim()
+        if (raw.isEmpty() || raw.startsWith("#")) continue
+        val url = raw.substringBefore("#").trim()
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) continue
+        val key = url.lowercase()
+        if (key in existingUrls || !seen.add(key)) continue
+        out.add(
+            PrivateSub(
+                id = java.util.UUID.randomUUID().toString(),
+                name = subNameForUrl(raw),
+                url = url,
+                nameCustomized = true,
+            ),
+        )
+    }
+    return out
 }

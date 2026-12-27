@@ -32,7 +32,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
@@ -49,10 +48,8 @@ import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.XrayConfigBuilder
 import app.subscanner.android.ui.components.AviationChip
 import app.subscanner.android.ui.components.BookmarkIcon
-import app.subscanner.android.ui.ExportHelper
 import app.subscanner.android.ui.components.CopyIcon
 import app.subscanner.android.ui.components.FileTxtIcon
-import app.subscanner.android.ui.components.LinkIcon
 import app.subscanner.android.ui.components.PlusIcon
 import app.subscanner.android.ui.components.MachinedCard
 import app.subscanner.android.ui.components.MinimalEmptyState
@@ -71,7 +68,7 @@ import app.subscanner.android.ui.theme.VazirmatnFontFamily
  * at the top; tapping a sub opens its configs in a sheet. Sub configs
  * also merge into the normal country lists below, each carrying a tag
  * with its sub's name. Scan is global: one «اسکن همه» scans everything
- * (subs, txt files, scan links, default sub). Adding happens from the
+ * (every sub incl. the default, txt files, pasted subs). Adding happens from the
  * Add button's sheet. Then pinned, fastest, and country groups.
  */
 @Composable
@@ -92,7 +89,8 @@ fun ConfigsScreen(
     onScanAllPinned: () -> Unit,
     onRemovePinned: (String) -> Unit,
     onPasteSingleConfig: () -> Unit,
-    onUpdateLinks: (String) -> Unit,
+    onRenamePrivateSub: (String, String) -> Unit,
+    onRenameImportedFile: (String, String) -> Unit,
     onImportTxt: () -> Unit,
     onRemoveImportedFile: (String) -> Unit,
     onProbeImportedFile: (String) -> Unit,
@@ -124,12 +122,9 @@ fun ConfigsScreen(
             it.name.contains(query, ignoreCase = true) || it.url.contains(query, ignoreCase = true)
         }
     }
-    val linkLines = remember(state.linksText) {
-        state.linksText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-    }
     val filteredFiles = remember(state.importedFiles, query) {
         if (query.isBlank()) state.importedFiles
-        else state.importedFiles.filter { it.fileName.contains(query, ignoreCase = true) }
+        else state.importedFiles.filter { it.displayName.contains(query, ignoreCase = true) }
     }
     val isBatchScanningPinned = state.pinnedNodes.isNotEmpty() && state.pinnedNodes.any { it.id in state.probingPinnedIds }
     val fastest = remember(mergedCountries) {
@@ -263,9 +258,8 @@ fun ConfigsScreen(
             }
         }
 
-        // Subs as plain tappable rows (NO sources section): tap opens the
-        // sub's configs. Scan links have no cards; they live in the Add
-        // sheet's raw editor and are covered by the global scan.
+        // Subs as plain tappable rows (NO sources section, NO scan links):
+        // tap opens the sub's configs; rename lives in that sheet.
         items(filteredSubs, key = { "psub:${it.id}" }) { sub ->
             val results = state.privateSubNodeResults[sub.id].orEmpty()
             val reachable = results.values.count { it.pingMs > 0 }
@@ -351,11 +345,11 @@ fun ConfigsScreen(
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AviationChip(text = "TXT", highlighted = true)
+                        AviationChip(text = if (file.origin == "paste") "SUB" else "TXT", highlighted = true)
                         Spacer(Modifier.width(9.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = file.fileName,
+                                text = file.displayName,
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkPrimary,
                                 fontSize = 13.5.sp,
@@ -692,24 +686,15 @@ fun ConfigsScreen(
 
     if (addSheetOpen) {
         AddSheet(
-            linksText = state.linksText,
             onDismiss = { addSheetOpen = false },
             onPaste = {
                 addSheetOpen = false
                 onPasteSingleConfig()
             },
-            onAddLink = { url ->
-                val next = (linkLines + url.lines().map { it.trim() }.filter { it.isNotEmpty() })
-                    .distinct()
-                    .joinToString("\n")
-                onUpdateLinks(next)
-                addSheetOpen = false
-            },
             onImportTxt = {
                 addSheetOpen = false
                 onImportTxt()
             },
-            onUpdateLinks = onUpdateLinks,
         )
     }
 
@@ -717,8 +702,12 @@ fun ConfigsScreen(
     val selectedFile = state.importedFiles.firstOrNull { it.id == selectedSubId }
     if (selectedSub != null || selectedFile != null) {
         SubDetailSheet(
-            title = selectedSub?.name?.ifBlank { selectedSub.url } ?: selectedFile!!.fileName,
-            badge = if (selectedSub != null) "VIP" else "TXT",
+            title = selectedSub?.name?.ifBlank { selectedSub.url } ?: selectedFile!!.displayName,
+            badge = when {
+                selectedSub != null -> "VIP"
+                selectedFile!!.origin == "paste" -> "SUB"
+                else -> "TXT"
+            },
             configs = selectedSub?.cachedConfigs ?: selectedFile!!.cachedConfigs,
             results = state.privateSubNodeResults[selectedSubId].orEmpty(),
             isProbing = selectedSubId in state.probingSubIds,
@@ -749,6 +738,10 @@ fun ConfigsScreen(
                 if (selectedSub != null) onRemovePrivateSub(selectedSub.id)
                 else if (selectedFile != null) onRemoveImportedFile(selectedFile.id)
                 selectedSubId = null
+            },
+            onRename = { newName ->
+                if (selectedSub != null) onRenamePrivateSub(selectedSub.id, newName)
+                else if (selectedFile != null) onRenameImportedFile(selectedFile.id, newName)
             },
             onConnectNode = onConnectNode,
             onTogglePin = onTogglePinNode,
@@ -993,28 +986,20 @@ private fun SheetActionButton(
 
 
 /**
- * Add sheet (Armin, 2026-12-27): paste configs/sub link (just adds the
- * sub — no source section anywhere), import a .txt file (local sub), or
- * add a scan link. Raw link editing lives here too, collapsed; scan
- * links are covered by the one global scan.
+ * Add sheet (Armin, 2026-12-27): EVERYTHING is added sub-style — paste
+ * configs (local sub) or a sub URL (subscription), or import a .txt
+ * file (local sub). No scan links, no raw link editor.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddSheet(
-    linksText: String,
     onDismiss: () -> Unit,
     onPaste: () -> Unit,
-    onAddLink: (String) -> Unit,
     onImportTxt: () -> Unit,
-    onUpdateLinks: (String) -> Unit,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
-    val context = LocalContext.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var draftUrl by remember { mutableStateOf("") }
-    var rawEditorOpen by remember { mutableStateOf(false) }
-    val lineCount = linksText.lineSequence().map { it.trim() }.count { it.isNotEmpty() }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1120,164 +1105,6 @@ private fun AddSheet(
                 }
             }
 
-            // 3) Scan source link
-            MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 16.dp) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(11.dp))
-                                .background(c.surfaceElevated),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            LinkIcon(color = c.accent, size = 17.dp)
-                        }
-                        Spacer(Modifier.width(11.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = s.addLinkTitle,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.inkPrimary,
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = s.addLinkDesc,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.inkMuted,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp,
-                            )
-                        }
-                    }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(c.consoleBg)
-                            .padding(horizontal = 13.dp, vertical = 13.dp),
-                    ) {
-                        if (draftUrl.isEmpty()) {
-                            Text(
-                                text = s.addSourcePlaceholder,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.inkMuted,
-                                fontSize = 13.sp,
-                            )
-                        }
-                        BasicTextField(
-                            value = draftUrl,
-                            onValueChange = { draftUrl = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = c.inkPrimary,
-                                fontSize = 12.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            cursorBrush = SolidColor(c.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val pasted = ExportHelper.readClipboardText(context).trim()
-                                    if (pasted.isNotEmpty()) draftUrl = pasted
-                                },
-                            shape = RoundedCornerShape(10.dp),
-                            color = c.surfaceElevated,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Text(
-                                    s.pasteClipboard,
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = c.inkPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val cleaned = draftUrl.trim()
-                                    if (cleaned.isNotEmpty()) onAddLink(cleaned)
-                                },
-                            shape = RoundedCornerShape(10.dp),
-                            color = c.accent,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    s.add,
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = c.accentInk,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    }
-
-                    // Raw link editor, collapsed inside the sheet
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { rawEditorOpen = !rawEditorOpen }
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = s.rawLinksEditor + if (rawEditorOpen) " ▾" else " ▸",
-                            fontFamily = VazirmatnFontFamily,
-                            color = c.inkSecondary,
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        Text(
-                            text = "$lineCount",
-                            color = c.accent,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    if (rawEditorOpen) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(150.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(c.consoleBg)
-                                .padding(12.dp),
-                        ) {
-                            BasicTextField(
-                                value = linksText,
-                                onValueChange = onUpdateLinks,
-                                textStyle = TextStyle(
-                                    color = c.inkPrimary,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    lineHeight = 18.sp,
-                                ),
-                                cursorBrush = SolidColor(c.accent),
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-            }
         }
     }
 }
@@ -1306,6 +1133,7 @@ private fun SubDetailSheet(
     onRefresh: (() -> Unit)?,
     onCopySubLink: (() -> Unit)?,
     onDelete: () -> Unit,
+    onRename: (String) -> Unit,
     onConnectNode: (VerifiedNode) -> Unit,
     onTogglePin: (VerifiedNode) -> Unit,
     onCopyRaw: (String) -> Unit,
@@ -1324,6 +1152,7 @@ private fun SubDetailSheet(
         )
     }
     val reachable = rows.count { it.third != null && it.third!!.pingMs > 0 }
+    var nameDraft by remember(title) { mutableStateOf(title) }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1371,6 +1200,70 @@ private fun SubDetailSheet(
                         .padding(9.dp),
                 ) {
                     TrashIcon(color = c.statusRed, size = 17.dp)
+                }
+            }
+            // Editable sub name (Armin, 2026-12-27): custom name persists
+            // on the row and as the tag on this sub's configs.
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = s.renameSubLabel,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkSecondary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(c.consoleBg)
+                            .padding(horizontal = 13.dp, vertical = 12.dp),
+                    ) {
+                        if (nameDraft.isEmpty()) {
+                            Text(
+                                text = s.subNameHint,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkMuted,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        BasicTextField(
+                            value = nameDraft,
+                            onValueChange = { nameDraft = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkPrimary,
+                                fontSize = 13.sp,
+                            ),
+                            cursorBrush = SolidColor(c.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .height(42.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .clickable(enabled = nameDraft.trim().isNotEmpty() && nameDraft.trim() != title) {
+                                onRename(nameDraft.trim())
+                            },
+                        shape = RoundedCornerShape(11.dp),
+                        color = if (nameDraft.trim().isNotEmpty() && nameDraft.trim() != title) c.accent else c.surfaceElevated,
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+                            Text(
+                                text = s.saveNameBtn,
+                                fontFamily = VazirmatnFontFamily,
+                                color = if (nameDraft.trim().isNotEmpty() && nameDraft.trim() != title) c.accentInk else c.inkMuted,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                 }
             }
             if (!subMeta.isNullOrBlank()) {

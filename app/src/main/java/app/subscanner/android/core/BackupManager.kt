@@ -170,7 +170,8 @@ object BackupManager {
                     .put("expireEpochSec", sub.expireEpochSec)
                     .put("lastRefreshedAt", sub.lastRefreshedAt)
                     .put("configCount", sub.configCount)
-                    .put("cachedConfigs", cfgsArr),
+                    .put("cachedConfigs", cfgsArr)
+                    .put("nameCustomized", sub.nameCustomized),
             )
         }
         val pinsArr = JSONArray()
@@ -223,7 +224,7 @@ object BackupManager {
     }
 
     private fun decodePayload(obj: JSONObject): BackupPayload {
-        val linksText = obj.optString("linksText", DEFAULT_LINKS)
+        val linksText = obj.optString("linksText", "")
         val subs = ArrayList<PrivateSub>()
         val subsArr = obj.optJSONArray("privateSubs") ?: JSONArray()
         for (i in 0 until subsArr.length()) {
@@ -246,6 +247,7 @@ object BackupManager {
                     lastRefreshedAt = o.optString("lastRefreshedAt", ""),
                     configCount = o.optInt("configCount", cfgs.size).coerceAtLeast(0),
                     cachedConfigs = cfgs,
+                    nameCustomized = o.optBoolean("nameCustomized", false),
                 ),
             )
         }
