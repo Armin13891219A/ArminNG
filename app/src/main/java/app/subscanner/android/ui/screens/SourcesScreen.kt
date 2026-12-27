@@ -5,7 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,7 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -46,39 +45,27 @@ import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
 
-@Composable
-fun SourcesScreen(
+/**
+ * Source management (add/import/list/raw-edit/scan) as a section inside the
+ * merged Configs tab (Armin, 2026-12-27: «منابع» + «کشورها» -> «کانفیگ‌ها»).
+ */
+fun LazyListScope.sourcesSection(
     state: ScanUiState,
     onUpdateLinks: (String) -> Unit,
     onImportTxt: () -> Unit,
     onRemoveImportedFile: (String) -> Unit,
     onScanNow: () -> Unit,
 ) {
-    val c = LocalSubColors.current
-    val s = LocalStrings.current
-    val context = LocalContext.current
-
-    var draftUrl by remember { mutableStateOf("") }
-    var rawEditorOpen by remember { mutableStateOf(false) }
-
-    val lines = remember(state.linksText) {
-        state.linksText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-    }
-
-    LazyColumn(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(androidx.compose.ui.graphics.Color.Transparent),
-        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 124.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    val lines = state.linksText.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
         item {
-            Column {
+            val c = LocalSubColors.current
+            val s = LocalStrings.current
+            Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                 Text(
                     text = s.sourcesTitle,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
-                    fontSize = 24.sp,
+                    fontSize = 17.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Spacer(Modifier.height(4.dp))
@@ -91,133 +78,24 @@ fun SourcesScreen(
             }
         }
 
-        item {
-            MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
-                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(c.consoleBg)
-                            .padding(horizontal = 13.dp, vertical = 13.dp),
-                    ) {
-                        if (draftUrl.isEmpty()) {
-                            Text(
-                                text = s.addSourcePlaceholder,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.inkMuted,
-                                fontSize = 13.sp,
-                            )
-                        }
-                        BasicTextField(
-                            value = draftUrl,
-                            onValueChange = { draftUrl = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = c.inkPrimary,
-                                fontSize = 12.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                            ),
-                            cursorBrush = SolidColor(c.accent),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Surface(
-                            modifier = Modifier
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val pasted = ExportHelper.readClipboardText(context).trim()
-                                    if (pasted.isNotEmpty()) draftUrl = pasted
-                                },
-                            shape = RoundedCornerShape(10.dp),
-                            color = c.surfaceElevated,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
-                                Text(
-                                    s.pasteClipboard,
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = c.inkPrimary,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(40.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .clickable {
-                                    val cleaned = draftUrl.trim()
-                                    if (cleaned.isNotEmpty()) {
-                                        val appended = (lines + cleaned.lines().map { it.trim() }.filter { it.isNotEmpty() })
-                                            .distinct()
-                                            .joinToString("\n")
-                                        onUpdateLinks(appended)
-                                        draftUrl = ""
-                                    }
-                                },
-                            shape = RoundedCornerShape(10.dp),
-                            color = c.accent,
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    s.add,
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = c.accentInk,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                    }
-                    // Local .txt file import button
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(42.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onImportTxt),
-                        shape = RoundedCornerShape(10.dp),
-                        color = c.surfaceElevated,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            FileTxtIcon(color = c.accent, size = 16.dp)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = s.importTxt,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.inkPrimary,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
+        item { SourcesAddCard(lines, onUpdateLinks, onImportTxt) }
         if (state.importedFiles.isNotEmpty()) {
             item {
+                val c = LocalSubColors.current
+                val s = LocalStrings.current
                 Text(
                     text = s.importedFilesLabel,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkSecondary,
                     fontSize = 11.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.padding(top = 2.dp),
+                    modifier = Modifier.padding(top = 2.dp, start = 18.dp, end = 18.dp),
                 )
             }
             itemsIndexed(state.importedFiles, key = { _, f -> "txt:${f.id}" }) { _, file ->
-                MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                val c = LocalSubColors.current
+                val s = LocalStrings.current
+                MachinedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp), cornerRadius = 14.dp) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -258,6 +136,7 @@ fun SourcesScreen(
         }
 
         itemsIndexed(lines, key = { idx, url -> "$idx:$url" }) { index, url ->
+            val c = LocalSubColors.current
             val isRepo = Regex("^https?://github\\.com/[^/]+/[^/]+/?$").matches(url)
             val isBase64Hint = url.contains("sub", ignoreCase = true)
             val badge = when {
@@ -266,7 +145,7 @@ fun SourcesScreen(
                 else -> "RAW"
             }
 
-            MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+            MachinedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp), cornerRadius = 14.dp) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -300,69 +179,203 @@ fun SourcesScreen(
             }
         }
 
+        item { SourcesRawEditor(state, lines.size, onUpdateLinks) }
         item {
-            MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
-                Column(modifier = Modifier.padding(14.dp)) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { rawEditorOpen = !rawEditorOpen }
-                            .padding(vertical = 2.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = if (rawEditorOpen) "RAW EDITOR ▾" else "RAW EDITOR ▸",
-                            color = c.inkSecondary,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.SemiBold,
-                            letterSpacing = 0.7.sp,
-                        )
-                        Text(
-                            text = "${lines.size}",
-                            color = c.accent,
-                            fontSize = 11.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
-                        )
-                    }
-                    if (rawEditorOpen) {
-                        Spacer(Modifier.height(10.dp))
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(160.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(c.consoleBg)
-                                .padding(12.dp),
-                        ) {
-                            BasicTextField(
-                                value = state.linksText,
-                                onValueChange = onUpdateLinks,
-                                textStyle = TextStyle(
-                                    color = c.inkPrimary,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    lineHeight = 18.sp,
-                                ),
-                                cursorBrush = SolidColor(c.accent),
-                                modifier = Modifier.fillMaxSize(),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item {
+            val c = LocalSubColors.current
+            val s = LocalStrings.current
             PrimaryPillButton(
                 text = s.scanNow,
                 onClick = onScanNow,
                 containerColor = c.accent,
                 contentColor = c.accentInk,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp),
             )
+        }
+}
+
+@Composable
+private fun SourcesAddCard(
+    lines: List<String>,
+    onUpdateLinks: (String) -> Unit,
+    onImportTxt: () -> Unit,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    var draftUrl by remember { mutableStateOf("") }
+
+    MachinedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp), cornerRadius = 18.dp) {
+        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.consoleBg)
+                    .padding(horizontal = 13.dp, vertical = 13.dp),
+            ) {
+                if (draftUrl.isEmpty()) {
+                    Text(
+                        text = s.addSourcePlaceholder,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 13.sp,
+                    )
+                }
+                BasicTextField(
+                    value = draftUrl,
+                    onValueChange = { draftUrl = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        color = c.inkPrimary,
+                        fontSize = 12.5.sp,
+                        fontFamily = FontFamily.Monospace,
+                    ),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Surface(
+                    modifier = Modifier
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val pasted = ExportHelper.readClipboardText(context).trim()
+                            if (pasted.isNotEmpty()) draftUrl = pasted
+                        },
+                    shape = RoundedCornerShape(10.dp),
+                    color = c.surfaceElevated,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 16.dp)) {
+                        Text(
+                            s.pasteClipboard,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.inkPrimary,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                }
+                Surface(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            val cleaned = draftUrl.trim()
+                            if (cleaned.isNotEmpty()) {
+                                val appended = (lines + cleaned.lines().map { it.trim() }.filter { it.isNotEmpty() })
+                                    .distinct()
+                                    .joinToString("\n")
+                                onUpdateLinks(appended)
+                                draftUrl = ""
+                            }
+                        },
+                    shape = RoundedCornerShape(10.dp),
+                    color = c.accent,
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            s.add,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.accentInk,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+            }
+            // Local .txt file import button
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onImportTxt),
+                shape = RoundedCornerShape(10.dp),
+                color = c.surfaceElevated,
+                border = androidx.compose.foundation.BorderStroke(1.dp, c.hairline),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    FileTxtIcon(color = c.accent, size = 16.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = s.importTxt,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SourcesRawEditor(
+    state: ScanUiState,
+    lineCount: Int,
+    onUpdateLinks: (String) -> Unit,
+) {
+    val c = LocalSubColors.current
+    var rawEditorOpen by remember { mutableStateOf(false) }
+
+    MachinedCard(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp), cornerRadius = 14.dp) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { rawEditorOpen = !rawEditorOpen }
+                    .padding(vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = if (rawEditorOpen) "RAW EDITOR ▾" else "RAW EDITOR ▸",
+                    color = c.inkSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 0.7.sp,
+                )
+                Text(
+                    text = "$lineCount",
+                    color = c.accent,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            if (rawEditorOpen) {
+                Spacer(Modifier.height(10.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(160.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.consoleBg)
+                        .padding(12.dp),
+                ) {
+                    BasicTextField(
+                        value = state.linksText,
+                        onValueChange = onUpdateLinks,
+                        textStyle = TextStyle(
+                            color = c.inkPrimary,
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace,
+                            lineHeight = 18.sp,
+                        ),
+                        cursorBrush = SolidColor(c.accent),
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
         }
     }
 }

@@ -198,7 +198,9 @@ object ScanManager {
             language = runCatching { AppLanguage.valueOf(p.getString(KEY_LANG, AppLanguage.FA.name) ?: AppLanguage.FA.name) }
                 .getOrDefault(AppLanguage.FA),
         )
-        val savedLinks = app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_LINKS, DEFAULT_LINKS)
+        val savedLinks = app.subscanner.android.core.migrateDefaultLinks(
+            app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_LINKS, DEFAULT_LINKS),
+        )
         val privateSubs = loadPrivateSubs(p)
         val imported = loadImportedFiles(p, impDir)
         val pinned = loadPinnedNodes(p)
@@ -568,7 +570,14 @@ object ScanManager {
         val next = listOf(sub) + _state.value.privateSubs.filterNot { it.id == sub.id }
         savePrivateSubs(next)
         _state.update { it.copy(privateSubs = next) }
-        refreshPrivateSub(sub.id, onDone)
+        refreshPrivateSub(sub.id) { refreshed ->
+            // Ping the freshly added personal sub's configs right away,
+            // like other configs are pinged on app entry.
+            if (refreshed != null && refreshed.cachedConfigs.isNotEmpty()) {
+                probePrivateSubConfigs(sub.id)
+            }
+            onDone?.invoke(refreshed)
+        }
     }
 
     fun refreshPrivateSub(
@@ -1011,6 +1020,11 @@ object ScanManager {
         autoStartedOnLaunch = true
         appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
         startScan(context, preserveExistingResults = true)
+        // Personal-sub configs get their ping measured on app entry too,
+        // not only via the manual "ping all" button.
+        _state.value.privateSubs
+            .filter { it.cachedConfigs.isNotEmpty() }
+            .forEach { probePrivateSubConfigs(it.id) }
     }
 
     fun startScan(context: Context, preserveExistingResults: Boolean = false) {
@@ -1302,7 +1316,33 @@ object ScanManager {
                         result
                     }
                 }
-            }.awaitAll().filterNotNull().sortedBy { it.tcpPingMs }
+            }.awaitAll().filterNotNull().let { reachable ->
+                        // Hysteria2 (UDP) has no TCP delay; sorting unknown
+                        // last pushed often-fastest UDP exits into the final
+                        // batches, so they were missing when connecting.
+                        // Interleave them evenly among TCP-ranked candidates
+                        // (ordering only; no fake delay is displayed).
+                        val known = reachable.filter { it.tcpPingMs != Int.MAX_VALUE }
+                            .sortedBy { it.tcpPingMs }
+                        val unknown = reachable.filter { it.tcpPingMs == Int.MAX_VALUE }
+                        if (unknown.isEmpty() || known.isEmpty()) {
+                            known + unknown
+                        } else {
+                            val merged = ArrayList<ParsedNode>(reachable.size)
+                            val step = (known.size.toFloat() / unknown.size).coerceAtLeast(1f)
+                            var nextUnknownAt = step
+                            var ui = 0
+                            known.forEachIndexed { idx, node ->
+                                merged.add(node)
+                                while (ui < unknown.size && idx + 1 >= nextUnknownAt) {
+                                    merged.add(unknown[ui++])
+                                    nextUnknownAt += step
+                                }
+                            }
+                            while (ui < unknown.size) merged.add(unknown[ui++])
+                            merged
+                        }
+                    }
         }
 
         val tcpSec = (System.currentTimeMillis() - scanStartMs) / 1000L

@@ -18,7 +18,7 @@ object ResultsExporter {
             val code = safeCountryCode(node.countryCode)
             if (code == "UN" || node.exitIp.isBlank()) continue
             val prev = bestByExitIp[node.exitIp]
-            if (prev == null || node.pingMs < prev.pingMs) {
+            if (prev == null || node.rankMs < prev.rankMs) {
                 bestByExitIp[node.exitIp] = node.copy(countryCode = code)
             }
         }
@@ -40,7 +40,7 @@ object ResultsExporter {
                 CountryGroup(
                     code = code,
                     country = names[code] ?: code,
-                    items = list.sortedBy { it.pingMs },
+                    items = list.sortedBy { it.rankMs },
                 )
             }
             .sortedByDescending { it.count }
@@ -166,7 +166,7 @@ object ResultsExporter {
                     )
                 }
                 if (items.isNotEmpty()) {
-                    groups.add(CountryGroup(code = code, country = countryName, items = items.sortedBy { it.pingMs }))
+                    groups.add(CountryGroup(code = code, country = countryName, items = items.sortedBy { it.rankMs }))
                 }
             }
             LastScanSnapshot(

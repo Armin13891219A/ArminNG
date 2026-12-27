@@ -86,10 +86,18 @@ data class ParsedNode(
 data class VerifiedNode(
     val rawConfig: String,
     val details: NodeDetails,
+    /** Displayed delay: median warm HTTPS TTFB through the tunnel. */
     val pingMs: Int,
     val exitIp: String,
     val country: String,
     val countryCode: String,
+    /**
+     * Selection/ranking metric: best (minimum) warm TTFB sample. The latency
+     * floor correlates with real connection speed better than the median,
+     * which penalizes jittery-but-fast exits; the UI still displays the
+     * honest median ([pingMs]).
+     */
+    val rankMs: Int = pingMs,
 )
 
 data class CountryGroup(
@@ -273,7 +281,25 @@ data class ScanUiState(
     val bestPingMs: Int get() = countries.minOfOrNull { it.bestPingMs } ?: 0
 }
 
-val DEFAULT_LINKS: String = listOf(
+/**
+ * The ONLY subscription preloaded on a fresh install (Armin, 2026-12-27).
+ * Existing users keep whatever they saved; see [migrateDefaultLinks].
+ */
+val DEFAULT_LINKS: String =
+    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/iran/configs_base64.txt"
+
+/** Pre-1.1.4 factory defaults, kept only to recognize untouched installs. */
+val OLD_DEFAULT_LINKS: String = listOf(
     "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub7.txt",
     "https://github.com/barry-far/v2ray-config",
 ).joinToString("\n")
+
+/**
+ * If the saved links are exactly the old factory defaults (user never edited
+ * them), swap in the new single default. Any user-edited list is returned
+ * untouched, so nobody's own subscriptions are wiped by the update.
+ */
+fun migrateDefaultLinks(saved: String): String {
+    val normalized = saved.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+    return if (normalized == OLD_DEFAULT_LINKS) DEFAULT_LINKS else saved
+}

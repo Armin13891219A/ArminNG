@@ -125,6 +125,7 @@ class XrayEngine {
                                             rawConfig = node.rawConfig,
                                             details = node.details,
                                             pingMs = geo.pingMs,
+                                            rankMs = geo.bestSampleMs,
                                             exitIp = geo.exitIp,
                                             country = geo.country,
                                             countryCode = geo.countryCode,

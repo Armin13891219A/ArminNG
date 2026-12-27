@@ -306,6 +306,36 @@ class CoreTests {
     }
 
     @Test
+    fun defaultLinksSingleIranSubAndMigrationKeepsUserEdits() {
+        assertEquals(
+            "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/iran/configs_base64.txt",
+            app.subscanner.android.core.DEFAULT_LINKS,
+        )
+        // Untouched old defaults migrate to the new single default.
+        assertEquals(
+            app.subscanner.android.core.DEFAULT_LINKS,
+            app.subscanner.android.core.migrateDefaultLinks(app.subscanner.android.core.OLD_DEFAULT_LINKS),
+        )
+        // User-edited lists are never wiped.
+        val mine = "https://example.com/my-sub.txt"
+        assertEquals(mine, app.subscanner.android.core.migrateDefaultLinks(mine))
+        val mixed = app.subscanner.android.core.OLD_DEFAULT_LINKS + "\n" + mine
+        assertEquals(mixed, app.subscanner.android.core.migrateDefaultLinks(mixed))
+    }
+
+    @Test
+    fun geoProbeWarmSampleBudgetAndMedianHelpers() {
+        // At most two warm samples, excellent first sample exits early.
+        assertEquals(2, app.subscanner.android.core.GeoProbe.MAX_WARM_SAMPLES)
+        assertEquals(150, app.subscanner.android.core.GeoProbe.EXCELLENT_SAMPLE_MS)
+        // Display = median of samples; ranking uses the best sample.
+        assertEquals(300, app.subscanner.android.core.GeoProbe.medianPingMs(listOf(200, 400)))
+        assertEquals(200, listOf(200, 400).minOrNull())
+        assertEquals(250, app.subscanner.android.core.GeoProbe.medianPingMs(listOf(250)))
+        assertEquals(null, app.subscanner.android.core.GeoProbe.medianPingMs(emptyList()))
+    }
+
+    @Test
     fun deltaPatcherReconstructsExactTargetAndMatchesManifest() {
         val dir = createTempDirectory("ssdelta_test").toFile()
         try {

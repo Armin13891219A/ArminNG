@@ -117,13 +117,17 @@ object VpnManager {
 
     fun pickBestCandidate(excludeKeys: Set<String> = emptySet()): VerifiedNode? {
         val snap = ScanManager.state.value
-        val scanned = snap.countries
-            .flatMap { it.items }
-            .sortedBy { it.pingMs }
+        // Rank by best warm sample (latency floor), not the displayed median:
+        // median ranking picked stable-but-slower exits and real speed
+        // regressed. Unprobed pinned nodes (lastPingMs <= 0) are excluded so
+        // an untested config can never win as a fake 1 ms "best".
+        val scanned = snap.countries.flatMap { it.items }
         val pinned = snap.pinnedNodes
+            .filter { it.lastPingMs > 0 }
             .mapNotNull { it.toVerifiedNode() }
-            .sortedBy { it.pingMs }
-        val all = (scanned + pinned).distinctBy { it.details.dedupKey() }
+        val all = (scanned + pinned)
+            .distinctBy { it.details.dedupKey() }
+            .sortedBy { it.rankMs }
         return all.firstOrNull { it.details.dedupKey() !in excludeKeys }
     }
 

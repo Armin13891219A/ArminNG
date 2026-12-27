@@ -280,7 +280,7 @@ private fun VpnCockpitView(
     }
 
     val fastestScanned = remember(state.countries) {
-        state.countries.flatMap { it.items }.minByOrNull { it.pingMs }
+        state.countries.flatMap { it.items }.minByOrNull { it.rankMs }
     }
     val previewNode = vpnState.activeNode
         ?: fastestScanned

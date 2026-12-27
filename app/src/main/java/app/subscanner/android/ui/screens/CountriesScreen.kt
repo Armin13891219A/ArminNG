@@ -60,25 +60,40 @@ import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
 
+/**
+ * Merged «کانفیگ‌ها» / Configs tab (Armin, 2026-12-27): former Countries +
+ * Sources sections in one list — private subs (expandable inline), pinned,
+ * fastest, country groups, then source management at the bottom.
+ */
 @Composable
-fun CountriesScreen(
+fun ConfigsScreen(
     state: ScanUiState,
     activeNodeKey: String?,
+    pinnedIds: Set<String>,
     onSelectCountry: (CountryGroup) -> Unit,
-    onSelectPrivateSub: (app.subscanner.android.core.PrivateSub) -> Unit,
     onRefreshPrivateSub: (String) -> Unit,
     onRefreshAllPrivateSubs: () -> Unit,
     onRemovePrivateSub: (String) -> Unit,
+    onProbePrivateSub: (String) -> Unit,
+    onConnectNode: (VerifiedNode) -> Unit,
+    onTogglePinNode: (VerifiedNode) -> Unit,
+    onCopyRaw: (String) -> Unit,
     onConnectPinned: (PinnedNode) -> Unit,
     onRePingPinned: (String) -> Unit,
     onScanAllPinned: () -> Unit,
     onRemovePinned: (String) -> Unit,
     onPasteSingleConfig: () -> Unit,
+    onUpdateLinks: (String) -> Unit,
+    onImportTxt: () -> Unit,
+    onRemoveImportedFile: (String) -> Unit,
+    onScanNow: () -> Unit,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val isFa = state.settings.language == app.subscanner.android.core.AppLanguage.FA
     var query by remember { mutableStateOf("") }
+    // Personal subs expand/collapse inline, configs directly below the card.
+    var expandedSubIds by remember { mutableStateOf<Set<String>>(emptySet()) }
 
     val filtered = remember(state.countries, query) {
         if (query.isBlank()) state.countries
@@ -112,7 +127,7 @@ fun CountriesScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 18.dp)) {
                 Text(
-                    text = s.countries,
+                    text = s.navConfigs,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
                     fontSize = 24.sp,
@@ -217,7 +232,13 @@ fun CountriesScreen(
                     MachinedCard(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { onSelectPrivateSub(sub) },
+                            .clickable {
+                                expandedSubIds = if (sub.id in expandedSubIds) {
+                                    expandedSubIds - sub.id
+                                } else {
+                                    expandedSubIds + sub.id
+                                }
+                            },
                         cornerRadius = 16.dp,
                         borderColor = if (sub.lastError.isNotEmpty() && sub.configCount == 0) {
                             c.statusRed.copy(alpha = 0.45f)
@@ -338,8 +359,33 @@ fun CountriesScreen(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
+                            Text(
+                                text = if (sub.id in expandedSubIds) {
+                                    if (isFa) "بستن کانفیگ‌ها ▴" else "Hide configs ▴"
+                                } else {
+                                    if (isFa) "نمایش کانفیگ‌ها ▾" else "Show configs ▾"
+                                },
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.accent,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
                         }
                     }
+                }
+                if (sub.id in expandedSubIds) {
+                    PrivateSubExpandedConfigs(
+                        sub = sub,
+                        isFa = isFa,
+                        isProbing = sub.id in state.probingSubIds,
+                        verifiedResults = state.privateSubNodeResults[sub.id].orEmpty(),
+                        pinnedIds = pinnedIds,
+                        activeNodeKey = activeNodeKey,
+                        onProbeAll = { onProbePrivateSub(sub.id) },
+                        onConnectNode = onConnectNode,
+                        onTogglePin = onTogglePinNode,
+                        onCopyRaw = onCopyRaw,
+                    )
                 }
             }
         }
@@ -670,6 +716,14 @@ fun CountriesScreen(
                 }
             }
         }
+
+        sourcesSection(
+            state = state,
+            onUpdateLinks = onUpdateLinks,
+            onImportTxt = onImportTxt,
+            onRemoveImportedFile = onRemoveImportedFile,
+            onScanNow = onScanNow,
+        )
     }
 }
 
@@ -887,39 +941,27 @@ private fun SheetActionButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+
+/**
+ * Inline expandable config list shown directly below a personal-sub card
+ * (Armin, 2026-12-27), replacing the old bottom sheet. Ping results come
+ * from privateSubNodeResults, probed automatically on app entry.
+ */
 @Composable
-fun PrivateSubDetailSheet(
+private fun PrivateSubExpandedConfigs(
     sub: app.subscanner.android.core.PrivateSub,
     isFa: Boolean,
-    isRefreshing: Boolean,
     isProbing: Boolean,
     verifiedResults: Map<String, VerifiedNode>,
     pinnedIds: Set<String>,
     activeNodeKey: String?,
-    onDismiss: () -> Unit,
-    onRefresh: () -> Unit,
     onProbeAll: () -> Unit,
-    onDelete: () -> Unit,
     onConnectNode: (VerifiedNode) -> Unit,
     onTogglePin: (VerifiedNode) -> Unit,
     onCopyRaw: (String) -> Unit,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val days = sub.daysLeft()
-    val expired = sub.isExpired()
-    val usedGb = "%.2f".format(sub.usedBytes / (1024f * 1024f * 1024f))
-    val remGb = "%.2f".format(sub.remainingBytes / (1024f * 1024f * 1024f))
-    val totalGb = "%.2f".format(sub.totalBytes / (1024f * 1024f * 1024f))
-    val expireText = when {
-        days == null -> if (isFa) "بدون انقضا" else "No expiry"
-        expired -> if (isFa) "منقضی‌شده" else "Expired"
-        days == 0 -> if (isFa) "امروز منقضی می‌شود" else "Expires today"
-        else -> if (isFa) "$days روز مانده" else "$days d left"
-    }
-
     val parsedNodes = remember(sub.cachedConfigs, verifiedResults) {
         sub.cachedConfigs.distinct().mapNotNull { raw ->
             val details = SubParser.parseConfig(raw) ?: return@mapNotNull null
@@ -948,254 +990,162 @@ fun PrivateSubDetailSheet(
         )
     }
 
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = c.sheetSurface,
-        contentColor = c.inkPrimary,
-        scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = if (c.isDark) 0.68f else 0.44f),
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    Column(
+        modifier = Modifier.padding(horizontal = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 18.dp)
-                .padding(bottom = 26.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+            Text(
+                text = "${parsedNodes.size} ${s.nodesUnit}",
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
+            )
+            Surface(
+                modifier = Modifier
+                    .height(28.dp)
+                    .clip(RoundedCornerShape(99.dp))
+                    .clickable(enabled = !isProbing && parsedNodes.isNotEmpty(), onClick = onProbeAll),
+                shape = RoundedCornerShape(99.dp),
+                color = c.accentContainer,
             ) {
                 Row(
-                    modifier = Modifier.weight(1f),
+                    modifier = Modifier.padding(horizontal = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    AviationChip(text = "VIP", highlighted = !expired)
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = sub.name.ifBlank { sub.url },
-                            fontFamily = VazirmatnFontFamily,
-                            color = c.inkPrimary,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        Text(
-                            text = "${parsedNodes.size} ${s.nodesUnit} · $expireText",
-                            fontFamily = VazirmatnFontFamily,
-                            color = if (expired) c.statusRed else c.inkMuted,
-                            fontSize = 11.5.sp,
-                        )
-                    }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(c.statusRed.copy(alpha = 0.12f))
-                        .clickable {
-                            onDelete()
-                            onDismiss()
-                        }
-                        .padding(9.dp),
-                ) {
-                    TrashIcon(color = c.statusRed, size = 16.dp)
-                }
-            }
-
-            if (!sub.isUnlimited) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
-                ) {
-                    app.subscanner.android.ui.components.WavyLinearProgressIndicator(
-                        progress = sub.usageFraction,
-                        color = when {
-                            sub.usageFraction >= 0.9f -> c.statusRed
-                            sub.usageFraction >= 0.72f -> c.signalAmber
-                            else -> c.accent
-                        },
-                        trackColor = c.surfaceElevated,
-                        strokeWidth = 3.8.dp,
-                        wavelength = 24.dp,
-                        amplitude = 2.3.dp,
-                        animated = false,
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    app.subscanner.android.ui.components.RefreshIcon(color = c.accentOnContainer, size = 12.dp)
                     Text(
-                        text = if (isFa) "مصرف: $usedGb از $totalGb GB" else "Used: $usedGb / $totalGb GB",
+                        text = if (isProbing) s.testingPing else (if (isFa) "تست پینگ همه" else "Ping all"),
                         fontFamily = VazirmatnFontFamily,
-                        color = c.inkSecondary,
-                        fontSize = 11.5.sp,
-                    )
-                    Text(
-                        text = if (isFa) "مانده: $remGb GB" else "Left: $remGb GB",
-                        fontFamily = VazirmatnFontFamily,
-                        color = c.accent,
-                        fontSize = 11.5.sp,
+                        color = c.accentOnContainer,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             }
-
-            if (sub.lastError.isNotEmpty()) {
-                Text(
-                    text = sub.lastError,
-                    fontFamily = FontFamily.Monospace,
-                    color = c.statusRed,
-                    fontSize = 11.sp,
+        }
+        if (isProbing) {
+            androidx.compose.runtime.CompositionLocalProvider(
+                androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
+            ) {
+                app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
+                    color = c.accent,
+                    trackColor = c.surfaceElevated,
+                    strokeWidth = 3.4.dp,
+                    wavelength = 24.dp,
+                    amplitude = 2.4.dp,
                 )
             }
+        }
+        if (parsedNodes.isEmpty()) {
+            Text(
+                text = if (isFa) {
+                    "هنوز کانفیگی از این لینک استخراج نشده است. روی دکمه به‌روزرسانی بزنید."
+                } else {
+                    "No configs extracted yet. Tap refresh on the card above."
+                },
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 12.sp,
+                lineHeight = 19.sp,
+            )
+        } else {
+            // Plain Column (not nested LazyColumn): rows render directly
+            // below the sub card inside the Configs list.
+            parsedNodes.forEachIndexed { index, (remark, key, node) ->
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                SheetActionButton(
-                    text = if (isRefreshing) (if (isFa) "در حال دریافت..." else "Refreshing...") else (if (isFa) "به‌روزرسانی" else "Refresh"),
-                    onClick = { if (!isRefreshing) onRefresh() },
-                    modifier = Modifier.weight(1f),
-                )
-                SheetActionButton(
-                    text = if (isProbing) s.testingPing else (if (isFa) "تست پینگ همه" else "Ping all"),
-                    onClick = { if (!isProbing && parsedNodes.isNotEmpty()) onProbeAll() },
-                    modifier = Modifier.weight(1f),
-                )
-            }
-
-            if (isRefreshing || isProbing) {
-                androidx.compose.runtime.CompositionLocalProvider(
-                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
-                ) {
-                    app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
-                        color = c.accent,
-                        trackColor = c.surfaceElevated,
-                        strokeWidth = 3.4.dp,
-                        wavelength = 24.dp,
-                        amplitude = 2.4.dp,
-                    )
-                }
-            }
-
-            Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
-
-            if (parsedNodes.isEmpty()) {
-                Text(
-                    text = if (isFa) {
-                        "هنوز کانفیگی از این لینک استخراج نشده است. روی «به‌روزرسانی» بزنید یا خطای بالا را بررسی کنید."
-                    } else {
-                        "No configs extracted yet. Tap Refresh or check the diagnostic message above."
-                    },
-                    fontFamily = VazirmatnFontFamily,
-                    color = c.inkMuted,
-                    fontSize = 12.sp,
-                    lineHeight = 19.sp,
-                    modifier = Modifier.padding(vertical = 10.dp),
-                )
-            } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height((parsedNodes.size * 76).coerceIn(140, 380).dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    // Key must be unique per row: distinct configs can share a
-                    // dedupKey (see above), and duplicate LazyColumn keys crash
-                    // composition with "Key ... was already used".
-                    itemsIndexed(
-                        parsedNodes,
-                        key = { index, item -> "psn-$index-${item.second}-${item.third.rawConfig.hashCode()}" },
-                    ) { _, (remark, key, node) ->
-                        val isActive = key == activeNodeKey
-                        val isPinned = key in pinnedIds
-                        val pingLabel = if (node.pingMs > 0) " · ${node.pingMs}ms" else ""
-                        val ccLabel = if (node.countryCode.isNotBlank()) " · ${node.countryCode}" else ""
-                        MachinedCard(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { onCopyRaw(node.rawConfig) },
-                            cornerRadius = 12.dp,
-                            backgroundColor = c.surfaceElevated,
+                    val isActive = key == activeNodeKey
+                    val isPinned = key in pinnedIds
+                    val pingLabel = if (node.pingMs > 0) " · ${node.pingMs}ms" else ""
+                    val ccLabel = if (node.countryCode.isNotBlank()) " · ${node.countryCode}" else ""
+                    MachinedCard(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onCopyRaw(node.rawConfig) },
+                        cornerRadius = 12.dp,
+                        backgroundColor = c.surfaceElevated,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = remark,
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = if (isActive) c.statusGreen else c.inkPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Spacer(Modifier.height(3.dp))
-                                    Text(
-                                        text = "${node.details.protocol.uppercase()} · ${node.details.net.uppercase()}$ccLabel$pingLabel",
-                                        style = TextStyle(
-                                            color = if (node.pingMs > 0) c.statusGreen else c.inkMuted,
-                                            fontSize = 10.5.sp,
-                                            fontFamily = FontFamily.Monospace,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .background(if (isActive) c.statusGreen else c.surface)
-                                        .clickable {
-                                            // Manual-sub configs bypass the scan path's
-                                            // buildOutbound validation (SubParser.deduplicate),
-                                            // so a parseable-but-unsupported config (e.g. net
-                                            // "http", security "xtls", reality without pbk,
-                                            // unsupported ss method) could be handed straight
-                                            // to the native core on tap. Guard here: only
-                                            // connect buildable nodes, copy the rest.
-                                            if (XrayConfigBuilder.buildOutbound(node.details, "proxy") != null) {
-                                                onConnectNode(node)
-                                            } else {
-                                                onCopyRaw(node.rawConfig)
-                                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = remark,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = if (isActive) c.statusGreen else c.inkPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "${node.details.protocol.uppercase()} · ${node.details.net.uppercase()}$ccLabel$pingLabel",
+                                    style = TextStyle(
+                                        color = if (node.pingMs > 0) c.statusGreen else c.inkMuted,
+                                        fontSize = 10.5.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isActive) c.statusGreen else c.surface)
+                                    .clickable {
+                                        // Manual-sub configs bypass the scan path's
+                                        // buildOutbound validation (SubParser.deduplicate),
+                                        // so a parseable-but-unsupported config (e.g. net
+                                        // "http", security "xtls", reality without pbk,
+                                        // unsupported ss method) could be handed straight
+                                        // to the native core on tap. Guard here: only
+                                        // connect buildable nodes, copy the rest.
+                                        if (XrayConfigBuilder.buildOutbound(node.details, "proxy") != null) {
+                                            onConnectNode(node)
+                                        } else {
+                                            onCopyRaw(node.rawConfig)
                                         }
-                                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                                ) {
-                                    PowerIcon(
-                                        color = if (isActive) androidx.compose.ui.graphics.Color.White else c.statusGreen,
-                                        size = 15.dp,
-                                    )
-                                }
-                                Spacer(Modifier.width(4.dp))
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onTogglePin(node) }
-                                        .padding(6.dp),
-                                ) {
-                                    BookmarkIcon(
-                                        color = if (isPinned) c.signalAmber else c.inkMuted,
-                                        filled = isPinned,
-                                        size = 16.dp,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onCopyRaw(node.rawConfig) }
-                                        .padding(6.dp),
-                                ) {
-                                    CopyIcon(color = c.inkMuted, size = 15.dp)
-                                }
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                            ) {
+                                PowerIcon(
+                                    color = if (isActive) androidx.compose.ui.graphics.Color.White else c.statusGreen,
+                                    size = 15.dp,
+                                )
+                            }
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onTogglePin(node) }
+                                    .padding(6.dp),
+                            ) {
+                                BookmarkIcon(
+                                    color = if (isPinned) c.signalAmber else c.inkMuted,
+                                    filled = isPinned,
+                                    size = 16.dp,
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable { onCopyRaw(node.rawConfig) }
+                                    .padding(6.dp),
+                            ) {
+                                CopyIcon(color = c.inkMuted, size = 15.dp)
                             }
                         }
                     }
-                }
             }
         }
     }
 }
-

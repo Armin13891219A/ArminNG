@@ -46,14 +46,13 @@ import kotlinx.coroutines.launch
 import app.subscanner.android.ui.ExportHelper
 import app.subscanner.android.ui.components.AppTab
 import app.subscanner.android.ui.components.BottomNavBar
-import app.subscanner.android.ui.screens.CountriesScreen
+import app.subscanner.android.ui.screens.ConfigsScreen
 import app.subscanner.android.ui.screens.CountryDetailSheet
 import app.subscanner.android.ui.screens.FirefoxSheet
 import app.subscanner.android.ui.screens.FirefoxSheetTab
 import app.subscanner.android.ui.screens.HomeScreen
 import app.subscanner.android.ui.screens.LogsScreen
 import app.subscanner.android.ui.screens.SettingsScreen
-import app.subscanner.android.ui.screens.SourcesScreen
 import app.subscanner.android.ui.screens.SplitTunnelSheet
 import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
@@ -138,7 +137,6 @@ private fun SubScannerRoot(
 
     var currentTab by remember { mutableStateOf(AppTab.HOME) }
     var selectedCountry by remember { mutableStateOf<CountryGroup?>(null) }
-    var selectedPrivateSubId by remember { mutableStateOf<String?>(null) }
     var pendingSaveContent by remember { mutableStateOf<String?>(null) }
     var splitTunnelOpen by remember { mutableStateOf(false) }
     var firefoxSheetOpen by remember { mutableStateOf(false) }
@@ -211,7 +209,7 @@ private fun SubScannerRoot(
     LaunchedEffect(incomingTxtUri) {
         val uri = incomingTxtUri ?: return@LaunchedEffect
         onConsumeIncomingTxtUri()
-        currentTab = AppTab.LINKS
+        currentTab = AppTab.CONFIGS
         ScanManager.importTextFile(context, uri) { imported ->
             if (imported != null) {
                 Toast.makeText(context, s.txtImportedToast(imported.fileName, imported.configCount), Toast.LENGTH_SHORT).show()
@@ -285,9 +283,6 @@ private fun SubScannerRoot(
     // Keep open bottom sheet synced with live scan results
     val activeSheetGroup = selectedCountry?.let { opened ->
         state.countries.firstOrNull { it.code == opened.code }
-    }
-    val activePrivateSub = selectedPrivateSubId?.let { id ->
-        state.privateSubs.firstOrNull { it.id == id }
     }
 
     Box(
@@ -371,27 +366,15 @@ private fun SubScannerRoot(
                                 ScanManager.clearAll()
                                 Toast.makeText(context, s.clearedToast, Toast.LENGTH_SHORT).show()
                             },
-                            onOpenCountries = { currentTab = AppTab.COUNTRIES },
+                            onOpenCountries = { currentTab = AppTab.CONFIGS },
                             onSelectCountry = { selectedCountry = it },
                         )
-                        AppTab.LINKS -> SourcesScreen(
+                        AppTab.CONFIGS -> ConfigsScreen(
                             state = state,
-                            onUpdateLinks = ScanManager::updateLinks,
-                            onImportTxt = {
-                                importTxtLauncher.launch(arrayOf("text/plain", "text/*", "application/octet-stream"))
-                            },
-                            onRemoveImportedFile = ScanManager::removeImportedFile,
-                            onScanNow = {
-                                if (!state.isRunning) ScanManager.startScan(context)
-                                currentTab = AppTab.HOME
-                            },
-                        )
-                        AppTab.COUNTRIES -> CountriesScreen(
-                            state = state,
+                            pinnedIds = state.pinnedNodes.map { it.id }.toSet(),
                             activeNodeKey = vpnState.activeNode?.details?.dedupKey()
                                 ?.takeIf { vpnState.status == VpnStatus.CONNECTED || vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING },
                             onSelectCountry = { selectedCountry = it },
-                            onSelectPrivateSub = { selectedPrivateSubId = it.id },
                             onRefreshPrivateSub = { id ->
                                 ScanManager.refreshPrivateSub(id) { sub ->
                                     if (sub != null && sub.lastError.isEmpty()) {
@@ -407,8 +390,21 @@ private fun SubScannerRoot(
                             },
                             onRefreshAllPrivateSubs = ScanManager::refreshAllPrivateSubs,
                             onRemovePrivateSub = { id ->
-                                if (selectedPrivateSubId == id) selectedPrivateSubId = null
                                 ScanManager.removePrivateSub(id)
+                            },
+                            onProbePrivateSub = { id ->
+                                ScanManager.probePrivateSubConfigs(id) { ok, total ->
+                                    Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                            onConnectNode = { node -> requestConnectVpn(node) },
+                            onTogglePinNode = { node ->
+                                val added = ScanManager.togglePinNode(node)
+                                Toast.makeText(context, if (added) s.pinSavedToast else s.pinRemovedToast, Toast.LENGTH_SHORT).show()
+                            },
+                            onCopyRaw = { rawCfg ->
+                                ExportHelper.copyText(context, "config", rawCfg)
+                                Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
                             },
                             onConnectPinned = { pinned ->
                                 pinned.toVerifiedNode()?.let(::requestConnectVpn)
@@ -520,6 +516,14 @@ private fun SubScannerRoot(
                                         Toast.LENGTH_SHORT,
                                     ).show()
                                 }
+                            },
+                            onUpdateLinks = ScanManager::updateLinks,
+                            onImportTxt = {
+                                importTxtLauncher.launch(arrayOf("text/plain", "text/*", "application/octet-stream"))
+                            },
+                            onRemoveImportedFile = ScanManager::removeImportedFile,
+                            onScanNow = {
+                                if (!state.isRunning) ScanManager.startScan(context)
                             },
                         )
                         AppTab.LOGS -> LogsScreen(
@@ -646,56 +650,6 @@ private fun SubScannerRoot(
             onDelete = {
                 ScanManager.deleteCountry(activeSheetGroup.code)
                 selectedCountry = null
-            },
-        )
-    }
-
-    if (activePrivateSub != null) {
-        val pinnedIds = state.pinnedNodes.map { it.id }.toSet()
-        val activeKey = vpnState.activeNode?.details?.dedupKey()
-            ?.takeIf { vpnState.status == VpnStatus.CONNECTED || vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING }
-        app.subscanner.android.ui.screens.PrivateSubDetailSheet(
-            sub = activePrivateSub,
-            isFa = isFa,
-            isRefreshing = activePrivateSub.id in state.refreshingSubIds,
-            isProbing = activePrivateSub.id in state.probingSubIds,
-            verifiedResults = state.privateSubNodeResults[activePrivateSub.id].orEmpty(),
-            pinnedIds = pinnedIds,
-            activeNodeKey = activeKey,
-            onDismiss = { selectedPrivateSubId = null },
-            onRefresh = {
-                ScanManager.refreshPrivateSub(activePrivateSub.id) { sub ->
-                    if (sub != null && sub.lastError.isEmpty()) {
-                        Toast.makeText(
-                            context,
-                            if (isFa) "به‌روز شد: ${sub.configCount} کانفیگ" else "Refreshed: ${sub.configCount} configs",
-                            Toast.LENGTH_SHORT,
-                        ).show()
-                    } else if (sub != null) {
-                        Toast.makeText(context, sub.lastError, Toast.LENGTH_LONG).show()
-                    }
-                }
-            },
-            onProbeAll = {
-                ScanManager.probePrivateSubConfigs(activePrivateSub.id) { ok, total ->
-                    Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
-                }
-            },
-            onDelete = {
-                ScanManager.removePrivateSub(activePrivateSub.id)
-                selectedPrivateSubId = null
-            },
-            onConnectNode = { node ->
-                requestConnectVpn(node)
-                selectedPrivateSubId = null
-            },
-            onTogglePin = { node ->
-                val added = ScanManager.togglePinNode(node)
-                Toast.makeText(context, if (added) s.pinSavedToast else s.pinRemovedToast, Toast.LENGTH_SHORT).show()
-            },
-            onCopyRaw = { rawCfg ->
-                ExportHelper.copyText(context, "config", rawCfg)
-                Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
             },
         )
     }
