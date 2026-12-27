@@ -2,107 +2,121 @@
 
 # 🚀 ArminNg 🛰️
 
-### اسکنر کانفیگ و کلاینت VPN اندروید ✨
-### Android config scanner & VPN client ✨
+### Android config scanner & VPN client — real tunnel tests, honest delay, signed updates ✨
 
-[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#-نصب)
-[![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#-معماری)
+[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
+[![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
+[![Version](https://img.shields.io/badge/version-1.1.8-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Release](https://img.shields.io/badge/release-1.1.8-success)](#-نصب)
+[![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
-**فارسی 🇮🇷 | [English](#-english)**
+[🚀 Quick Start](#install) • [💡 Features](#features) • [📸 Screenshots](#screenshots) • [🛠️ Build](#build-from-source) • [❓ FAQ](#faq)
+
+**🇬🇧 English** • [🇮🇷 فارسی](README.fa.md) • [🇷🇺 Русский](README.ru.md) • [🇨🇳 中文](README.zh-CN.md) • [🇸🇦 العربية](README.ar.md)
 
 </div>
 
 ---
 
-## 🌟 معرفی
+## 🤔 Why ArminNg?
 
-**ArminNg** یک اپ اندرویدی برای پیدا کردن، آزمودن و وصل شدن به کانفیگ‌های VPN است 🔍📡
-اپ اول کانفیگ‌ها را با یک پیش‌بررسی سریع TCP غربال می‌کند، بعد هر کاندید را واقعاً با موتور **Xray-core** تست می‌کند تا IP خروجی و کشورش مشخص شود 🌍✅ و در نهایت با همان نودِ تأییدشده وصل می‌شود 🔐
+Most config lists are full of dead nodes, and most "ping" numbers are fiction. ArminNg **actually tests every candidate through a real Xray tunnel** before showing it, so what you see is what connects ✅
 
-> 📌 نسخه منتشرشده فعلی **1.1.8** (versionCode 31) است.
-> نام نمایشی برنامه **ArminNg** است؛ `applicationId` برای حفظ امکان آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` باقی مانده است.
+- ✅ **Verified, not guessed** — exit IP and country are probed from inside the tunnel
+- ✅ **Honest delay** — median warm HTTPS TTFB through the tunnel, no fake 1 ms ping
+- ✅ **Two engines** — Xray-core + Firefox VPN / Fastly MASQUE, with auto-failover
+- ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer fingerprint
+- ✅ **Persian & English** — full FA/EN UI with Vazirmatn and Material You
 
-## ✨ قابلیت‌ها
+> 📌 Current version **1.1.8** (versionCode 31). The display name is **ArminNg**; `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
 
-### 🔍 اسکن و تست
-- ⚡ اسکن دو مرحله‌ای: پیش‌بررسی TCP + تست واقعی تانل با Xray-core
-- 🌍 تشخیص IP خروجی و کشور هر نود از داخل تانل
-- 📶 اندازه‌گیری تأخیر به‌صورت **warm HTTPS TTFB** از داخل تانل (میانه چند نمونه) — عدد صادقانه، بدون پینگ جعلی
-- 🧪 تست دسته‌ای نودهای پین‌شده و کانفیگ‌های شخصی
+## 🔄 How It Works
 
-### 📥 ساب و کانفیگ
-- 📋 ایمپورت یکپارچه با چسباندن: کانفیگ تکی/چندتایی و لینک ساب `http/https`
-- 🧩 پشتیبانی از Base64 (حتی با BOM، فاصله و padding ناقص)، Double Base64، URL-encode، JSON ‏(Xray / Sing-box) و Clash YAML
-- 📊 نمایش حجم مصرفی، باقی‌مانده و کل (GB) + روزهای باقی‌مانده تا انقضای ساب
-- 📌 پین کردن، کپی و اتصال مستقیم از لیست کانفیگ‌ها
-
-### 🔌 اتصال VPN
-- 🛠️ پروتکل‌ها: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2**
-- 🔀 موتور دوم **Firefox VPN / Fastly MASQUE** در کنار Xray-core
-- 🔄 Auto-Failover هنگام قطع شدن نود فعال
-- ✂️ Split tunneling، دور زدن ترافیک ایران 🇮🇷 و LAN 🏠
-- 🌐 تنظیم DNS / DoH، ‏TLS fragment، مسدودسازی QUIC و پروکسی محلی
-- 🎛️ تنظیم MTU و کاشی Quick Settings برای اتصال سریع
-
-### 🔐 امنیت و حریم خصوصی
-- ✍️ آپدیت خودکار فقط با راستی‌آزمایی امضا: پین فینگرپرینت گواهی Release + بررسی امضای **Ed25519** مانیفست آپدیت
-- 🧬 دلتا آپدیت فقط بین نسخه‌های هم‌امضا
-- 🗄️ ذخیره‌سازی لینک‌ها، پین‌شده‌ها و ساب‌های شخصی با Android Keystore ‏(`AES-256-GCM`)
-- 💾 بکاپ/بازیابی رمزدار (`PBKDF2WithHmacSHA256` + `AES-256-GCM`)
-- 🧹 گزارش باگ پاک‌سازی‌شده، بدون افشای کانفیگ و سکرت
-
-### 🎨 تجربه کاربری
-- 🌑 طراحی AMOLED تمیز با فونت وزیرمتن
-- 🎨 رنگ‌بندی Material You
-- 🌍 رابط کاربری فارسی 🇮🇷 و انگلیسی 🇬🇧
-
-## 📸 اسکرین‌شات‌ها
-
-<!-- TODO: اسکرین‌شات‌ها را در docs/screenshots/ بگذارید و لینک‌ها را فعال کنید -->
-| 🏠 خانه | 🌍 کشورها | ⚙️ تنظیمات |
-|:---:|:---:|:---:|
-| _به‌زودی_ 📷 | _به‌زودی_ 📷 | _به‌زودی_ 📷 |
-
-<!--
-![Home](docs/screenshots/home.png)
-![Countries](docs/screenshots/countries.png)
-![Settings](docs/screenshots/settings.png)
--->
-
-## 📲 نصب
-
-1. آخرین APK امضاشده را از بخش [Releases](../../releases) دانلود کنید ⬇️
-2. معماری مناسب گوشی‌تان را انتخاب کنید: `arm64-v8a` برای بیشتر گوشی‌های جدید 📱 و `armeabi-v7a` برای دستگاه‌های قدیمی‌تر
-3. نصب کنید و مجوز VPN اندروید را تأیید کنید ✅
-
-> 🔎 **راستی‌آزمایی:** فقط APKهایی را نصب کنید که امضای Release آن‌ها با فینگرپرینت زیر یکی باشد:
->
-> - **Release APK Signer SHA-256:**
->   `7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317`
-> - **Update Manifest Ed25519 Public Key (hex):**
->   `cfd1e0fabf7d945c87b64565f244a6280e5afb3cbb1f64a8103e1e143caee4b1`
->
-> این‌ها کلید **عمومی** راستی‌آزمایی‌اند و انتشارشان عمدی است؛ کلید خصوصی و رمز امضا هرگز داخل مخزن نیستند 🔐
-
-**پیش‌نیاز:** اندروید 7.0 ‏(API 24) یا بالاتر 🤖
-
-## 🛠️ بیلد از سورس
-
-**پیش‌نیازها:** JDK 17 ☕ · Android SDK 35 🤖 · Gradle
-
-> 📦 **درباره `libv2ray.aar`:** این فایل (63MB) از سقف آپلود وب گیت‌هاب بزرگ‌تر است، پس به [Release v1.1.4](https://github.com/Armin13891219A/ArminNG/releases/tag/v1.1.4) پیوست شده است. CI آن را خودکار در `app/libs/` دانلود می‌کند؛ برای بیلد محلی، آن را از [این لینک](https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.4/libv2ray.aar) بگیرید و قبل از بیلد در مسیر `app/libs/libv2ray.aar` قرار دهید.
-
-```bash
-# تست واحد + بیلد دیباگ 🧪
-gradle testDebugUnitTest assembleDebug
+```text
+Configs / subscriptions
+        │
+        ▼
+Stage 1: DNS + TCP pre-check ──► dead hosts dropped fast ⚡
+        │
+        ▼
+Stage 2: real Xray tunnel test ──► exit IP 🌍 + country + HTTPS TTFB 📶
+        │
+        ▼
+Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 ```
 
-### ✍️ بیلد Release امضاشده
+## 💡 Features
 
-اعتبارنامه امضا **خارج از مخزن** نگه داشته می‌شود و هرگز کامیت نمی‌شود 🚫🔑
-فایل `signing.properties` را در `~/.subscanner-signing/` بسازید (یا مسیرش را با متغیر محیطی `SUBSCANNER_SIGNING_PROPS` بدهید):
+### 🔍 Scan & test
+- ⚡ Two-stage scan: TCP pre-check + real Xray tunnel verification
+- 🌍 Exit-IP and country detection from inside the tunnel
+- 📶 Median warm HTTPS TTFB delay measurement — honest numbers only
+- 🧪 Batch testing for pinned nodes and personal configs
+
+### 📥 Subscriptions & configs
+- 📋 Unified paste import: single/multiple configs and `http/https` subscription links
+- 🧩 Base64 (incl. BOM, whitespace, missing padding), Double Base64, URL-encoded, JSON (Xray / Sing-box), Clash YAML
+- 📊 Usage, remaining/total traffic (GB), and days until expiry
+- 📌 Pin, copy, and connect straight from the config list
+
+### 🔌 VPN connection
+- 🛠️ Protocols: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2**
+- 🔀 Second engine: **Firefox VPN / Fastly MASQUE**
+- 🔄 Auto-failover when the active node drops
+- ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass
+- 🌐 DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU setting
+- 🎛️ Quick Settings tile for one-tap connect
+
+### 🔐 Security & privacy
+- ✍️ Signature-verified updates from **GitHub Releases** (Ed25519 manifest + pinned signer)
+- 🧬 Delta updates only between same-signer builds
+- 🗄️ Android Keystore encrypted storage (`AES-256-GCM`)
+- 💾 Password-encrypted backup/restore (`PBKDF2WithHmacSHA256` + `AES-256-GCM`)
+- 🧹 Sanitized bug reports — no configs or secrets leak
+
+## 📸 Screenshots
+
+| 🏠 Connected | 🌍 Configs | 📥 Subscription | 🛡️ Protection |
+|:---:|:---:|:---:|:---:|
+| <img src="docs/screenshots/home-connected.png" width="200"> | <img src="docs/screenshots/configs.png" width="200"> | <img src="docs/screenshots/subscription.png" width="200"> | <img src="docs/screenshots/settings.png" width="200"> |
+
+> 📸 UI mockups based on the current 1.1.8 interface and theme — labeled as mockups, not device captures.
+
+
+<a id="install"></a>
+## 🚀 Quick Start / Install
+
+1. Download the signed APK from [GitHub Releases](https://github.com/Armin13891219A/ArminNG/releases) ⬇️
+2. Pick your ABI: `arm64-v8a` for most modern phones 📱, `armeabi-v7a` for older devices
+3. Install, approve the Android VPN permission, paste a config or subscription, scan, connect ✅
+
+**Requires:** Android 7.0 (API 24)+ 🤖
+
+> 🔎 **Verify before installing** — only trust APKs whose release signer matches:
+> - **Release APK Signer SHA-256:** `7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317`
+> - **Update Manifest Ed25519 Public Key (hex):** `cfd1e0fabf7d945c87b64565f244a6280e5afb3cbb1f64a8103e1e143caee4b1`
+>
+> These are **public** verification keys, published on purpose. Private keys and signing passwords are never in this repository 🔐
+
+## 🔄 Updates
+
+Updates are distributed through **GitHub Releases** — the old Google Drive update path is gone. The in-app updater checks the Ed25519-signed manifest, downloads the release (delta when possible), and only installs it if the APK signer fingerprint matches the pinned value above ⛔
+
+<a id="build-from-source"></a>
+## 🛠️ Build from Source
+
+**Requires:** JDK 17 ☕ · Android SDK 35 🤖 · Gradle
+
+```bash
+gradle testDebugUnitTest assembleDebug 🧪
+```
+
+> 📦 **Note:** the Xray engine ships as `app/libs/libv2ray.aar`. Keep that file in place when building; without it the app cannot compile or run its Xray engine.
+
+### ✍️ Signed release build
+
+Signing credentials live **outside** the repository and are never committed 🚫🔑
+Create `~/.subscanner-signing/signing.properties` (or point `SUBSCANNER_SIGNING_PROPS` at your file):
 
 ```properties
 storeFile=/path/to/release.jks
@@ -115,114 +129,58 @@ keyPassword=YOUR_PASSWORD
 gradle testDebugUnitTest assembleRelease 🚀
 ```
 
-> ⚠️ اگر فایل امضا نباشد، بیلد Release بدون امضای رسمی ساخته می‌شود و آپدیتر آن را به‌عنوان نسخه رسمی قبول نمی‌کند.
-
-### 📦 ابزارهای انتشار
+Release tooling:
 
 ```bash
-# بسته‌بندی سورس تمیز، بدون رمزها و خروجی بیلد 🧹
-python3 scripts/pack_source.py ArminNg-source.zip
-
-# امضای مانیفست آپدیت با کلید خصوصی Ed25519 (خارج از مخزن) ✍️
-python3 scripts/sign_manifest.py /path/to/manifest_ed25519_priv.pem raw_manifest.json version-release.json
+python3 scripts/pack_source.py ArminNg-source.zip   # clean source pack 🧹
+python3 scripts/sign_manifest.py /path/to/manifest_ed25519_priv.pem raw_manifest.json version-release.json  # sign update manifest ✍️
 ```
 
-## 🏗️ معماری
+<a id="architecture"></a>
+## 🏗️ Architecture
 
-اپ با **Kotlin** و **Jetpack Compose** نوشته شده و منطق اصلی‌اش در چند لایه جدا قرار دارد 🧱
+Kotlin + Jetpack Compose, layered by responsibility 🧱
 
 ```text
 app/src/main/java/app/subscanner/android/
-├── core/       # 🧠 مدل‌ها، پارس ساب/کانفیگ، ساخت کانفیگ Xray، پروب GeoIP/TTFB،
-│               #    ذخیره امن، بکاپ، آپدیتر و راستی‌آزمایی Ed25519
-├── scan/       # 🔍 مدیریت اسکن دو مرحله‌ای و سرویس پیش‌زمینه اسکن
-├── vpn/        # 🔌 سرویس VPN اندروید، مدیریت اتصال و کاشی Quick Settings
-├── firefox/    # 🦊 موتور دوم Firefox VPN / Fastly MASQUE
-└── ui/         # 🎨 صفحه‌ها و کامپوننت‌های Compose، تم و رشته‌های فارسی/انگلیسی
+├── core/       # 🧠 models, sub/config parsing, Xray config builder, GeoIP/TTFB probe,
+│               #    secure storage, backup, updater, Ed25519 verification
+├── scan/       # 🔍 two-stage scan manager + foreground scan service
+├── vpn/        # 🔌 Android VPN service, connection manager, QS tile
+├── firefox/    # 🦊 Firefox VPN / Fastly MASQUE second engine
+└── ui/         # 🎨 Compose screens/components, theme, FA/EN strings
 ```
 
-- 🔍 **مرحله ۱ اسکن:** حل DNS و پیش‌بررسی TCP برای حذف سریع میزبان‌های مرده
-- 🛰️ **مرحله ۲ اسکن:** اجرای واقعی هر کاندید در Xray-core و پروب HTTPS از داخل تانل برای IP خروجی، کشور و تأخیر
-- 🔐 **آپدیت:** مانیفست با Ed25519 امضا می‌شود و APK فقط وقتی پذیرفته می‌شود که فینگرپرینت امضایش با مقدار پین‌شده یکی باشد
+<a id="faq"></a>
+## ❓ FAQ
 
-## 🔄 آپدیت خودکار و راستی‌آزمایی امضا
+**Is the delay a real ping?** 📶
+No — and the app says so. It is the median warm HTTPS time-to-first-byte through the tunnel to a GeoIP endpoint, which reflects real browsing delay better than an ICMP ping to the server.
 
-1. 📥 اپ مانیفست نسخه جدید را می‌گیرد
-2. ✍️ امضای Ed25519 مانیفست با کلید عمومی بالا بررسی می‌شود
-3. 🧬 اگر دلتا آپدیت ممکن باشد، فقط تکه‌های تغییرکرده دانلود می‌شوند
-4. 🔎 فینگرپرینت گواهی APK نهایی با مقدار پین‌شده مقایسه می‌شود؛ ناهم‌خوانی یعنی توقف آپدیت ⛔
+**Why is `applicationId` still `app.subscanner.android`?** 🏷️
+So existing installs update in place and backups stay compatible after the rename to ArminNg.
 
-## 🛡️ حریم خصوصی
+**Where do updates come from?** 🔄
+GitHub Releases only, verified by Ed25519 manifest signature and the pinned signer fingerprint.
 
-- 🗄️ کانفیگ‌ها، ساب‌های شخصی و پین‌شده‌ها روی خود دستگاه و رمزنگاری‌شده با Android Keystore نگه داشته می‌شوند
-- 💾 بکاپ‌ها با رمز عبور کاربر رمزنگاری می‌شوند
-- 🧹 گزارش باگ قبل از اشتراک پاک‌سازی می‌شود تا کانفیگ و سکرت لو نرود
-- 🌐 مثل هر کلاینت VPN، ترافیک شما از سروری که خودتان انتخاب می‌کنید عبور می‌کند؛ فقط به کانفیگ‌ها و ساب‌هایی وصل شوید که به آن‌ها اعتماد دارید ⚠️
+**Can I build it myself?** 🛠️
+Yes — see Build from Source. Your own build will have your own signing key, so it will not accept official signed updates.
 
-## 🤝 مشارکت
+**Is my data collected?** 🛡️
+Configs, subscriptions, and pins are stored encrypted on your device. As with any VPN client, your traffic passes through the server you choose — only connect to configs you trust ⚠️
 
-مشارکت خوش‌آمد است! 🎉 قبل از PR لطفاً [CONTRIBUTING.md](CONTRIBUTING.md) را بخوانید و برای گزارش آسیب‌پذیری امنیتی به‌جای issue عمومی، [SECURITY.md](SECURITY.md) را دنبال کنید 🔐
+## 🤝 Contributing
 
-## 📜 مجوز
+Contributions are welcome 🎉 Read [CONTRIBUTING.md](CONTRIBUTING.md) first, and report vulnerabilities privately via [SECURITY.md](SECURITY.md) 🔐
 
-تحت مجوز [GPL-3.0](LICENSE) منتشر شده است ⚖️
+## 📜 License
 
----
-
-<div align="center">
-
-## 🇬🇧 English
-
-</div>
-
-**ArminNg** is an Android app for finding, testing, and connecting to VPN configs 🔍📡
-It first screens configs with a fast TCP pre-check, then really tests each candidate through **Xray-core** to learn its exit IP and country 🌍✅, and finally connects with the verified node 🔐
-
-> 📌 Current released version: **1.1.8** (versionCode 31).
-> The display name is **ArminNg**; `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
-
-### ✨ Features
-
-- ⚡ Two-stage scan: TCP pre-check + real Xray tunnel test with exit-IP/country detection
-- 📶 Honest delay measurement: median warm HTTPS TTFB through the tunnel — no fake ping
-- 📋 Unified paste import: single/multiple configs and `http/https` subscription links
-- 🧩 Base64 (incl. BOM, whitespace, missing padding), Double Base64, URL-encoded, JSON (Xray / Sing-box), and Clash YAML subscriptions
-- 📊 Subscription usage, remaining/total traffic (GB), and days until expiry
-- 🛠️ Protocols: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2**
-- 🔀 Second engine: **Firefox VPN / Fastly MASQUE**, plus auto-failover
-- ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass, DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU setting, Quick Settings tile
-- ✍️ Signature-verified auto-update: pinned release-certificate fingerprint + **Ed25519**-signed update manifest, delta updates between same-signer builds only
-- 🗄️ Android Keystore encrypted storage (`AES-256-GCM`), password-encrypted backup/restore, sanitized bug reports
-- 🌑 AMOLED-friendly Compose UI, Vazirmatn font, Material You colors, Persian 🇮🇷 / English 🇬🇧
-
-### 📲 Install
-
-Download the signed APK from [Releases](../../releases) ⬇️ — `arm64-v8a` for most modern phones 📱, `armeabi-v7a` for older devices. Requires Android 7.0 (API 24)+ 🤖
-Verify the release signer SHA-256 fingerprint shown in the Persian section above before installing 🔎
-
-### 🛠️ Build
-
-Requires JDK 17 ☕, Android SDK 35 🤖, and Gradle:
-
-> 📦 **About `libv2ray.aar`:** at 63MB it exceeds GitHub's web-upload limit, so it is attached to [Release v1.1.4](https://github.com/Armin13891219A/ArminNG/releases/tag/v1.1.4). CI downloads it into `app/libs/` automatically; for a local build, download it from [here](https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.4/libv2ray.aar) and place it at `app/libs/libv2ray.aar` before building.
-
-```bash
-gradle testDebugUnitTest assembleDebug 🧪
-```
-
-Release signing credentials live **outside** the repository in `~/.subscanner-signing/signing.properties` (or the path in `SUBSCANNER_SIGNING_PROPS`) and are never committed 🚫🔑 See the Persian build section for the file format, then run `gradle testDebugUnitTest assembleRelease` 🚀
-
-### 🤝 Contributing & 📜 License
-
-Contributions are welcome 🎉 — see [CONTRIBUTING.md](CONTRIBUTING.md), and report vulnerabilities via [SECURITY.md](SECURITY.md) instead of a public issue 🔐
 Licensed under [GPL-3.0](LICENSE) ⚖️
 
 ---
 
 <div align="center">
 
-ساخته‌شده با ❤️ و کلی ☕ — Made with ❤️ and lots of ☕
-
-⭐ اگر ArminNg به کارتان آمد، به ریپو ستاره بدهید! ⭐
+Made with ❤️ and lots of ☕ — ⭐ Star the repo if ArminNg helps you! ⭐
 
 </div>
