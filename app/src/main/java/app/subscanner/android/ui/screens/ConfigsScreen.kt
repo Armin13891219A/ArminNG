@@ -66,13 +66,13 @@ import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
 
 /**
- * «کانفیگ‌ها» / Configs tab (Armin, 2026-12-27): ONE unified list. Every
- * source — pasted personal sub, imported .txt file, scan link — is a card
- * in «منابع من» at the top. Sub/txt configs are NOT expandable under the
- * card: they merge into the normal country lists below, each carrying a
- * tag with its sub's name (Armin, 2026-12-27).
- * Adding happens from the Add button's sheet; there is no old Sources
- * section anymore. Then pinned, fastest, and country groups.
+ * «کانفیگ‌ها» / Configs tab (Armin, 2026-12-27): ONE unified list and NO
+ * sources section at all. Subs (personal + imported .txt) are plain rows
+ * at the top; tapping a sub opens its configs in a sheet. Sub configs
+ * also merge into the normal country lists below, each carrying a tag
+ * with its sub's name. Scan is global: one «اسکن همه» scans everything
+ * (subs, txt files, scan links, default sub). Adding happens from the
+ * Add button's sheet. Then pinned, fastest, and country groups.
  */
 @Composable
 fun ConfigsScreen(
@@ -104,6 +104,7 @@ fun ConfigsScreen(
     var query by remember { mutableStateOf("") }
     // Personal subs expand/collapse inline, configs directly below the card.
     var addSheetOpen by remember { mutableStateOf(false) }
+    var selectedSubId by remember { mutableStateOf<String?>(null) }
 
     // Scan results + verified sub/txt configs, merged by country.
     val mergedCountries = remember(state) { state.mergedCountries() }
@@ -130,11 +131,6 @@ fun ConfigsScreen(
         if (query.isBlank()) state.importedFiles
         else state.importedFiles.filter { it.fileName.contains(query, ignoreCase = true) }
     }
-    val filteredLinks = remember(linkLines, query) {
-        if (query.isBlank()) linkLines
-        else linkLines.filter { it.contains(query, ignoreCase = true) }
-    }
-    val hasSources = filteredSubs.isNotEmpty() || filteredFiles.isNotEmpty() || filteredLinks.isNotEmpty()
     val isBatchScanningPinned = state.pinnedNodes.isNotEmpty() && state.pinnedNodes.any { it.id in state.probingPinnedIds }
     val fastest = remember(mergedCountries) {
         mergedCountries.sortedBy { it.bestPingMs }.take(6)
@@ -162,6 +158,51 @@ fun ConfigsScreen(
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                     )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (state.privateSubs.isNotEmpty()) {
+                        Surface(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable(onClick = onRefreshAllPrivateSubs),
+                            shape = RoundedCornerShape(99.dp),
+                            color = c.accentContainer,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 11.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                app.subscanner.android.ui.components.RefreshIcon(color = c.accentOnContainer, size = 14.dp)
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier
+                            .height(34.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable(enabled = !state.isRunning, onClick = onScanNow),
+                        shape = RoundedCornerShape(99.dp),
+                        color = if (state.isRunning) c.surface else c.primaryPill,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            PowerIcon(
+                                color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
+                                size = 12.dp,
+                            )
+                            Text(
+                                text = s.scanNow,
+                                fontFamily = VazirmatnFontFamily,
+                                color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
                     Surface(
                         modifier = Modifier
                             .height(34.dp)
@@ -184,6 +225,7 @@ fun ConfigsScreen(
                                 fontWeight = FontWeight.Bold,
                             )
                         }
+                    }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -221,355 +263,122 @@ fun ConfigsScreen(
             }
         }
 
-        // «منابع من»: every source as a card — personal subs, txt files, links.
-        if (hasSources || query.isBlank()) {
-            item {
-                Row(
+        // Subs as plain tappable rows (NO sources section): tap opens the
+        // sub's configs. Scan links have no cards; they live in the Add
+        // sheet's raw editor and are covered by the global scan.
+        items(filteredSubs, key = { "psub:${it.id}" }) { sub ->
+            val results = state.privateSubNodeResults[sub.id].orEmpty()
+            val reachable = results.values.count { it.pingMs > 0 }
+            val bestPing = results.values.filter { it.pingMs > 0 }.minOfOrNull { it.pingMs }
+            val days = sub.daysLeft()
+            val meta = buildString {
+                append("${sub.configCount} ${s.nodesUnit}")
+                if (reachable > 0) append(" · $reachable ✓ · ${bestPing}ms")
+                when {
+                    sub.isExpired() -> append(if (isFa) " · منقضی‌شده" else " · Expired")
+                    days != null -> append(if (isFa) " · $days روز مانده" else " · $days d left")
+                }
+                if (sub.id in state.probingSubIds || sub.id in state.refreshingSubIds) {
+                    append(" · ${s.testingPing}")
+                }
+            }
+            Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                MachinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 18.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
+                        .clickable { selectedSubId = sub.id },
+                    cornerRadius = 16.dp,
+                    borderColor = if (sub.lastError.isNotEmpty() && sub.configCount == 0) {
+                        c.statusRed.copy(alpha = 0.45f)
+                    } else {
+                        c.accent.copy(alpha = 0.28f)
+                    },
                 ) {
-                    Text(
-                        text = s.mySourcesTitle,
-                        fontFamily = VazirmatnFontFamily,
-                        color = c.inkSecondary,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                    )
                     Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (state.privateSubs.isNotEmpty()) {
-                            Surface(
-                                modifier = Modifier
-                                    .height(28.dp)
-                                    .clip(RoundedCornerShape(99.dp))
-                                    .clickable(onClick = onRefreshAllPrivateSubs),
-                                shape = RoundedCornerShape(99.dp),
-                                color = c.accentContainer,
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    app.subscanner.android.ui.components.RefreshIcon(color = c.accentOnContainer, size = 12.dp)
-                                    Text(
-                                        text = s.refreshAll,
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.accentOnContainer,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            }
-                        }
-                        Surface(
-                            modifier = Modifier
-                                .height(28.dp)
-                                .clip(RoundedCornerShape(99.dp))
-                                .clickable(enabled = !state.isRunning, onClick = onScanNow),
-                            shape = RoundedCornerShape(99.dp),
-                            color = if (state.isRunning) c.surface else c.primaryPill,
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            ) {
-                                PowerIcon(
-                                    color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
-                                    size = 12.dp,
-                                )
-                                Text(
-                                    text = s.scanNow,
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-            if (!hasSources) {
-                item {
-                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                        MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 14.dp) {
+                        AviationChip(text = "VIP", highlighted = !sub.isExpired())
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = s.emptySourcesHint,
+                                text = sub.name.ifBlank { sub.url },
                                 fontFamily = VazirmatnFontFamily,
-                                color = c.inkMuted,
-                                fontSize = 11.5.sp,
-                                lineHeight = 18.sp,
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                color = c.inkPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = meta,
+                                fontFamily = VazirmatnFontFamily,
+                                color = if (reachable > 0) c.statusGreen else c.inkMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        Text(
+                            text = if (isFa) "‹" else "›",
+                            color = c.inkMuted,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
-            items(filteredSubs, key = { "psub:${it.id}" }) { sub ->
-                val isRefreshing = sub.id in state.refreshingSubIds
-                val days = sub.daysLeft()
-                val expired = sub.isExpired()
-                val usedGb = "%.2f".format(sub.usedBytes / (1024f * 1024f * 1024f))
-                val remGb = "%.2f".format(sub.remainingBytes / (1024f * 1024f * 1024f))
-                val totalGb = "%.2f".format(sub.totalBytes / (1024f * 1024f * 1024f))
-                val expireText = when {
-                    days == null -> if (isFa) "بدون انقضا" else "No expiry"
-                    expired -> if (isFa) "منقضی‌شده" else "Expired"
-                    days == 0 -> if (isFa) "امروز منقضی می‌شود" else "Expires today"
-                    else -> if (isFa) "$days روز مانده" else "$days d left"
-                }
-                val expireColor = when {
-                    expired -> c.statusRed
-                    days != null && days <= 3 -> c.signalAmber
-                    else -> c.statusGreen
-                }
-                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                    MachinedCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
-                        borderColor = if (sub.lastError.isNotEmpty() && sub.configCount == 0) {
-                            c.statusRed.copy(alpha = 0.45f)
-                        } else {
-                            c.accent.copy(alpha = 0.28f)
-                        },
+        }
+        items(filteredFiles, key = { "txt:${it.id}" }) { file ->
+            val results = state.privateSubNodeResults[file.id].orEmpty()
+            val reachable = results.values.count { it.pingMs > 0 }
+            val bestPing = results.values.filter { it.pingMs > 0 }.minOfOrNull { it.pingMs }
+            val meta = buildString {
+                append(s.txtConfigsCount(file.configCount))
+                if (reachable > 0) append(" · $reachable ✓ · ${bestPing}ms")
+                if (file.id in state.probingSubIds) append(" · ${s.testingPing}")
+            }
+            Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                MachinedCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { selectedSubId = file.id },
+                    cornerRadius = 16.dp,
+                    borderColor = c.accent.copy(alpha = 0.28f),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AviationChip(text = "VIP", highlighted = !expired)
-                                Spacer(Modifier.width(9.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = sub.name.ifBlank { sub.url },
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.inkPrimary,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = "${sub.configCount} ${s.nodesUnit} · $expireText",
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = expireColor,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable(enabled = !isRefreshing) { onRefreshPrivateSub(sub.id) }
-                                        .padding(7.dp),
-                                ) {
-                                    app.subscanner.android.ui.components.RefreshIcon(
-                                        color = if (isRefreshing) c.accent else c.inkSecondary,
-                                        size = 16.dp,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onRemovePrivateSub(sub.id) }
-                                        .padding(7.dp),
-                                ) {
-                                    TrashIcon(color = c.inkMuted, size = 16.dp)
-                                }
-                            }
-
-                            if (isRefreshing) {
-                                androidx.compose.runtime.CompositionLocalProvider(
-                                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
-                                ) {
-                                    app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
-                                        color = c.accent,
-                                        trackColor = c.surfaceElevated,
-                                        strokeWidth = 3.4.dp,
-                                        wavelength = 24.dp,
-                                        amplitude = 2.4.dp,
-                                    )
-                                }
-                            } else if (!sub.isUnlimited) {
-                                androidx.compose.runtime.CompositionLocalProvider(
-                                    androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
-                                ) {
-                                    app.subscanner.android.ui.components.WavyLinearProgressIndicator(
-                                        progress = sub.usageFraction,
-                                        color = when {
-                                            sub.usageFraction >= 0.9f -> c.statusRed
-                                            sub.usageFraction >= 0.72f -> c.signalAmber
-                                            else -> c.accent
-                                        },
-                                        trackColor = c.surfaceElevated,
-                                        strokeWidth = 3.8.dp,
-                                        wavelength = 24.dp,
-                                        amplitude = 2.3.dp,
-                                        animated = false,
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                ) {
-                                    Text(
-                                        text = if (isFa) "مصرف: $usedGb از $totalGb GB" else "Used: $usedGb / $totalGb GB",
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.inkSecondary,
-                                        fontSize = 11.sp,
-                                    )
-                                    Text(
-                                        text = if (isFa) "مانده: $remGb GB" else "Left: $remGb GB",
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.accent,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                            } else {
-                                Text(
-                                    text = if (isFa) "حجم نامحدود · مصرف‌شده: $usedGb GB" else "Unlimited · Used: $usedGb GB",
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = c.statusGreen,
-                                    fontSize = 11.sp,
-                                )
-                            }
-
-                            if (sub.lastError.isNotEmpty()) {
-                                Text(
-                                    text = sub.lastError,
-                                    fontFamily = FontFamily.Monospace,
-                                    color = c.statusRed,
-                                    fontSize = 10.5.sp,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            SourceStatusRow(
-                                results = state.privateSubNodeResults[sub.id].orEmpty(),
-                                totalConfigs = sub.configCount,
-                                isProbing = sub.id in state.probingSubIds,
-                                isFa = isFa,
-                                onProbeAll = { onProbePrivateSub(sub.id) },
+                        AviationChip(text = "TXT", highlighted = true)
+                        Spacer(Modifier.width(9.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = file.fileName,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkPrimary,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = meta,
+                                fontFamily = VazirmatnFontFamily,
+                                color = if (reachable > 0) c.statusGreen else c.inkMuted,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
-                    }
-                }
-            }
-            items(filteredFiles, key = { "txt:${it.id}" }) { file ->
-                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                    MachinedCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
-                        borderColor = c.accent.copy(alpha = 0.28f),
-                    ) {
-                        Column(modifier = Modifier.padding(13.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AviationChip(text = "TXT", highlighted = true)
-                                Spacer(Modifier.width(9.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = file.fileName,
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.inkPrimary,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = s.txtConfigsCount(file.configCount) +
-                                            if (file.addedAt.isNotBlank()) " · ${file.addedAt}" else "",
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.inkMuted,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                    )
-                                }
-                                Box(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(8.dp))
-                                        .clickable { onRemoveImportedFile(file.id) }
-                                        .padding(7.dp),
-                                ) {
-                                    TrashIcon(color = c.inkMuted, size = 16.dp)
-                                }
-                            }
-                            SourceStatusRow(
-                                results = state.privateSubNodeResults[file.id].orEmpty(),
-                                totalConfigs = file.configCount,
-                                isProbing = file.id in state.probingSubIds,
-                                isFa = isFa,
-                                onProbeAll = { onProbeImportedFile(file.id) },
-                            )
-                        }
-                    }
-                }
-            }
-            itemsIndexed(filteredLinks, key = { _, url -> "link:$url" }) { _, url ->
-                val isRepo = Regex("^https?://github\\.com/[^/]+/[^/]+/?$").matches(url)
-                val badge = when {
-                    isRepo -> "REPO"
-                    url.contains("sub", ignoreCase = true) -> "SUB"
-                    else -> "RAW"
-                }
-                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
-                    MachinedCard(
-                        modifier = Modifier.fillMaxWidth(),
-                        cornerRadius = 16.dp,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AviationChip(text = badge, highlighted = isRepo)
-                            Spacer(Modifier.width(9.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = url.removePrefix("https://").removePrefix("http://"),
-                                    color = c.inkPrimary,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Text(
-                                    text = s.linkSourceHint,
-                                    fontFamily = VazirmatnFontFamily,
-                                    color = c.inkMuted,
-                                    fontSize = 10.5.sp,
-                                )
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { onCopyRaw(url) }
-                                    .padding(7.dp),
-                            ) {
-                                CopyIcon(color = c.inkMuted, size = 16.dp)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable {
-                                        onUpdateLinks(linkLines.filterNot { it == url }.joinToString("\n"))
-                                    }
-                                    .padding(7.dp),
-                            ) {
-                                TrashIcon(color = c.inkMuted, size = 16.dp)
-                            }
-                        }
+                        Text(
+                            text = if (isFa) "‹" else "›",
+                            color = c.inkMuted,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
                     }
                 }
             }
@@ -882,7 +691,7 @@ fun ConfigsScreen(
     }
 
     if (addSheetOpen) {
-        AddSourceSheet(
+        AddSheet(
             linksText = state.linksText,
             onDismiss = { addSheetOpen = false },
             onPaste = {
@@ -901,6 +710,49 @@ fun ConfigsScreen(
                 onImportTxt()
             },
             onUpdateLinks = onUpdateLinks,
+        )
+    }
+
+    val selectedSub = state.privateSubs.firstOrNull { it.id == selectedSubId }
+    val selectedFile = state.importedFiles.firstOrNull { it.id == selectedSubId }
+    if (selectedSub != null || selectedFile != null) {
+        SubDetailSheet(
+            title = selectedSub?.name?.ifBlank { selectedSub.url } ?: selectedFile!!.fileName,
+            badge = if (selectedSub != null) "VIP" else "TXT",
+            configs = selectedSub?.cachedConfigs ?: selectedFile!!.cachedConfigs,
+            results = state.privateSubNodeResults[selectedSubId].orEmpty(),
+            isProbing = selectedSubId in state.probingSubIds,
+            isRefreshing = selectedSubId in state.refreshingSubIds,
+            subMeta = selectedSub?.let { sub ->
+                val usedGb = "%.2f".format(sub.usedBytes / (1024f * 1024f * 1024f))
+                val remGb = "%.2f".format(sub.remainingBytes / (1024f * 1024f * 1024f))
+                val totalGb = "%.2f".format(sub.totalBytes / (1024f * 1024f * 1024f))
+                buildString {
+                    if (sub.isUnlimited) {
+                        append(if (isFa) "حجم نامحدود · مصرف‌شده: $usedGb GB" else "Unlimited · Used: $usedGb GB")
+                    } else {
+                        append(if (isFa) "مصرف: $usedGb از $totalGb GB · مانده: $remGb GB" else "Used: $usedGb / $totalGb GB · Left: $remGb GB")
+                    }
+                    if (sub.lastError.isNotEmpty()) append("\n${sub.lastError}")
+                }
+            } ?: selectedFile?.addedAt?.takeIf { it.isNotBlank() },
+            pinnedIds = pinnedIds,
+            activeNodeKey = activeNodeKey,
+            onDismiss = { selectedSubId = null },
+            onProbeAll = {
+                if (selectedSub != null) onProbePrivateSub(selectedSub.id)
+                else if (selectedFile != null) onProbeImportedFile(selectedFile.id)
+            },
+            onRefresh = selectedSub?.let { sub -> { onRefreshPrivateSub(sub.id) } },
+            onCopySubLink = selectedSub?.let { sub -> { onCopyRaw(sub.url) } },
+            onDelete = {
+                if (selectedSub != null) onRemovePrivateSub(selectedSub.id)
+                else if (selectedFile != null) onRemoveImportedFile(selectedFile.id)
+                selectedSubId = null
+            },
+            onConnectNode = onConnectNode,
+            onTogglePin = onTogglePinNode,
+            onCopyRaw = onCopyRaw,
         )
     }
 }
@@ -1141,13 +993,14 @@ private fun SheetActionButton(
 
 
 /**
- * Add-source sheet (Armin, 2026-12-27): the ONLY place sources are added —
- * paste configs/sub link, add a scan link, or import a .txt file (which
- * becomes a local sub card). Raw link editing lives here too, collapsed.
+ * Add sheet (Armin, 2026-12-27): paste configs/sub link (just adds the
+ * sub — no source section anywhere), import a .txt file (local sub), or
+ * add a scan link. Raw link editing lives here too, collapsed; scan
+ * links are covered by the one global scan.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun AddSourceSheet(
+private fun AddSheet(
     linksText: String,
     onDismiss: () -> Unit,
     onPaste: () -> Unit,
@@ -1430,69 +1283,230 @@ private fun AddSourceSheet(
 }
 
 /**
- * Status row on a personal-sub / txt source card: how many of its configs
- * are reachable (they appear tagged in the country lists below), the best
- * ping, and a ping-all action. No expandable config list (Armin 2026-12-27).
+ * A sub's own configs (Armin, 2026-12-27): tapping a sub row in
+ * «کانفیگ‌ها» opens this sheet listing ALL its configs — verified ones
+ * first by ping, the rest after — with connect/pin/copy per config and
+ * ping-all / refresh / copy-link / delete for the sub itself. The same
+ * configs also live tagged in the country lists.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SourceStatusRow(
+private fun SubDetailSheet(
+    title: String,
+    badge: String,
+    configs: List<String>,
     results: Map<String, VerifiedNode>,
-    totalConfigs: Int,
     isProbing: Boolean,
-    isFa: Boolean,
+    isRefreshing: Boolean,
+    subMeta: String?,
+    pinnedIds: Set<String>,
+    activeNodeKey: String?,
+    onDismiss: () -> Unit,
     onProbeAll: () -> Unit,
+    onRefresh: (() -> Unit)?,
+    onCopySubLink: (() -> Unit)?,
+    onDelete: () -> Unit,
+    onConnectNode: (VerifiedNode) -> Unit,
+    onTogglePin: (VerifiedNode) -> Unit,
+    onCopyRaw: (String) -> Unit,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
-    val reachable = results.values.count { it.pingMs > 0 }
-    val bestPing = results.values.filter { it.pingMs > 0 }.minOfOrNull { it.pingMs }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = when {
-                isProbing -> s.testingPing
-                reachable > 0 -> if (isFa) {
-                    "$reachable از $totalConfigs سالم · بهترین ${bestPing}ms"
-                } else {
-                    "$reachable/$totalConfigs reachable · best ${bestPing}ms"
-                }
-                else -> if (isFa) {
-                    "کانفیگ‌های سالم با تگ این منبع در لیست کشورها می‌آیند"
-                } else {
-                    "Reachable configs appear tagged in the country lists"
-                }
-            },
-            fontFamily = VazirmatnFontFamily,
-            color = if (reachable > 0) c.statusGreen else c.inkMuted,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.weight(1f),
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val rows = remember(configs, results) {
+        configs.mapNotNull { raw ->
+            val details = SubParser.parseConfig(raw) ?: return@mapNotNull null
+            Triple(raw, details, results[details.dedupKey()])
+        }.sortedWith(
+            compareBy<Triple<String, app.subscanner.android.core.NodeDetails, VerifiedNode?>> {
+                if (it.third != null && it.third!!.pingMs > 0) 0 else 1
+            }.thenBy { it.third?.pingMs ?: Int.MAX_VALUE },
         )
-        Spacer(Modifier.width(8.dp))
-        Surface(
+    }
+    val reachable = rows.count { it.third != null && it.third!!.pingMs > 0 }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.sheetSurface,
+        contentColor = c.inkPrimary,
+        scrimColor = androidx.compose.ui.graphics.Color.Black.copy(alpha = if (c.isDark) 0.68f else 0.44f),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+    ) {
+        Column(
             modifier = Modifier
-                .height(28.dp)
-                .clip(RoundedCornerShape(99.dp))
-                .clickable(enabled = !isProbing && totalConfigs > 0, onClick = onProbeAll),
-            shape = RoundedCornerShape(99.dp),
-            color = c.accentContainer,
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 26.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 10.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
             ) {
-                app.subscanner.android.ui.components.RefreshIcon(color = c.accentOnContainer, size = 12.dp)
+                AviationChip(text = badge, highlighted = true)
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = "${rows.size} ${s.nodesUnit} · $reachable ✓",
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 12.sp,
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.statusRed.copy(alpha = 0.12f))
+                        .clickable(onClick = onDelete)
+                        .padding(9.dp),
+                ) {
+                    TrashIcon(color = c.statusRed, size = 17.dp)
+                }
+            }
+            if (!subMeta.isNullOrBlank()) {
                 Text(
-                    text = if (isProbing) s.testingPing else s.pingAllBtn,
+                    text = subMeta,
                     fontFamily = VazirmatnFontFamily,
-                    color = c.accentOnContainer,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    color = c.inkSecondary,
+                    fontSize = 11.5.sp,
+                    lineHeight = 17.sp,
                 )
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                SheetActionButton(
+                    if (isProbing) s.testingPing else s.pingAllBtn,
+                    onProbeAll,
+                    Modifier.weight(1f),
+                ) {
+                    app.subscanner.android.ui.components.RefreshIcon(color = c.inkPrimary, size = 15.dp)
+                }
+                if (onRefresh != null) {
+                    SheetActionButton(s.refreshSubBtn, onRefresh, Modifier.weight(1f)) {
+                        app.subscanner.android.ui.components.RefreshIcon(
+                            color = if (isRefreshing) c.accent else c.inkPrimary,
+                            size = 15.dp,
+                        )
+                    }
+                }
+                if (onCopySubLink != null) {
+                    SheetActionButton(s.copySubLinkBtn, onCopySubLink, Modifier.weight(1f)) {
+                        CopyIcon(color = c.inkPrimary, size = 15.dp)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+            if (rows.isEmpty()) {
+                Text(
+                    text = s.subNoConfigs,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 12.5.sp,
+                    lineHeight = 19.sp,
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height((rows.size * 72).coerceIn(130, 380).dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(rows, key = { it.first.hashCode().toString() + it.second.dedupKey() }) { (raw, details, verified) ->
+                        val nodeKey = details.dedupKey()
+                        val isPinned = nodeKey in pinnedIds
+                        val isActive = nodeKey == activeNodeKey
+                        val node = verified ?: VerifiedNode(
+                            rawConfig = raw,
+                            details = details,
+                            pingMs = 0,
+                            exitIp = "",
+                            country = "",
+                            countryCode = "",
+                        )
+                        val remark = remember(raw) {
+                            SubParser.extractRemark(raw).ifBlank { details.host }
+                        }
+                        MachinedCard(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onCopyRaw(raw) },
+                            cornerRadius = 12.dp,
+                            backgroundColor = c.surfaceElevated,
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = remark,
+                                        fontFamily = VazirmatnFontFamily,
+                                        color = if (isActive) c.statusGreen else c.inkPrimary,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(
+                                        text = buildString {
+                                            append("${details.protocol.uppercase()} · ${details.net.uppercase()}")
+                                            if (verified != null && verified.pingMs > 0) {
+                                                append(" · ${verified.countryCode} · ${verified.pingMs}ms")
+                                            }
+                                        },
+                                        style = TextStyle(color = c.inkMuted, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(if (isActive) c.statusGreen else c.surfaceElevated)
+                                        .clickable { onConnectNode(node) }
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                ) {
+                                    PowerIcon(
+                                        color = if (isActive) androidx.compose.ui.graphics.Color.White else c.statusGreen,
+                                        size = 15.dp,
+                                    )
+                                }
+                                Spacer(Modifier.width(4.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onTogglePin(node) }
+                                        .padding(6.dp),
+                                ) {
+                                    BookmarkIcon(
+                                        color = if (isPinned) c.signalAmber else c.inkMuted,
+                                        filled = isPinned,
+                                        size = 16.dp,
+                                    )
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { onCopyRaw(raw) }
+                                        .padding(6.dp),
+                                ) {
+                                    CopyIcon(color = c.inkMuted, size = 15.dp)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }

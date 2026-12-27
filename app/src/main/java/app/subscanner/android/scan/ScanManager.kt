@@ -1080,6 +1080,16 @@ object ScanManager {
         scanJob = scope.launch {
             runScanLoop(context.applicationContext, links, localFiles, preserveExistingResults)
         }
+        // Global scan (Armin, 2026-12-27): ONE scan covers everything —
+        // scan links + default sub + personal subs (in the loop above)
+        // and each sub/txt config's own ping (here), so tagged configs
+        // in the country lists refresh together with the scan results.
+        _state.value.privateSubs
+            .filter { it.cachedConfigs.isNotEmpty() }
+            .forEach { probePrivateSubConfigs(it.id) }
+        _state.value.importedFiles
+            .filter { it.cachedConfigs.isNotEmpty() }
+            .forEach { probeImportedFileConfigs(it.id) }
     }
 
     fun stopScan() {
