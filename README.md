@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Version](https://img.shields.io/badge/version-1.1.8-success)](#install)
+[![Version](https://img.shields.io/badge/version-1.1.9-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
@@ -28,7 +28,7 @@ Most config lists are full of dead nodes, and most "ping" numbers are fiction. A
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer fingerprint
 - ✅ **Persian & English** — full FA/EN UI with Vazirmatn and Material You
 
-> 📌 Current version **1.1.8** (versionCode 31). The display name is **ArminNg**; `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
+> 📌 Current version **1.1.9** (versionCode 32). The display name is **ArminNg**; `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
 
 ## 🔄 How It Works
 

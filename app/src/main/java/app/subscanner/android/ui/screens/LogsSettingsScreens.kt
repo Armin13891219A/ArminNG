@@ -257,7 +257,7 @@ fun SettingsScreen(
     onOpenBatterySettings: () -> Unit,
     onCheckUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
-    onOpenDriveFolder: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
     signerFingerprint: String,
@@ -792,7 +792,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(2.dp))
                             Text(
-                                text = s.driveSourceNote,
+                                text = s.updateSourceNote,
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkMuted,
                                 fontSize = 11.5.sp,
@@ -1005,14 +1005,14 @@ fun SettingsScreen(
                     }
 
                     Text(
-                        text = s.openDriveFolder,
+                        text = s.openReleasesPage,
                         fontFamily = VazirmatnFontFamily,
                         color = c.accent,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier
                             .clip(RoundedCornerShape(6.dp))
-                            .clickable(onClick = onOpenDriveFolder)
+                            .clickable(onClick = onOpenReleasesPage)
                             .padding(horizontal = 4.dp, vertical = 2.dp),
                     )
                 }

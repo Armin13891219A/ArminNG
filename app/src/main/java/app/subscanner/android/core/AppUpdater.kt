@@ -25,7 +25,6 @@ import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.URI
-import java.net.URLEncoder
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
@@ -34,14 +33,12 @@ data class DeltaArtifact(
     val fromVersionCode: Int,
     val baseSha256: String,
     val baseSignerSha256: String = "",
-    val fileId: String,
     val url: String,
     val sha256: String,
     val sizeBytes: Long,
 )
 
 data class ApkArtifact(
-    val fileId: String,
     val url: String,
     val sha256: String,
     val sizeBytes: Long,
@@ -52,7 +49,7 @@ data class UpdateManifest(
     val versionCode: Int,
     val versionName: String,
     val releaseNotes: String,
-    val folderUrl: String,
+    val releaseUrl: String,
     val apks: Map<String, ApkArtifact>,
     val signerSha256: String = "",
 )
@@ -100,9 +97,10 @@ sealed class UpdateUiState {
 
 object AppUpdater {
 
-    const val DRIVE_FOLDER_URL = "https://drive.google.com/drive/folders/166v5csmlLUkwAfg0yfkEDKt71odd8EDi"
-    const val VERSION_JSON_ID = "1joVLi0C-MUgOwnTnwIgEp05veSDD1D_Q"
-    const val VERSION_JSON_URL = "https://drive.usercontent.google.com/download?id=$VERSION_JSON_ID&export=download&confirm=t"
+    const val GITHUB_REPO = "Armin13891219A/ArminNG"
+    const val RELEASES_URL = "https://github.com/$GITHUB_REPO/releases"
+    const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
+    const val MANIFEST_ASSET_NAME = "version-release.json"
 
     /** Pinned official release APK certificate SHA-256 fingerprint (hard-checked before install in release builds). */
     const val PINNED_RELEASE_SIGNER_SHA256 = "7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317"
@@ -110,14 +108,14 @@ object AppUpdater {
     /** Pinned Ed25519 public key (raw 32-byte hex) for verifying signed update manifests. */
     const val MANIFEST_ED25519_PUBKEY_HEX = "cfd1e0fabf7d945c87b64565f244a6280e5afb3cbb1f64a8103e1e143caee4b1"
 
-    private val ALLOWED_HOSTS = setOf("drive.google.com", "drive.usercontent.google.com")
-    private val FILE_ID_REGEX = Regex("^[A-Za-z0-9_-]{10,120}$")
-    private val FORM_ACTION_REGEX = Regex("<form[^>]*id=[\"']download-form[\"'][^>]*action=[\"']([^\"']+)[\"'][^>]*>", RegexOption.IGNORE_CASE)
-    private val HIDDEN_INPUT_REGEX = Regex("<input[^>]*type=[\"']hidden[\"'][^>]*>", RegexOption.IGNORE_CASE)
-    private val NAME_ATTR_REGEX = Regex("name=[\"']([^\"']+)[\"']", RegexOption.IGNORE_CASE)
-    private val VALUE_ATTR_REGEX = Regex("value=[\"']([^\"']*)[\"']", RegexOption.IGNORE_CASE)
+    private val ALLOWED_HOSTS = setOf(
+        "github.com",
+        "api.github.com",
+        "objects.githubusercontent.com",
+        "release-assets.githubusercontent.com",
+    )
     private const val MAX_MANIFEST_BYTES = 256 * 1024
-    private const val MAX_HTML_BYTES = 256 * 1024
+    private const val MAX_RELEASE_JSON_BYTES = 1024 * 1024
     private const val MAX_APK_BYTES = 120L * 1024L * 1024L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -151,11 +149,6 @@ object AppUpdater {
         return scheme == "https" && host in ALLOWED_HOSTS
     }
 
-    fun buildDirectDriveUrl(fileId: String): String? {
-        val id = fileId.trim()
-        if (!FILE_ID_REGEX.matches(id)) return null
-        return "https://drive.usercontent.google.com/download?id=$id&export=download&confirm=t"
-    }
 
     /**
      * Verifies an Ed25519-signed manifest envelope (`format = "subscanner-signed-manifest"`,
@@ -187,21 +180,18 @@ object AppUpdater {
             if (versionCode <= 0 || versionName.isEmpty()) return null
             val releaseNotes = obj.optString("releaseNotes", "").trim()
             val signerSha256 = obj.optString("signerSha256", "").trim().lowercase()
-            val folderUrl = obj.optString("folderUrl", DRIVE_FOLDER_URL).trim()
-                .takeIf { isAllowedUpdateUrl(it) } ?: DRIVE_FOLDER_URL
+            val releaseUrl = obj.optString("releaseUrl", RELEASES_URL).trim()
+                .takeIf { isAllowedUpdateUrl(it) } ?: RELEASES_URL
             val apksObj = obj.optJSONObject("apks") ?: return null
             val apks = LinkedHashMap<String, ApkArtifact>()
             val keys = apksObj.keys()
             while (keys.hasNext()) {
                 val abi = keys.next()
                 val item = apksObj.optJSONObject(abi) ?: continue
-                val fileId = item.optString("fileId", "").trim()
                 val url = item.optString("url", "").trim()
                 val sha256 = item.optString("sha256", "").trim().lowercase()
                 val sizeBytes = item.optLong("sizeBytes", 0L).coerceAtLeast(0L)
-                val resolvedUrl = buildDirectDriveUrl(fileId)
-                    ?: url.takeIf { isAllowedUpdateUrl(it) }
-                    ?: continue
+                val resolvedUrl = url.takeIf { isAllowedUpdateUrl(it) } ?: continue
 
                 val deltas = ArrayList<DeltaArtifact>()
                 val dArr = item.optJSONArray("deltas")
@@ -211,20 +201,16 @@ object AppUpdater {
                         val fromCode = dObj.optInt("fromVersionCode", -1)
                         val baseSha = dObj.optString("baseSha256", "").trim().lowercase()
                         val baseSignerSha = dObj.optString("baseSignerSha256", "").trim().lowercase()
-                        val dFileId = dObj.optString("fileId", "").trim()
                         val dUrl = dObj.optString("url", "").trim()
                         val dSha = dObj.optString("sha256", "").trim().lowercase()
                         val dSize = dObj.optLong("sizeBytes", 0L).coerceAtLeast(0L)
-                        val resolvedDeltaUrl = buildDirectDriveUrl(dFileId)
-                            ?: dUrl.takeIf { isAllowedUpdateUrl(it) }
-                            ?: continue
+                        val resolvedDeltaUrl = dUrl.takeIf { isAllowedUpdateUrl(it) } ?: continue
                         if (fromCode > 0 && baseSha.length == 64 && dSha.length == 64) {
                             deltas.add(
                                 DeltaArtifact(
                                     fromVersionCode = fromCode,
                                     baseSha256 = baseSha,
                                     baseSignerSha256 = baseSignerSha,
-                                    fileId = dFileId,
                                     url = resolvedDeltaUrl,
                                     sha256 = dSha,
                                     sizeBytes = dSize,
@@ -235,7 +221,6 @@ object AppUpdater {
                 }
 
                 apks[abi] = ApkArtifact(
-                    fileId = fileId,
                     url = resolvedUrl,
                     sha256 = sha256,
                     sizeBytes = sizeBytes,
@@ -247,7 +232,7 @@ object AppUpdater {
                 versionCode = versionCode,
                 versionName = versionName,
                 releaseNotes = releaseNotes,
-                folderUrl = folderUrl,
+                releaseUrl = releaseUrl,
                 apks = apks,
                 signerSha256 = signerSha256,
             )
@@ -292,23 +277,71 @@ object AppUpdater {
         }
     }
 
-    fun parseDriveConfirmFormUrl(html: String): String? {
-        val actionMatch = FORM_ACTION_REGEX.find(html) ?: return null
-        val action = actionMatch.groupValues[1].trim()
-        if (!isAllowedUpdateUrl(action)) return null
-        val params = ArrayList<String>()
-        for (match in HIDDEN_INPUT_REGEX.findAll(html)) {
-            val tag = match.value
-            val name = NAME_ATTR_REGEX.find(tag)?.groupValues?.get(1) ?: continue
-            val value = VALUE_ATTR_REGEX.find(tag)?.groupValues?.get(1) ?: ""
-            params.add(
-                "${URLEncoder.encode(name, Charsets.UTF_8.name())}=${URLEncoder.encode(value, Charsets.UTF_8.name())}",
-            )
+
+    /** Compares dotted version names ("1.1.9" > "1.1.8"); non-numeric suffixes ignored. */
+    fun compareVersionNames(a: String, b: String): Int {
+        fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
+            .split('.').map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
+        val pa = parts(a); val pb = parts(b)
+        for (i in 0 until maxOf(pa.size, pb.size)) {
+            val d = (pa.getOrNull(i) ?: 0) - (pb.getOrNull(i) ?: 0)
+            if (d != 0) return d
         }
-        if (params.isEmpty()) return null
-        val sep = if ("?" in action) "&" else "?"
-        val full = "$action$sep${params.joinToString("&")}"
-        return full.takeIf { isAllowedUpdateUrl(it) }
+        return 0
+    }
+
+    data class GitHubRelease(
+        val tagName: String,
+        val versionName: String,
+        val releaseUrl: String,
+        val notes: String,
+        val manifestAssetUrl: String?,
+        val fallbackManifest: UpdateManifest?,
+    )
+
+    /**
+     * Parses api.github.com releases/latest JSON. Finds the signed manifest asset;
+     * also builds a fallback manifest (versionCode = -1, full APK only, signer pin
+     * still hard-checked before install) from APK assets when no manifest is attached.
+     */
+    fun parseGitHubRelease(jsonText: String): GitHubRelease? {
+        return runCatching {
+            val obj = JSONObject(jsonText)
+            val tag = obj.optString("tag_name", "").trim()
+            if (tag.isEmpty()) return null
+            val versionName = tag.removePrefix("v").removePrefix("V")
+            val releaseUrl = obj.optString("html_url", RELEASES_URL).trim()
+                .takeIf { isAllowedUpdateUrl(it) } ?: RELEASES_URL
+            val notes = obj.optString("body", "").trim()
+            var manifestUrl: String? = null
+            val apks = LinkedHashMap<String, ApkArtifact>()
+            val assets = obj.optJSONArray("assets")
+            if (assets != null) {
+                for (i in 0 until assets.length()) {
+                    val a = assets.optJSONObject(i) ?: continue
+                    val name = a.optString("name", "").trim()
+                    val url = a.optString("browser_download_url", "").trim()
+                    if (!isAllowedUpdateUrl(url)) continue
+                    val size = a.optLong("size", 0L).coerceAtLeast(0L)
+                    when {
+                        name == MANIFEST_ASSET_NAME -> manifestUrl = url
+                        name.endsWith(".apk", ignoreCase = true) && name.contains("arm64-v8a") ->
+                            apks["arm64-v8a"] = ApkArtifact(url = url, sha256 = "", sizeBytes = size)
+                        name.endsWith(".apk", ignoreCase = true) && name.contains("armeabi-v7a") ->
+                            apks["armeabi-v7a"] = ApkArtifact(url = url, sha256 = "", sizeBytes = size)
+                    }
+                }
+            }
+            val fallback = if (apks.isEmpty()) null else UpdateManifest(
+                versionCode = -1,
+                versionName = versionName,
+                releaseNotes = notes,
+                releaseUrl = releaseUrl,
+                apks = apks,
+                signerSha256 = PINNED_RELEASE_SIGNER_SHA256,
+            )
+            GitHubRelease(tag, versionName, releaseUrl, notes, manifestUrl, fallback)
+        }.getOrNull()
     }
 
     fun checkForUpdate(
@@ -322,39 +355,52 @@ object AppUpdater {
         _state.value = UpdateUiState.Checking
         activeJob = scope.launch {
             try {
-                val req = Request.Builder()
-                    .url(VERSION_JSON_URL)
-                    .header("User-Agent", "SubScannerAndroid/$currentVersionName")
-                    .header("Cache-Control", "no-cache")
-                    .build()
-                val resp = executeCancellable(manifestClient, req)
-                if (resp == null) {
-                    _state.value = UpdateUiState.Failed("Network timeout or unreachable Google Drive")
+                suspend fun fetchText(url: String, maxBytes: Int): String? {
+                    val req = Request.Builder()
+                        .url(url)
+                        .header("User-Agent", "ArminNg/$currentVersionName")
+                        .header("Accept", "application/vnd.github+json")
+                        .header("Cache-Control", "no-cache")
+                        .build()
+                    val resp = executeCancellable(manifestClient, req) ?: return null
+                    return resp.use { if (it.isSuccessful) readLimitedString(it, maxBytes) else null }
+                }
+                val releaseJson = fetchText(LATEST_RELEASE_API_URL, MAX_RELEASE_JSON_BYTES)
+                if (releaseJson == null) {
+                    _state.value = UpdateUiState.Failed("Network timeout or unreachable GitHub")
                     return@launch
                 }
-                val bodyText = resp.use {
-                    if (!it.isSuccessful) {
-                        _state.value = UpdateUiState.Failed("HTTP ${it.code}")
-                        return@launch
-                    }
-                    readLimitedString(it, MAX_MANIFEST_BYTES)
+                val release = parseGitHubRelease(releaseJson)
+                if (release == null) {
+                    _state.value = UpdateUiState.Failed("Invalid GitHub release data")
+                    return@launch
                 }
-                val manifest = if (!app.subscanner.android.BuildConfig.DEBUG) {
-                    parseAndVerifySignedManifest(bodyText)
-                } else {
-                    parseAndVerifySignedManifest(bodyText) ?: parseManifest(bodyText)
-                }
-                if (manifest == null) {
-                    _state.value = UpdateUiState.Failed(
-                        if (!app.subscanner.android.BuildConfig.DEBUG) {
-                            "Manifest signature verification failed (Ed25519)"
+                var manifest: UpdateManifest? = null
+                if (release.manifestAssetUrl != null) {
+                    val bodyText = fetchText(release.manifestAssetUrl, MAX_MANIFEST_BYTES)
+                    if (bodyText != null) {
+                        manifest = if (!app.subscanner.android.BuildConfig.DEBUG) {
+                            parseAndVerifySignedManifest(bodyText)
                         } else {
-                            "Invalid version manifest"
-                        },
-                    )
+                            parseAndVerifySignedManifest(bodyText) ?: parseManifest(bodyText)
+                        }
+                        if (manifest == null && !app.subscanner.android.BuildConfig.DEBUG) {
+                            _state.value = UpdateUiState.Failed("Manifest signature verification failed (Ed25519)")
+                            return@launch
+                        }
+                    }
+                }
+                if (manifest == null) manifest = release.fallbackManifest
+                if (manifest == null) {
+                    _state.value = UpdateUiState.Failed("No compatible APK found in latest GitHub release")
                     return@launch
                 }
-                if (!isNewerVersion(manifest.versionCode, currentVersionCode)) {
+                val newer = if (manifest.versionCode > 0) {
+                    isNewerVersion(manifest.versionCode, currentVersionCode)
+                } else {
+                    compareVersionNames(manifest.versionName, currentVersionName) > 0
+                }
+                if (!newer) {
                     _state.value = UpdateUiState.UpToDate(currentVersionName)
                     return@launch
                 }
@@ -447,7 +493,7 @@ object AppUpdater {
                 // Attempt tiny delta patch first when available and signer matches; fall back to full APK on patch mismatch.
                 var builtFromDelta = false
                 if (delta != null) {
-                    val patchUrl = buildDirectDriveUrl(delta.fileId) ?: delta.url
+                    val patchUrl = delta.url
                     val patchOk = downloadFileWithProgress(
                         url = patchUrl,
                         dest = partFile,
@@ -481,8 +527,7 @@ object AppUpdater {
                 }
 
                 if (!builtFromDelta) {
-                    val fullUrl = buildDirectDriveUrl(artifact.fileId)
-                        ?: artifact.url.takeIf { isAllowedUpdateUrl(it) }
+                    val fullUrl = artifact.url.takeIf { isAllowedUpdateUrl(it) }
                         ?: run {
                             _state.value = UpdateUiState.Failed("Invalid download URL", manifest, abi, artifact, delta)
                             return@launch
@@ -563,23 +608,6 @@ object AppUpdater {
             return false
         }
 
-        val contentType = resp.header("Content-Type").orEmpty().lowercase()
-        if (resp.isSuccessful && contentType.contains("text/html")) {
-            val html = resp.use { readLimitedString(it, MAX_HTML_BYTES) }
-            val confirmUrl = parseDriveConfirmFormUrl(html) ?: run {
-                if (!isDelta) _state.value = UpdateUiState.Failed("Drive confirmation page changed", manifest, abi, artifact)
-                return false
-            }
-            resp = executeCancellable(
-                downloadClient,
-                Request.Builder().url(confirmUrl).header("User-Agent", "SubScannerAndroid").build(),
-            )
-            if (resp == null) {
-                if (!isDelta) _state.value = UpdateUiState.Failed("Confirmed download timed out", manifest, abi, artifact)
-                return false
-            }
-        }
-
         val digest = MessageDigest.getInstance("SHA-256")
         var bytesRead = 0L
         resp.use { r ->
@@ -646,7 +674,9 @@ object AppUpdater {
         if (info.packageName != appCtx.packageName) {
             return "Package name mismatch"
         }
-        if (archiveCode <= installedVersionCode || archiveCode != expectedVersionCode.toLong()) {
+        if (archiveCode <= installedVersionCode ||
+            (expectedVersionCode > 0 && archiveCode != expectedVersionCode.toLong())
+        ) {
             return "Update versionCode ($archiveCode) must be strictly greater than installed ($installedVersionCode)"
         }
         val archiveSigner = SignerInfo.getArchiveSignerSha256(appCtx, apkFile)

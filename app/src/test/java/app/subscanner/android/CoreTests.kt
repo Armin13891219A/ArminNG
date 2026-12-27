@@ -224,22 +224,20 @@ class CoreTests {
     }
 
     @Test
-    fun appUpdaterParsesManifestSelectsAbiAndDriveConfirmForm() {
+    fun appUpdaterParsesGitHubManifestAndRelease() {
         val json = """
             {
               "versionCode": 3,
               "versionName": "1.0.2",
               "releaseNotes": "Update test",
-              "folderUrl": "https://drive.google.com/drive/folders/166v5csmlLUkwAfg0yfkEDKt71odd8EDi",
+              "releaseUrl": "https://github.com/Armin13891219A/ArminNG/releases/tag/v1.0.2",
               "apks": {
                 "arm64-v8a": {
-                  "fileId": "1B8qcJTnOFHuXN95gKgOzfdpHpc2X97ER",
-                  "url": "https://drive.google.com/uc?export=download&id=1B8qcJTnOFHuXN95gKgOzfdpHpc2X97ER",
+                  "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.2/ArminNg-1.0.2-arm64-v8a-release.apk",
                   "sha256": "ABCDEF",
                   "sizeBytes": 24000000
                 },
                 "armeabi-v7a": {
-                  "fileId": "1XGlhHZpJgXaO8Z1QC-URXKfGcnNnEQ3M",
                   "url": "https://evil.example.com/bad.apk",
                   "sha256": "123456",
                   "sizeBytes": 24800000
@@ -257,24 +255,54 @@ class CoreTests {
         val arm64 = app.subscanner.android.core.AppUpdater.selectArtifact(manifest, arrayOf("arm64-v8a", "armeabi-v7a"))
         assertEquals("arm64-v8a", arm64!!.first)
         assertEquals("abcdef", arm64.second.sha256)
-        assertTrue(arm64.second.url.startsWith("https://drive.usercontent.google.com/download?id="))
+        assertTrue(arm64.second.url.startsWith("https://github.com/Armin13891219A/ArminNG/releases/download/"))
+        assertEquals("https://github.com/Armin13891219A/ArminNG/releases/tag/v1.0.2", manifest.releaseUrl)
+        // Non-GitHub artifact URLs are rejected from the manifest
+        assertNull(manifest.apks["armeabi-v7a"])
 
-        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://drive.usercontent.google.com/download?id=abc"))
-        assertFalse(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("http://drive.google.com/uc?id=abc"))
+        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/a.apk"))
+        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://api.github.com/repos/Armin13891219A/ArminNG/releases/latest"))
+        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://release-assets.githubusercontent.com/x"))
+        assertFalse(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("http://github.com/a.apk"))
         assertFalse(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://evil.example.com/update.apk"))
 
-        val warningHtml = """
-            <form id="download-form" action="https://drive.usercontent.google.com/download" method="get">
-              <input type="hidden" name="id" value="1B8qcJTnOFHuXN95gKgOzfdpHpc2X97ER">
-              <input type="hidden" name="export" value="download">
-              <input type="hidden" name="confirm" value="t">
-              <input type="hidden" name="uuid" value="0ecf370a-c113-43d0-a289-1d4ae9f702e2">
-            </form>
+        // GitHub Releases API parsing: manifest asset + fallback APK assets
+        val releaseJson = """
+            {
+              "tag_name": "v1.1.9",
+              "html_url": "https://github.com/Armin13891219A/ArminNG/releases/tag/v1.1.9",
+              "body": "notes",
+              "assets": [
+                {"name": "ArminNg-1.1.9-arm64-v8a-release.apk", "size": 19700000,
+                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/ArminNg-1.1.9-arm64-v8a-release.apk"},
+                {"name": "ArminNg-1.1.9-armeabi-v7a-release.apk", "size": 20700000,
+                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/ArminNg-1.1.9-armeabi-v7a-release.apk"},
+                {"name": "ArminNg-arm64-v8a-v31-to-v32.ssdelta", "size": 1420000,
+                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/ArminNg-arm64-v8a-v31-to-v32.ssdelta"},
+                {"name": "version-release.json", "size": 3582,
+                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/version-release.json"},
+                {"name": "evil.apk", "size": 1, "browser_download_url": "https://evil.example.com/evil.apk"}
+              ]
+            }
         """.trimIndent()
-        val parsedConfirm = app.subscanner.android.core.AppUpdater.parseDriveConfirmFormUrl(warningHtml)
-        assertNotNull(parsedConfirm)
-        assertTrue(parsedConfirm!!.contains("confirm=t"))
-        assertTrue(parsedConfirm.contains("uuid=0ecf370a-c113-43d0-a289-1d4ae9f702e2"))
+        val rel = app.subscanner.android.core.AppUpdater.parseGitHubRelease(releaseJson)
+        assertNotNull(rel)
+        assertEquals("1.1.9", rel!!.versionName)
+        assertEquals(
+            "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/version-release.json",
+            rel.manifestAssetUrl,
+        )
+        assertNotNull(rel.fallbackManifest)
+        assertEquals(-1, rel.fallbackManifest!!.versionCode)
+        assertEquals(2, rel.fallbackManifest.apks.size)
+        assertEquals(19700000L, rel.fallbackManifest.apks["arm64-v8a"]!!.sizeBytes)
+
+        // Version-name comparison for the fallback path
+        assertTrue(app.subscanner.android.core.AppUpdater.compareVersionNames("1.1.9", "1.1.8") > 0)
+        assertTrue(app.subscanner.android.core.AppUpdater.compareVersionNames("v1.2.0", "1.1.9") > 0)
+        assertEquals(0, app.subscanner.android.core.AppUpdater.compareVersionNames("1.1.9", "1.1.9"))
+        assertTrue(app.subscanner.android.core.AppUpdater.compareVersionNames("1.1.8", "1.1.9") < 0)
+        assertNull(app.subscanner.android.core.AppUpdater.parseGitHubRelease("{}"))
     }
 
     @Test
@@ -405,14 +433,14 @@ class CoreTests {
                   "versionName": "1.0.5",
                   "apks": {
                     "arm64-v8a": {
-                      "fileId": "1B8qcJTnOFHuXN95gKgOzfdpHpc2X97ER",
+                      "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/a.apk",
                       "sha256": "$targetSha",
                       "sizeBytes": ${targetBytes.size},
                       "deltas": [
                         {
                           "fromVersionCode": 5,
                           "baseSha256": "$baseSha",
-                          "fileId": "1DeltaFileIdExample12345",
+                          "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/d.ssdelta",
                           "sha256": "${app.subscanner.android.core.DeltaPatcher.sha256Hex(patchFile)}",
                           "sizeBytes": ${patchFile.length()}
                         }
@@ -876,9 +904,9 @@ class CoreTests {
 
     @Test
     fun ed25519ManifestVerificationAndSameSignerDeltaGuard() {
-        val pubHex = "f44156809b5318908586e998e4874ff32ca9d942ecce40a48c18b14a462a0be5"
-        val payB64 = "eyJ2ZXJzaW9uQ29kZSI6MjQsInZlcnNpb25OYW1lIjoiMS4xLjEiLCJzaWduZXJTaGEyNTYiOiI3YTljZDk5YzliZTM2ZTkyNjdlYzg3OWViMjk2ZTQ2OTExMGY2OGI2OTVlZWEzZWY2MjNkMWVhZTZhZTY0MzE3IiwiYXBrcyI6eyJhcm02NC12OGEiOnsiZmlsZUlkIjoiMUI4cWNKVG5PRkh1WE45NWdLZ096ZmRwSHBjMlg5N0VSIiwic2hhMjU2IjoiYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYSIsInNpemVCeXRlcyI6MTAwMH19fQ=="
-        val sigB64 = "JLrmn3uB9dAzRx9kkl15JTb859X75WBTun9Blq5Js4LbXEHZoNasfvAFR0d0j0YejWC0aY07RvHnRzASZjyMAQ=="
+        val pubHex = "1740776a80969aaaee97c47d5854df68d100b65d4344fa81a8d22b3d73192e2c"
+        val payB64 = "eyJ2ZXJzaW9uQ29kZSI6MjQsInZlcnNpb25OYW1lIjoiMS4xLjEiLCJzaWduZXJTaGEyNTYiOiI3YTljZDk5YzliZTM2ZTkyNjdlYzg3OWViMjk2ZTQ2OTExMGY2OGI2OTVlZWEzZWY2MjNkMWVhZTZhZTY0MzE3IiwicmVsZWFzZVVybCI6Imh0dHBzOi8vZ2l0aHViLmNvbS9Bcm1pbjEzODkxMjE5QS9Bcm1pbk5HL3JlbGVhc2VzL3RhZy92MS4xLjEiLCJhcGtzIjp7ImFybTY0LXY4YSI6eyJ1cmwiOiJodHRwczovL2dpdGh1Yi5jb20vQXJtaW4xMzg5MTIxOUEvQXJtaW5ORy9yZWxlYXNlcy9kb3dubG9hZC92MS4xLjEvYS5hcGsiLCJzaGEyNTYiOiJhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhYWFhIiwic2l6ZUJ5dGVzIjoxMDAwfX19"
+        val sigB64 = "1psfU/dqQDdGnAz1voYAGDaaSb4+EWUnG1paJh8AycTjRl8IF29kUDDfotlaQ8txznP8tURx5im8f2Bg26D8Ag=="
 
         val validEnv = JSONObject()
             .put("format", "subscanner-signed-manifest")
@@ -916,8 +944,7 @@ class CoreTests {
 
         // Cross-signer delta (debug -> release) must be rejected
         val art = app.subscanner.android.core.ApkArtifact(
-            fileId = "1B8qcJTnOFHuXN95gKgOzfdpHpc2X97ER",
-            url = "https://drive.usercontent.google.com/download?id=1B8qcJTnOFHuXN95gKgOzfdpHpc2X97ER",
+            url = "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/a.apk",
             sha256 = "b".repeat(64),
             sizeBytes = 30_000_000L,
             deltas = listOf(
@@ -925,8 +952,7 @@ class CoreTests {
                     fromVersionCode = 22,
                     baseSha256 = "c".repeat(64),
                     baseSignerSha256 = "7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317",
-                    fileId = "1DeltaFileIdExample12345",
-                    url = "https://drive.usercontent.google.com/download?id=1DeltaFileIdExample12345",
+                    url = "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/d.ssdelta",
                     sha256 = "d".repeat(64),
                     sizeBytes = 800_000L,
                 ),

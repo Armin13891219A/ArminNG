@@ -567,9 +567,9 @@ private fun SubScannerRoot(
                             onInstallUpdate = {
                                 AppUpdater.downloadAndInstall(context)
                             },
-                            onOpenDriveFolder = {
+                            onOpenReleasesPage = {
                                 runCatching {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.DRIVE_FOLDER_URL))
+                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_URL))
                                     context.startActivity(intent)
                                 }
                             },
