@@ -92,6 +92,8 @@
 
 **پیش‌نیازها:** JDK 17 ☕ · Android SDK 35 🤖 · Gradle
 
+> 📦 **درباره `libv2ray.aar`:** این فایل (63MB) از سقف آپلود وب گیت‌هاب بزرگ‌تر است، پس به [Release v1.1.4](https://github.com/Armin13891219A/ArminNG/releases/tag/v1.1.4) پیوست شده است. CI آن را خودکار در `app/libs/` دانلود می‌کند؛ برای بیلد محلی، آن را از [این لینک](https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.4/libv2ray.aar) بگیرید و قبل از بیلد در مسیر `app/libs/libv2ray.aar` قرار دهید.
+
 ```bash
 # تست واحد + بیلد دیباگ 🧪
 gradle testDebugUnitTest assembleDebug
@@ -201,6 +203,8 @@ Verify the release signer SHA-256 fingerprint shown in the Persian section above
 ### 🛠️ Build
 
 Requires JDK 17 ☕, Android SDK 35 🤖, and Gradle:
+
+> 📦 **About `libv2ray.aar`:** at 63MB it exceeds GitHub's web-upload limit, so it is attached to [Release v1.1.4](https://github.com/Armin13891219A/ArminNG/releases/tag/v1.1.4). CI downloads it into `app/libs/` automatically; for a local build, download it from [here](https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.4/libv2ray.aar) and place it at `app/libs/libv2ray.aar` before building.
 
 ```bash
 gradle testDebugUnitTest assembleDebug 🧪
