@@ -1,0 +1,279 @@
+package app.subscanner.android.core
+
+enum class ScanStage {
+    IDLE,
+    FETCH,
+    TCP,
+    XRAY,
+    DONE,
+    STOPPED,
+    ERROR,
+}
+
+enum class ThemeMode {
+    DARK,
+    LIGHT,
+    SYSTEM,
+}
+
+enum class AppLanguage {
+    EN,
+    FA,
+}
+
+enum class AccentPreset {
+    MATERIAL_YOU,
+    BLUE,
+    EMERALD,
+    VIOLET,
+    ROSE,
+    AMBER,
+    CYAN,
+    MONOCHROME,
+}
+
+data class NodeDetails(
+    val protocol: String,
+    val host: String,
+    val port: Int,
+    val secret: String = "",
+    val uuid: String = "",
+    val alterId: Int = 0,
+    val cipher: String = "auto",
+    val method: String = "",
+    val password: String = "",
+    val net: String = "tcp",
+    val headerType: String = "none",
+    val security: String = "none",
+    val sni: String = "",
+    val hostHeader: String = "",
+    val path: String = "/",
+    val fp: String = "chrome",
+    val alpn: String = "",
+    val pbk: String = "",
+    val sid: String = "",
+    val spx: String = "",
+    val flow: String = "",
+    val encryption: String = "none",
+    val mode: String = "",
+    val serviceName: String = "",
+    val pcs: String = "",
+    val vcn: String = "",
+) {
+    fun dedupKey(): String {
+        val cred = uuid.ifEmpty { secret.ifEmpty { password } }
+        return listOf(
+            protocol,
+            host.lowercase(),
+            port.toString(),
+            cred,
+            net,
+            security,
+            path,
+            sni,
+            pbk,
+        ).joinToString("|")
+    }
+}
+
+data class ParsedNode(
+    val rawConfig: String,
+    val details: NodeDetails,
+    val ip: String = "",
+    val tcpPingMs: Int = 0,
+)
+
+data class VerifiedNode(
+    val rawConfig: String,
+    val details: NodeDetails,
+    val pingMs: Int,
+    val exitIp: String,
+    val country: String,
+    val countryCode: String,
+)
+
+data class CountryGroup(
+    val code: String,
+    val country: String,
+    val items: List<VerifiedNode>,
+) {
+    val count: Int get() = items.size
+    val bestPingMs: Int get() = items.minOfOrNull { it.pingMs } ?: 0
+    val avgPingMs: Int get() = if (items.isEmpty()) 0 else items.sumOf { it.pingMs } / items.size
+}
+
+enum class RoutingMode {
+    GLOBAL,
+    BYPASS_LAN,
+    BYPASS_IRAN,
+}
+
+enum class DnsPreset(val label: String, val dohUrl: String, val ip: String) {
+    CLOUDFLARE("1.1.1.1", "https://1.1.1.1/dns-query", "1.1.1.1"),
+    GOOGLE("8.8.8.8", "https://8.8.8.8/dns-query", "8.8.8.8"),
+    QUAD9("9.9.9.9", "https://9.9.9.9/dns-query", "9.9.9.9"),
+    ADGUARD("AdGuard", "https://94.140.14.14/dns-query", "94.140.14.14"),
+}
+
+enum class SplitTunnelMode {
+    BYPASS,
+    ALLOW_ONLY,
+}
+
+enum class VpnEngine {
+    XRAY,
+    FIREFOX,
+}
+
+data class ScanSettings(
+    val concurrency: Int = 100,
+    val timeoutSec: Int = 3,
+    val autoIntervalMin: Int = 0, // 0 = single run (off)
+    val allowInsecureTls: Boolean = false, // Secure by default
+    val skipPrivateHosts: Boolean = true,
+    val autoFailover: Boolean = true,
+    val vpnEngine: VpnEngine = VpnEngine.XRAY,
+    val routingMode: RoutingMode = RoutingMode.BYPASS_LAN,
+    val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
+    val customDohUrl: String = "",
+    val bypassDomains: String = "",
+    val vpnMtu: Int = 1500,
+    val blockQuic: Boolean = false,
+    val tlsFragment: Boolean = false,
+    val enableLocalProxy: Boolean = false,
+    val idleDisconnectMin: Int = 0, // 0 = off
+    val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.BYPASS,
+    val splitTunnelPackages: Set<String> = emptySet(),
+    val themeMode: ThemeMode = ThemeMode.DARK,
+    val accentPreset: AccentPreset = AccentPreset.MATERIAL_YOU,
+    val language: AppLanguage = AppLanguage.FA,
+)
+
+data class PinnedNode(
+    val id: String,
+    val rawConfig: String,
+    val remark: String,
+    val protocol: String,
+    val net: String,
+    val country: String,
+    val countryCode: String,
+    val exitIp: String,
+    val lastPingMs: Int,
+    val pinnedAt: String,
+) {
+    fun toVerifiedNode(): VerifiedNode? {
+        val details = SubParser.parseConfig(rawConfig) ?: return null
+        return VerifiedNode(
+            rawConfig = rawConfig,
+            details = details,
+            pingMs = lastPingMs.coerceAtLeast(1),
+            exitIp = exitIp,
+            country = country,
+            countryCode = countryCode,
+        )
+    }
+}
+
+enum class VpnStatus {
+    DISCONNECTED,
+    CONNECTING,
+    CONNECTED,
+    RECONNECTING,
+    ERROR,
+}
+
+data class VpnUiState(
+    val status: VpnStatus = VpnStatus.DISCONNECTED,
+    val activeNode: VerifiedNode? = null,
+    val pingMs: Int = 0,
+    val isTestingPing: Boolean = false,
+    val rxBytes: Long = 0L,
+    val txBytes: Long = 0L,
+    val rxBytesPerSec: Long = 0L,
+    val txBytesPerSec: Long = 0L,
+    val rxHistory: List<Long> = emptyList(),
+    val txHistory: List<Long> = emptyList(),
+    val connectedSinceMs: Long = 0L,
+    val failoverCount: Int = 0,
+    val errorMessage: String = "",
+)
+
+data class LogEntry(
+    val timestamp: String,
+    val message: String,
+    val level: LogLevel = LogLevel.INFO,
+)
+
+enum class LogLevel {
+    INFO,
+    OK,
+    WARN,
+    ERR,
+}
+
+data class ImportedTextSource(
+    val id: String,
+    val fileName: String,
+    val filePath: String,
+    val configCount: Int,
+    val addedAt: String,
+)
+
+data class PrivateSub(
+    val id: String,
+    val name: String,
+    val url: String,
+    val uploadBytes: Long = 0L,
+    val downloadBytes: Long = 0L,
+    val totalBytes: Long = 0L,
+    val expireEpochSec: Long = 0L,
+    val lastRefreshedAt: String = "",
+    val configCount: Int = 0,
+    val cachedConfigs: List<String> = emptyList(),
+    val lastError: String = "",
+) {
+    val usedBytes: Long get() = (uploadBytes + downloadBytes).coerceAtLeast(0L)
+    val isUnlimited: Boolean get() = totalBytes <= 0L
+    val remainingBytes: Long get() = if (isUnlimited) 0L else (totalBytes - usedBytes).coerceAtLeast(0L)
+    val usageFraction: Float
+        get() = if (isUnlimited) 0f else (usedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+    fun daysLeft(nowEpochSec: Long = System.currentTimeMillis() / 1000L): Int? {
+        if (expireEpochSec <= 0L) return null
+        val diff = expireEpochSec - nowEpochSec
+        return if (diff <= 0L) 0 else ((diff + 86399L) / 86400L).toInt()
+    }
+    fun isExpired(nowEpochSec: Long = System.currentTimeMillis() / 1000L): Boolean =
+        expireEpochSec > 0L && nowEpochSec >= expireEpochSec
+}
+
+data class ScanUiState(
+    val isRunning: Boolean = false,
+    val stage: ScanStage = ScanStage.IDLE,
+    val progress: Float = 0f, // 0f..1f
+    val totalParsed: Int = 0,
+    val checkedPrecheck: Int = 0,
+    val tcpReachable: Int = 0,
+    val xrayChecked: Int = 0,
+    val countries: List<CountryGroup> = emptyList(),
+    val pinnedNodes: List<PinnedNode> = emptyList(),
+    val probingPinnedIds: Set<String> = emptySet(),
+    val logs: List<LogEntry> = emptyList(),
+    val linksText: String = DEFAULT_LINKS,
+    val privateSubs: List<PrivateSub> = emptyList(),
+    val refreshingSubIds: Set<String> = emptySet(),
+    val probingSubIds: Set<String> = emptySet(),
+    val privateSubNodeResults: Map<String, Map<String, VerifiedNode>> = emptyMap(),
+    val importedFiles: List<ImportedTextSource> = emptyList(),
+    val xrayVersion: String = "bundled",
+    val lastUpdatedAt: String = "",
+    val settings: ScanSettings = ScanSettings(),
+) {
+    val workingCount: Int get() = countries.sumOf { it.count }
+    val countryCount: Int get() = countries.size
+    val bestPingMs: Int get() = countries.minOfOrNull { it.bestPingMs } ?: 0
+}
+
+val DEFAULT_LINKS: String = listOf(
+    "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub7.txt",
+    "https://github.com/barry-far/v2ray-config",
+).joinToString("\n")

@@ -1,0 +1,22 @@
+name: ✨ پیشنهاد قابلیت / Feature request
+description: ایده‌ای برای بهتر شدن ArminNg دارید؟
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: مسئله / Problem
+      description: این قابلیت چه مشکلی را حل می‌کند؟
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: راه‌حل پیشنهادی / Proposed solution
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: راه‌های جایگزین / Alternatives considered

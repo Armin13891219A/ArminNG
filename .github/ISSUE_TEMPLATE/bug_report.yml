@@ -1,0 +1,40 @@
+name: 🐛 گزارش باگ / Bug report
+description: مشکلی در ArminNg پیدا کرده‌اید؟ اینجا گزارش دهید.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ⚠️ **هرگز کانفیگ واقعی، لینک ساب شخصی، توکن یا رمز را اینجا نگذارید.**
+        برای نمونه از کانفیگ جعلی با دامنه `example.com` استفاده کنید.
+  - type: input
+    id: app-version
+    attributes:
+      label: نسخه اپ / App version
+      placeholder: "1.1.3"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: مدل گوشی و نسخه اندروید / Device & Android version
+      placeholder: "Pixel 8, Android 15"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: مراحل بازتولید / Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: رفتار مورد انتظار / Expected behavior
+  - type: textarea
+    id: actual
+    attributes:
+      label: رفتار واقعی / Actual behavior
+    validations:
+      required: true
