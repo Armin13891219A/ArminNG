@@ -1486,7 +1486,7 @@ private fun AccentColorSwatchRow(
                     modifier = Modifier.size(44.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    AnimatedVisibility(
+                    androidx.compose.animation.AnimatedVisibility(
                         visible = isSelected,
                         enter = fadeIn(tween(200)),
                         exit = fadeOut(tween(160)),
