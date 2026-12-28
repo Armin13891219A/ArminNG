@@ -24,6 +24,7 @@ Most config lists are full of dead nodes, and most "ping" numbers are fiction. A
 
 - ✅ **Verified, not guessed** — exit IP and country are probed from inside the tunnel
 - ✅ **Honest delay** — median warm HTTPS TTFB through the tunnel, no fake 1 ms ping
+- 🚀 **New in 1.2.0** — real in-tunnel speed test, automatic best-config selection, and a Material You widget
 - ✅ **Two engines** — Xray-core + Firefox VPN / Fastly MASQUE, with auto-failover
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer fingerprint
 - ✅ **Persian & English** — full FA/EN UI with Vazirmatn and Material You

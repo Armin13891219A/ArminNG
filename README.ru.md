@@ -24,6 +24,7 @@
 
 - ✅ **Verified exit IP & country** probed from inside the tunnel 🌍
 - ✅ **Honest delay** — median warm HTTPS TTFB, no fake 1 ms ping 📶
+- 🚀 **Новое в 1.2.0** — реальный тест скорости внутри туннеля, автоматический выбор лучшей конфигурации и виджет Material You
 - ✅ **Two engines** — Xray-core + Firefox VPN / Fastly MASQUE, auto-failover 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
