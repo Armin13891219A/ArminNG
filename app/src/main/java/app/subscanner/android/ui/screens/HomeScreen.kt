@@ -581,7 +581,7 @@ private fun VpnCockpitView(
                 MachinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable {
+                        .clickable(enabled = freeMode == null) {
                             if (isFirefox) {
                                 onOpenFirefoxSheet(if (fxState.hasAccount) FirefoxSheetTab.SERVERS else FirefoxSheetTab.ACCOUNTS)
                             } else {
@@ -607,7 +607,13 @@ private fun VpnCockpitView(
                             .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val badgeCode = if (isFirefox) {
+                        val badgeCode = if (freeMode != null) {
+                            when (freeMode) {
+                                app.subscanner.android.core.FreeEngineMode.WARP -> "WA"
+                                app.subscanner.android.core.FreeEngineMode.PSIPHON -> "PS"
+                                app.subscanner.android.core.FreeEngineMode.TOR -> "TO"
+                            }
+                        } else if (isFirefox) {
                             when {
                                 fxState.selection.length == 2 -> fxState.selection.uppercase()
                                 fxState.exitCountryCode.length == 2 -> fxState.exitCountryCode.uppercase()
@@ -624,7 +630,13 @@ private fun VpnCockpitView(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (isFirefox) {
+                                text = if (freeMode != null) {
+                                    when (freeMode) {
+                                        app.subscanner.android.core.FreeEngineMode.WARP -> s.engineWarp
+                                        app.subscanner.android.core.FreeEngineMode.PSIPHON -> s.enginePsiphon
+                                        app.subscanner.android.core.FreeEngineMode.TOR -> s.engineTor
+                                    }
+                                } else if (isFirefox) {
                                     when {
                                         !fxState.hasAccount -> s.firefoxLoginBtn
                                         fxState.selection == "fastest" -> "Firefox · ${s.firefoxFastest}"
@@ -644,7 +656,32 @@ private fun VpnCockpitView(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(2.dp))
-                            if (isFirefox) {
+                            if (freeMode != null) {
+                                Text(
+                                    text = when (freeMode) {
+                                        app.subscanner.android.core.FreeEngineMode.TOR ->
+                                            "${s.torTransportLabel}: " + when (cfg.torTransport) {
+                                                app.subscanner.android.core.TorTransport.AUTO -> s.torTransportAuto
+                                                app.subscanner.android.core.TorTransport.OBFS4 -> "obfs4"
+                                                app.subscanner.android.core.TorTransport.WEBTUNNEL -> "WebTunnel"
+                                                app.subscanner.android.core.TorTransport.SNOWFLAKE -> "Snowflake"
+                                                app.subscanner.android.core.TorTransport.DIRECT -> s.torTransportDirect
+                                            }
+                                        app.subscanner.android.core.FreeEngineMode.PSIPHON ->
+                                            if (cfg.psiphonRegion.isNotBlank()) {
+                                                "${s.psiphonRegionLabel}: ${cfg.psiphonRegion.uppercase()}"
+                                            } else {
+                                                s.freeEnginesHint
+                                            }
+                                        app.subscanner.android.core.FreeEngineMode.WARP -> s.freeEnginesHint
+                                    },
+                                    color = c.inkMuted,
+                                    fontSize = 11.sp,
+                                    fontFamily = VazirmatnFontFamily,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            } else if (isFirefox) {
                                 val subText = if (fxAcc != null) {
                                     val rem = if (!fxAcc.unlimited && fxAcc.limitBytes > 0L) {
                                         val gb = "%.1f GB".format(fxAcc.remainingBytes / (1024f * 1024f * 1024f))
@@ -682,7 +719,22 @@ private fun VpnCockpitView(
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        if (!isFirefox && previewNode != null) {
+                        if (freeMode != null) {
+                            // No config list behind this card; show state only.
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        when {
+                                            isConnected -> c.statusGreen
+                                            isBusy -> c.signalAmber
+                                            isError -> c.statusRed
+                                            else -> c.inkMuted
+                                        },
+                                    ),
+                            )
+                        } else if (!isFirefox && previewNode != null) {
                             val pingVal = if (isConnected && vpnState.pingMs > 0) vpnState.pingMs else previewNode.pingMs
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

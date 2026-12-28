@@ -41,9 +41,16 @@ class FreeEngineTests {
     @Test
     fun warpCommandNeedsNoConfig() {
         val args = FreeEngines.commandArgs(FreeEngineMode.WARP)
-        assertEquals(listOf("--masque", "--bind", "127.0.0.1:18190"), args)
+        // Turbo scan + lifted startup deadline: balanced scan alone
+        // measured ~39s on a fast network, past the old 60s app cap.
+        assertEquals(
+            listOf("--masque", "--turbo", "--startup-secs", "150", "--bind", "127.0.0.1:18190"),
+            args,
+        )
         val env = FreeEngines.environment(FreeEngineMode.WARP, "/data/aether-warp")
         assertEquals("masque", env["AETHER_PROTOCOL"])
+        // Android has no writable /tmp for the engine/helpers.
+        assertEquals("/data/aether-warp/tmp", env["TMPDIR"])
     }
 
     @Test
@@ -51,6 +58,13 @@ class FreeEngineTests {
         assertEquals(
             listOf("--psiphon-only", "--bind", "127.0.0.1:18191"),
             FreeEngines.commandArgs(FreeEngineMode.PSIPHON),
+        )
+        assertEquals(
+            listOf(
+                "--psiphon-only", "--psiphon-bin", "/lib/libpsiphon.so",
+                "--bind", "127.0.0.1:18191",
+            ),
+            FreeEngines.commandArgs(FreeEngineMode.PSIPHON, psiphonBinPath = "/lib/libpsiphon.so"),
         )
         assertEquals(
             listOf("--psiphon-only", "--bind", "127.0.0.1:18191", "--psiphon-region", "DE"),
@@ -79,6 +93,23 @@ class FreeEngineTests {
         assertEquals(
             listOf("--tor-only", "--bind", "127.0.0.1:18192", "--tor-bridge-file", "/data/b.txt"),
             FreeEngines.commandArgs(FreeEngineMode.TOR, bridgeFilePath = "/data/b.txt"),
+        )
+        // Helper path explicit + built-in bridges immediately when no
+        // fetched/manual bridge file exists (no 75s direct-first wait).
+        assertEquals(
+            listOf(
+                "--tor-only",
+                "--tor-pt", "obfs4=/lib/liblyrebird.so",
+                "--tor-pt", "webtunnel=/lib/liblyrebird.so",
+                "--tor-pt", "snowflake=/lib/liblyrebird.so",
+                "--tor-bridges",
+                "--bind", "127.0.0.1:18192",
+            ),
+            FreeEngines.commandArgs(
+                FreeEngineMode.TOR,
+                lyrebirdBinPath = "/lib/liblyrebird.so",
+                torBridgesImmediately = true,
+            ),
         )
         val env = FreeEngines.environment(
             FreeEngineMode.TOR,
@@ -157,6 +188,24 @@ class FreeEngineTests {
         val content = FreeEngines.bridgeFileContent(listOf(obfs4, "junk", snowflake, obfs4))
         assertEquals("Bridge $obfs4\nBridge $snowflake\n", content)
         assertEquals("", FreeEngines.bridgeFileContent(emptyList()))
+    }
+
+    @Test
+    fun readyTimeoutsCoverMeasuredStartup() {
+        // WARP scan budget is 120s inside the binary; the app cap must
+        // exceed it or first connect can never succeed when filtered.
+        assertTrue(FreeEngines.readyTimeoutMs(FreeEngineMode.WARP) >= 180_000L)
+        assertTrue(FreeEngines.readyTimeoutMs(FreeEngineMode.PSIPHON) >= 240_000L)
+        assertTrue(FreeEngines.readyTimeoutMs(FreeEngineMode.TOR) >= 300_000L)
+    }
+
+    @Test
+    fun cleanLogLineStripsAnsi() {
+        assertEquals(
+            "INFO tor: bootstrapping",
+            FreeEngines.cleanLogLine("\u001B[32m INFO\u001B[0m tor: bootstrapping  "),
+        )
+        assertEquals("", FreeEngines.cleanLogLine("   "))
     }
 
     @Test

@@ -45,11 +45,23 @@ object FreeEngines {
      * declared failed. Tor bootstrap through bridges and Psiphon tunnel
      * setup are far slower than a scanned Xray node.
      */
+    // Measured against the official binary (Linux build, same version):
+    // WARP balanced scan alone took ~39s on a fast network and its scan
+    // budget is 120s, so the old 60s cap killed it before it could ever
+    // connect on a filtered network. Tor direct-first wastes 75s before
+    // bridges. These budgets cover registration/scan/bootstrap honestly.
     fun readyTimeoutMs(mode: FreeEngineMode): Long = when (mode) {
-        FreeEngineMode.WARP -> 60_000L
-        FreeEngineMode.PSIPHON -> 120_000L
-        FreeEngineMode.TOR -> 240_000L
+        FreeEngineMode.WARP -> 180_000L
+        FreeEngineMode.PSIPHON -> 240_000L
+        FreeEngineMode.TOR -> 300_000L
     }
+
+    /** Strips ANSI colour codes / control chars from an engine log line. */
+    fun cleanLogLine(line: String): String =
+        line.replace(Regex("\u001B\\[[0-9;]*m"), "")
+            .filter { it.code >= 0x20 }
+            .trim()
+            .take(200)
 
     /**
      * Aether command line for [mode]. Flags (not prompts) select
@@ -66,12 +78,25 @@ object FreeEngines {
         mode: FreeEngineMode,
         bridgeFilePath: String? = null,
         psiphonRegion: String = "",
+        psiphonBinPath: String? = null,
+        lyrebirdBinPath: String? = null,
+        torBridgesImmediately: Boolean = false,
     ): List<String> {
         val bind = "$SOCKS_HOST:${mode.socksPort}"
         return when (mode) {
-            FreeEngineMode.WARP -> listOf("--masque", "--bind", bind)
+            // --turbo stops at the first answering gateway (fresh-state
+            // measured ~6s vs ~41s balanced); --startup-secs lifts the
+            // binary's own 30s MASQUE deadline, which a filtered
+            // network's scan cannot meet.
+            FreeEngineMode.WARP -> listOf(
+                "--masque", "--turbo", "--startup-secs", "150", "--bind", bind,
+            )
             FreeEngineMode.PSIPHON -> buildList {
                 add("--psiphon-only")
+                if (!psiphonBinPath.isNullOrBlank()) {
+                    add("--psiphon-bin")
+                    add(psiphonBinPath)
+                }
                 add("--bind")
                 add(bind)
                 val region = psiphonRegion.trim().uppercase()
@@ -82,6 +107,21 @@ object FreeEngines {
             }
             FreeEngineMode.TOR -> buildList {
                 add("--tor-only")
+                if (!lyrebirdBinPath.isNullOrBlank()) {
+                    // Explicit flags as well as AETHER_TOR_PT env: the
+                    // helper lives in nativeLibraryDir, not beside the
+                    // binary or in ./pt where Aether would look itself.
+                    for (transport in listOf("obfs4", "webtunnel", "snowflake")) {
+                        add("--tor-pt")
+                        add("$transport=$lyrebirdBinPath")
+                    }
+                }
+                if (torBridgesImmediately) {
+                    // No fetched/manual bridges: use Aether's built-in
+                    // bridge discovery at once instead of burning the
+                    // 75s direct-first wait on a filtered network.
+                    add("--tor-bridges")
+                }
                 add("--bind")
                 add(bind)
                 if (!bridgeFilePath.isNullOrBlank()) {
@@ -107,6 +147,9 @@ object FreeEngines {
         lyrebirdBinPath: String? = null,
     ): Map<String, String> = buildMap {
         put("HOME", homeDir)
+        // Android has no writable /tmp; Go/Rust helpers (psiphon,
+        // lyrebird, arti) that need a temp dir must land in app storage.
+        put("TMPDIR", "$homeDir/tmp")
         when (mode) {
             FreeEngineMode.WARP -> put("AETHER_PROTOCOL", "masque")
             FreeEngineMode.PSIPHON -> {

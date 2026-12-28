@@ -44,6 +44,9 @@ object AetherEngineManager {
 
     private val lastLogLine = AtomicReference("")
 
+    /** Most recent cleaned engine log line, for honest error messages. */
+    fun lastLogLine(): String = lastLogLine.get()
+
     private fun isAlive(): Boolean {
         val p = process ?: return false
         return try {
@@ -114,10 +117,15 @@ object AetherEngineManager {
             }
         }
 
+        File(dir, "tmp").mkdirs()
         val args = FreeEngines.commandArgs(
             mode = mode,
             bridgeFilePath = bridgeFile?.absolutePath,
             psiphonRegion = psiphonRegion,
+            psiphonBinPath = psiphonBin?.absolutePath,
+            lyrebirdBinPath = lyrebirdBin?.absolutePath,
+            torBridgesImmediately = mode == FreeEngineMode.TOR &&
+                torTransport != TorTransport.DIRECT && bridgeFile == null,
         )
         val pb = ProcessBuilder(listOf(bin.absolutePath) + args)
         pb.directory(dir)
@@ -143,20 +151,23 @@ object AetherEngineManager {
         process = started
         stdinKeepAlive = started.outputStream
         activeMode = mode
-        scope.launch {
-            runCatching {
-                started.errorStream.bufferedReader().forEachLine { line ->
-                    if (line.isNotBlank()) lastLogLine.set(line.take(200))
+        // Forward engine logs to the app log so a failed connect is
+        // diagnosable on-device instead of a bare timeout.
+        fun drain(stream: java.io.InputStream) {
+            scope.launch {
+                runCatching {
+                    stream.bufferedReader().forEachLine { raw ->
+                        val line = FreeEngines.cleanLogLine(raw)
+                        if (line.isNotBlank()) {
+                            lastLogLine.set(line)
+                            onLog(line)
+                        }
+                    }
                 }
             }
         }
-        scope.launch {
-            runCatching {
-                started.inputStream.bufferedReader().forEachLine { line ->
-                    if (line.isNotBlank()) lastLogLine.set(line.take(200))
-                }
-            }
-        }
+        drain(started.errorStream)
+        drain(started.inputStream)
 
         // Aether exposes its SOCKS listener only after the tunnel's
         // data plane validates (first WARP registration/scan, Psiphon
@@ -173,8 +184,13 @@ object AetherEngineManager {
             if (canConnect(mode.socksPort)) return@withContext null
             delay(300L)
         }
+        val why = lastLogLine.get()
         stop()
-        "${mode.protocol} engine SOCKS listener timeout"
+        if (why.isBlank()) {
+            "${mode.protocol} engine SOCKS listener timeout"
+        } else {
+            "${mode.protocol} engine timeout: $why"
+        }
     }
 
     private fun canConnect(port: Int): Boolean = runCatching {

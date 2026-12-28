@@ -397,15 +397,25 @@ class SubScannerVpnService : VpnService() {
             // is up; traffic flows seconds later. Stay CONNECTING until the
             // first real probe through the tunnel succeeds.
             updateNotification(effectiveNode, 0, 0L, 0L, connecting = true)
+            // Free engines bind SOCKS only once validated/ready, and
+            // AetherEngineManager.start already waited the full engine
+            // budget; the through-tunnel probe only needs a short cap.
             val readyTimeoutMs = app.subscanner.android.core.FreeEngineMode
                 .fromProtocol(effectiveNode.details.protocol)
-                ?.let { app.subscanner.android.core.FreeEngines.readyTimeoutMs(it) }
+                ?.let { 90_000L }
                 ?: app.subscanner.android.core.ConnectProbe.READY_TIMEOUT_MS
             val readyMs = awaitTunnelReady(gen, readyTimeoutMs)
             if (gen != connectGeneration) return
             if (readyMs == null) {
                 VpnManager.logVpn("Tunnel did not become ready in time", LogLevel.ERR)
-                VpnManager.resetDisconnected("Tunnel did not become ready — try again or pick another config")
+                val engineLog = app.subscanner.android.freeengine.AetherEngineManager.lastLogLine()
+                VpnManager.resetDisconnected(
+                    if (engineLog.isBlank()) {
+                        "Tunnel did not become ready — try again or pick another config"
+                    } else {
+                        "Tunnel did not become ready: $engineLog"
+                    },
+                )
                 requestTileRefresh()
                 stopCore()
                 closeTun()
