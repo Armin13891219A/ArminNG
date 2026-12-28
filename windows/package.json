@@ -6,10 +6,10 @@
   "main": "main.js",
   "author": "ArminNg Contributors",
   "license": "GPL-3.0-or-later",
-  "homepage": "https://github.com/Armin13891219A/ArminNG",
+  "homepage": "https://github.com/ArminDevA/ArminNG",
   "repository": {
     "type": "git",
-    "url": "https://github.com/Armin13891219A/ArminNG.git"
+    "url": "https://github.com/ArminDevA/ArminNG.git"
   },
   "scripts": {
     "start": "electron .",

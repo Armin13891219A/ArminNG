@@ -26,6 +26,7 @@ import okhttp3.Callback
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -122,9 +123,13 @@ sealed class UpdateUiState {
 
 object AppUpdater {
 
-    const val GITHUB_REPO = "Armin13891219A/ArminNG"
+    const val GITHUB_REPO = "ArminDevA/ArminNG"
     const val RELEASES_URL = "https://github.com/$GITHUB_REPO/releases"
-    const val LATEST_RELEASE_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases/latest"
+    // List endpoint, NOT /releases/latest: the repo also ships Windows
+    // releases (windows-vX.Y.Z) that can hold the Latest slot, which
+    // would hide the Android release from the updater. The newest
+    // Android vX.Y.Z tag is selected from this list instead.
+    const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=20"
     const val MANIFEST_ASSET_NAME = "version-release.json"
 
     /** Pinned official release APK certificate SHA-256 fingerprint (hard-checked before install in release builds). */
@@ -572,13 +577,44 @@ object AppUpdater {
     )
 
     /**
-     * Parses api.github.com releases/latest JSON. Finds the signed manifest asset;
+     * Parses one GitHub release object. Finds the signed manifest asset;
      * also builds a fallback manifest (versionCode = -1, full APK only, signer pin
      * still hard-checked before install) from APK assets when no manifest is attached.
      */
-    fun parseGitHubRelease(jsonText: String): GitHubRelease? {
+    fun parseGitHubRelease(jsonText: String): GitHubRelease? =
+        runCatching { parseGitHubReleaseObject(JSONObject(jsonText)) }.getOrNull()
+
+    /**
+     * Parses the releases LIST and returns the newest Android release:
+     * only plain vX.Y.Z tags count (windows-vX.Y.Z and any other prefixed
+     * tags are ignored), drafts and prereleases are skipped, and the
+     * highest version wins regardless of list order or which release
+     * GitHub currently marks as Latest.
+     */
+    fun parseLatestAndroidRelease(jsonText: String): GitHubRelease? {
         return runCatching {
-            val obj = JSONObject(jsonText)
+            val arr = JSONArray(jsonText)
+            var best: JSONObject? = null
+            var bestVersion = ""
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                if (obj.optBoolean("draft", false) || obj.optBoolean("prerelease", false)) continue
+                val tag = obj.optString("tag_name", "").trim()
+                if (!ANDROID_RELEASE_TAG.matches(tag)) continue
+                val version = tag.removePrefix("v")
+                if (best == null || compareVersionNames(version, bestVersion) > 0) {
+                    best = obj
+                    bestVersion = version
+                }
+            }
+            best?.let { parseGitHubReleaseObject(it) }
+        }.getOrNull()
+    }
+
+    private val ANDROID_RELEASE_TAG = Regex("^v\\d+\\.\\d+\\.\\d+$")
+
+    private fun parseGitHubReleaseObject(obj: JSONObject): GitHubRelease? {
+        return runCatching {
             val tag = obj.optString("tag_name", "").trim()
             if (tag.isEmpty()) return null
             val versionName = tag.removePrefix("v").removePrefix("V")
@@ -660,7 +696,8 @@ object AppUpdater {
         }
     }
 
-    /** GitHub pipeline: releases/latest -> signed manifest asset -> verify.
+    /** GitHub pipeline: releases list -> newest Android vX.Y.Z release
+     * -> signed manifest asset -> verify.
      * Fail-closed exactly as before: a manifest asset that fails to fetch or
      * verify, or no manifest asset at all in release, is a Failure (the
      * caller may then try the Drive mirror of the same signed manifest). */
@@ -669,14 +706,14 @@ object AppUpdater {
         isDebug: Boolean,
     ): ManifestFetchResult {
         val (releaseJson, releaseError) =
-            fetchUpdateText(LATEST_RELEASE_API_URL, MAX_RELEASE_JSON_BYTES, currentVersionName)
+            fetchUpdateText(RELEASES_API_URL, MAX_RELEASE_JSON_BYTES, currentVersionName)
         if (releaseJson == null) {
             return ManifestFetchResult.Failure(
-                "Could not fetch latest release: ${releaseError ?: "network unreachable"}",
+                "Could not fetch releases list: ${releaseError ?: "network unreachable"}",
                 UpdateSource.GITHUB,
             )
         }
-        val release = parseGitHubRelease(releaseJson)
+        val release = parseLatestAndroidRelease(releaseJson)
             ?: return ManifestFetchResult.Failure("Invalid GitHub release data", UpdateSource.GITHUB)
         if (release.manifestAssetUrl != null) {
             // A manifest asset exists: fetch/verify failure is a hard error
@@ -704,13 +741,13 @@ object AppUpdater {
         if (!isDebug) {
             // No signed manifest at all: fail closed in release.
             return ManifestFetchResult.Failure(
-                "Latest release has no signed update manifest; refusing unsigned update",
+                "Latest Android release has no signed update manifest; refusing unsigned update",
                 UpdateSource.GITHUB,
             )
         }
         val fallback = release.fallbackManifest
             ?: return ManifestFetchResult.Failure(
-                "No compatible APK found in latest GitHub release",
+                "No compatible APK found in latest Android GitHub release",
                 UpdateSource.GITHUB,
             )
         return ManifestFetchResult.Success(

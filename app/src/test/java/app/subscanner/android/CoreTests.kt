@@ -236,10 +236,10 @@ class CoreTests {
               "versionCode": 3,
               "versionName": "1.0.2",
               "releaseNotes": "Update test",
-              "releaseUrl": "https://github.com/Armin13891219A/ArminNG/releases/tag/v1.0.2",
+              "releaseUrl": "https://github.com/ArminDevA/ArminNG/releases/tag/v1.0.2",
               "apks": {
                 "arm64-v8a": {
-                  "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.2/ArminNg-1.0.2-arm64-v8a-release.apk",
+                  "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.0.2/ArminNg-1.0.2-arm64-v8a-release.apk",
                   "sha256": "ABCDEF",
                   "sizeBytes": 24000000
                 },
@@ -261,13 +261,13 @@ class CoreTests {
         val arm64 = app.subscanner.android.core.AppUpdater.selectArtifact(manifest, arrayOf("arm64-v8a", "armeabi-v7a"))
         assertEquals("arm64-v8a", arm64!!.first)
         assertEquals("abcdef", arm64.second.sha256)
-        assertTrue(arm64.second.url.startsWith("https://github.com/Armin13891219A/ArminNG/releases/download/"))
-        assertEquals("https://github.com/Armin13891219A/ArminNG/releases/tag/v1.0.2", manifest.releaseUrl)
+        assertTrue(arm64.second.url.startsWith("https://github.com/ArminDevA/ArminNG/releases/download/"))
+        assertEquals("https://github.com/ArminDevA/ArminNG/releases/tag/v1.0.2", manifest.releaseUrl)
         // Non-GitHub artifact URLs are rejected from the manifest
         assertNull(manifest.apks["armeabi-v7a"])
 
-        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/a.apk"))
-        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://api.github.com/repos/Armin13891219A/ArminNG/releases/latest"))
+        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://github.com/ArminDevA/ArminNG/releases/download/v1.1.9/a.apk"))
+        assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://api.github.com/repos/ArminDevA/ArminNG/releases/latest"))
         assertTrue(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://release-assets.githubusercontent.com/x"))
         assertFalse(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("http://github.com/a.apk"))
         assertFalse(app.subscanner.android.core.AppUpdater.isAllowedUpdateUrl("https://evil.example.com/update.apk"))
@@ -276,17 +276,17 @@ class CoreTests {
         val releaseJson = """
             {
               "tag_name": "v1.1.9",
-              "html_url": "https://github.com/Armin13891219A/ArminNG/releases/tag/v1.1.9",
+              "html_url": "https://github.com/ArminDevA/ArminNG/releases/tag/v1.1.9",
               "body": "notes",
               "assets": [
                 {"name": "ArminNg-1.1.9-arm64-v8a-release.apk", "size": 19700000,
-                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/ArminNg-1.1.9-arm64-v8a-release.apk"},
+                 "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.1.9/ArminNg-1.1.9-arm64-v8a-release.apk"},
                 {"name": "ArminNg-1.1.9-armeabi-v7a-release.apk", "size": 20700000,
-                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/ArminNg-1.1.9-armeabi-v7a-release.apk"},
+                 "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.1.9/ArminNg-1.1.9-armeabi-v7a-release.apk"},
                 {"name": "ArminNg-arm64-v8a-v31-to-v32.ssdelta", "size": 1420000,
-                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/ArminNg-arm64-v8a-v31-to-v32.ssdelta"},
+                 "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.1.9/ArminNg-arm64-v8a-v31-to-v32.ssdelta"},
                 {"name": "version-release.json", "size": 3582,
-                 "browser_download_url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/version-release.json"},
+                 "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.1.9/version-release.json"},
                 {"name": "evil.apk", "size": 1, "browser_download_url": "https://evil.example.com/evil.apk"}
               ]
             }
@@ -295,13 +295,52 @@ class CoreTests {
         assertNotNull(rel)
         assertEquals("1.1.9", rel!!.versionName)
         assertEquals(
-            "https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.9/version-release.json",
+            "https://github.com/ArminDevA/ArminNG/releases/download/v1.1.9/version-release.json",
             rel.manifestAssetUrl,
         )
         assertNotNull(rel.fallbackManifest)
         assertEquals(-1, rel.fallbackManifest!!.versionCode)
         assertEquals(2, rel.fallbackManifest.apks.size)
         assertEquals(19700000L, rel.fallbackManifest.apks["arm64-v8a"]!!.sizeBytes)
+
+        // Releases LIST: the Windows release holding the Latest slot (and
+        // drafts/prereleases) must never hide the newest Android release.
+        val releasesListJson = """
+            [
+              {"tag_name": "windows-v1.0.0", "draft": false, "prerelease": false,
+               "html_url": "https://github.com/ArminDevA/ArminNG/releases/tag/windows-v1.0.0",
+               "body": "windows", "assets": [
+                 {"name": "ArminNg-1.0.0-win-x64-portable.exe", "size": 90000000,
+                  "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/windows-v1.0.0/ArminNg-1.0.0-win-x64-portable.exe"}
+               ]},
+              {"tag_name": "v9.9.9", "draft": true, "prerelease": false,
+               "html_url": "https://github.com/ArminDevA/ArminNG/releases/tag/v9.9.9",
+               "body": "draft", "assets": []},
+              {"tag_name": "v1.4.0", "draft": false, "prerelease": true,
+               "html_url": "https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.0",
+               "body": "beta", "assets": []},
+              {"tag_name": "v1.3.2", "draft": false, "prerelease": false,
+               "html_url": "https://github.com/ArminDevA/ArminNG/releases/tag/v1.3.2",
+               "body": "android", "assets": [
+                 {"name": "version-release.json", "size": 3434,
+                  "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/version-release.json"},
+                 {"name": "ArminNg-1.3.2-arm64-v8a-release.apk", "size": 20000000,
+                  "browser_download_url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/ArminNg-1.3.2-arm64-v8a-release.apk"}
+               ]},
+              {"tag_name": "v1.3.1", "draft": false, "prerelease": false,
+               "html_url": "https://github.com/ArminDevA/ArminNG/releases/tag/v1.3.1",
+               "body": "older", "assets": []}
+            ]
+        """.trimIndent()
+        val androidRel = app.subscanner.android.core.AppUpdater.parseLatestAndroidRelease(releasesListJson)
+        assertNotNull(androidRel)
+        assertEquals("v1.3.2", androidRel!!.tagName)
+        assertEquals(
+            "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/version-release.json",
+            androidRel.manifestAssetUrl,
+        )
+        assertNull(app.subscanner.android.core.AppUpdater.parseLatestAndroidRelease("[]"))
+        assertNull(app.subscanner.android.core.AppUpdater.parseLatestAndroidRelease("{}"))
 
         // Version-name comparison for the fallback path
         assertTrue(app.subscanner.android.core.AppUpdater.compareVersionNames("1.1.9", "1.1.8") > 0)
@@ -439,14 +478,14 @@ class CoreTests {
                   "versionName": "1.0.5",
                   "apks": {
                     "arm64-v8a": {
-                      "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/a.apk",
+                      "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.0.5/a.apk",
                       "sha256": "$targetSha",
                       "sizeBytes": ${targetBytes.size},
                       "deltas": [
                         {
                           "fromVersionCode": 5,
                           "baseSha256": "$baseSha",
-                          "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/d.ssdelta",
+                          "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.0.5/d.ssdelta",
                           "sha256": "${app.subscanner.android.core.DeltaPatcher.sha256Hex(patchFile)}",
                           "sizeBytes": ${patchFile.length()}
                         }
@@ -949,7 +988,7 @@ class CoreTests {
 
         // Cross-signer delta (debug -> release) must be rejected
         val art = app.subscanner.android.core.ApkArtifact(
-            url = "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/a.apk",
+            url = "https://github.com/ArminDevA/ArminNG/releases/download/v1.0.5/a.apk",
             sha256 = "b".repeat(64),
             sizeBytes = 30_000_000L,
             deltas = listOf(
@@ -957,7 +996,7 @@ class CoreTests {
                     fromVersionCode = 22,
                     baseSha256 = "c".repeat(64),
                     baseSignerSha256 = "7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317",
-                    url = "https://github.com/Armin13891219A/ArminNG/releases/download/v1.0.5/d.ssdelta",
+                    url = "https://github.com/ArminDevA/ArminNG/releases/download/v1.0.5/d.ssdelta",
                     sha256 = "d".repeat(64),
                     sizeBytes = 800_000L,
                 ),

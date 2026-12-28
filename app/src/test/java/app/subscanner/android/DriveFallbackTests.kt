@@ -20,7 +20,7 @@ class DriveFallbackTests {
     private val shaA = "a".repeat(64)
     private val shaB = "b".repeat(64)
     private val ghApk =
-        "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.2/ArminNg-1.3.2-arm64-v8a-release.apk"
+        "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/ArminNg-1.3.2-arm64-v8a-release.apk"
     private val driveApk =
         "https://drive.google.com/uc?export=download&id=1RNGcxCAurIqF21AU9e1WURzBcwoVpTeP"
 
@@ -61,7 +61,7 @@ class DriveFallbackTests {
         val json = """
             {
               "versionCode": 47, "versionName": "1.3.2", "signerSha256": "$pin",
-              "releaseUrl": "https://github.com/Armin13891219A/ArminNG/releases/tag/v1.3.2",
+              "releaseUrl": "https://github.com/ArminDevA/ArminNG/releases/tag/v1.3.2",
               "apks": {
                 "arm64-v8a": {
                   "url": "$ghApk", "driveUrl": "$driveApk",
@@ -69,19 +69,19 @@ class DriveFallbackTests {
                   "deltas": [{
                     "fromVersionCode": 46, "baseSha256": "$shaB",
                     "baseSignerSha256": "$pin",
-                    "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.2/d.ssdelta",
+                    "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/d.ssdelta",
                     "driveUrl": "https://drive.google.com/uc?export=download&id=1VznH7ZZgWeVKEO9dkkCYI-huCf79GWg6",
                     "sha256": "$shaA", "sizeBytes": 2000000
                   }]
                 },
                 "armeabi-v7a": {
-                  "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.2/a.apk",
+                  "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/a.apk",
                   "driveUrl": "https://evil.example.com/a.apk",
                   "sha256": "$shaA", "sizeBytes": 26000000,
                   "deltas": [{
                     "fromVersionCode": 46, "baseSha256": "$shaB",
                     "baseSignerSha256": "$pin",
-                    "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.2/d2.ssdelta",
+                    "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.2/d2.ssdelta",
                     "driveUrl": "http://drive.google.com/uc?id=x",
                     "sha256": "$shaA", "sizeBytes": 2000000
                   }]

@@ -26,7 +26,7 @@ either transport).
 """
 import hashlib, json, os, sys
 
-REPO = "Armin13891219A/ArminNG"
+REPO = "ArminDevA/ArminNG"
 SIGNER = "7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317"
 
 # Stable Drive file IDs (replace-in-place keeps them); keep in sync with

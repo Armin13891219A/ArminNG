@@ -1,6 +1,6 @@
 # ArminNg for Windows
 
-Desktop Windows port of **ArminNg** ([Armin13891219A/ArminNG](https://github.com/Armin13891219A/ArminNG)), built with Electron and **Xray-core**, recreating the Material You Expressive UI of the Android app (Obsidian Dark, Paper Light, System theme, 5 wavy accent presets, Dastkhat Bar Persian typography, and full EN/FA RTL support).
+Desktop Windows port of **ArminNg** ([ArminDevA/ArminNG](https://github.com/ArminDevA/ArminNG)), built with Electron and **Xray-core**, recreating the Material You Expressive UI of the Android app (Obsidian Dark, Paper Light, System theme, 5 wavy accent presets, Dastkhat Bar Persian typography, and full EN/FA RTL support).
 
 ## Features
 

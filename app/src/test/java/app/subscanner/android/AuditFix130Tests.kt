@@ -43,7 +43,7 @@ class AuditFix130Tests {
         releaseUrl = AppUpdater.RELEASES_URL,
         apks = mapOf(
             "arm64-v8a" to ApkArtifact(
-                url = "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.0/a.apk",
+                url = "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.0/a.apk",
                 sha256 = apkSha,
                 sizeBytes = 30_000_000L,
                 deltas = deltas,
@@ -56,7 +56,7 @@ class AuditFix130Tests {
         fromVersionCode = 44,
         baseSha256 = shaB,
         baseSignerSha256 = baseSigner,
-        url = "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.0/d.ssdelta",
+        url = "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.0/d.ssdelta",
         sha256 = shaC,
         sizeBytes = 800_000L,
     )
@@ -140,13 +140,13 @@ class AuditFix130Tests {
               "versionCode": 45, "versionName": "1.3.0",
               "signerSha256": "$pin",
               "apks": {"arm64-v8a": {
-                "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.0/a.apk",
+                "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.0/a.apk",
                 "sha256": "$shaA", "sizeBytes": 30000000,
                 "deltas": [{
                   "fromVersionCode": 44,
                   "baseSha256": "${"g".repeat(64)}",
                   "baseSignerSha256": "$pin",
-                  "url": "https://github.com/Armin13891219A/ArminNG/releases/download/v1.3.0/d.ssdelta",
+                  "url": "https://github.com/ArminDevA/ArminNG/releases/download/v1.3.0/d.ssdelta",
                   "sha256": "$shaC", "sizeBytes": 800000
                 }]
               }}

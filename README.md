@@ -8,7 +8,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
 [![Version](https://img.shields.io/badge/version-1.3.2-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
+[![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
 
 [🚀 Quick Start](#install) • [💡 Features](#features) • [🛠️ Build](#build-from-source) • [❓ FAQ](#faq)
 
@@ -78,7 +78,7 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 <a id="install"></a>
 ## 🚀 Quick Start / Install
 
-1. Download the signed APK from [GitHub Releases](https://github.com/Armin13891219A/ArminNG/releases) ⬇️
+1. Download the signed APK from [GitHub Releases](https://github.com/ArminDevA/ArminNG/releases) ⬇️
 2. Pick your ABI: `arm64-v8a` for most modern phones 📱, `armeabi-v7a` for older devices
 3. Install, approve the Android VPN permission, paste a config or subscription, scan, connect ✅
 

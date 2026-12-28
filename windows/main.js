@@ -21,7 +21,7 @@ const configsCore = require('./core/configs');
 const xrayCore = require('./core/xray');
 const scannerCore = require('./core/scanner');
 
-const GITHUB_OWNER = 'Armin13891219A';
+const GITHUB_OWNER = 'ArminDevA';
 const GITHUB_REPO = 'ArminNG';
 const REG_INTERNET_SETTINGS = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings';
 const PROXY_BYPASS_LIST =

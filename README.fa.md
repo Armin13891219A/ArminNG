@@ -8,7 +8,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
 [![Version](https://img.shields.io/badge/version-1.3.2-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
+[![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
 
 [🚀 شروع سریع](#install) • [💡 قابلیت‌ها](#features) • [🛠️ بیلد](#build-from-source) • [❓ پرسش‌ها](#faq)
 
@@ -79,7 +79,7 @@
 <a id="install"></a>
 ## 🚀 شروع سریع / نصب
 
-۱. APK امضاشده را از [GitHub Releases](https://github.com/Armin13891219A/ArminNG/releases) دانلود کنید ⬇️
+۱. APK امضاشده را از [GitHub Releases](https://github.com/ArminDevA/ArminNG/releases) دانلود کنید ⬇️
 ۲. معماری مناسب را انتخاب کنید: `arm64-v8a` برای بیشتر گوشی‌های جدید 📱 و `armeabi-v7a` برای دستگاه‌های قدیمی‌تر
 ۳. نصب کنید، مجوز VPN را تأیید کنید، کانفیگ یا ساب را بچسبانید، اسکن و وصل شوید ✅
 

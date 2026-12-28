@@ -8,7 +8,7 @@
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
 [![Version](https://img.shields.io/badge/version-1.3.2-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
-[![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
+[![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
 
 [🚀](#install) • [💡](#features) • [🛠️](#build-from-source) • [❓](#faq)
 
@@ -43,7 +43,7 @@
 <a id="install"></a>
 ## 🚀 Установка
 
-Download the signed APK from [GitHub Releases](https://github.com/Armin13891219A/ArminNG/releases) ⬇️ (`arm64-v8a` / `armeabi-v7a`, Android 7.0+ 🤖), install, approve the VPN permission, paste a config or subscription, scan, connect ✅
+Download the signed APK from [GitHub Releases](https://github.com/ArminDevA/ArminNG/releases) ⬇️ (`arm64-v8a` / `armeabi-v7a`, Android 7.0+ 🤖), install, approve the VPN permission, paste a config or subscription, scan, connect ✅
 
 > 🔎 **Release APK Signer SHA-256:** `7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317`
 > **Update Manifest Ed25519 Public Key (hex):** `cfd1e0fabf7d945c87b64565f244a6280e5afb3cbb1f64a8103e1e143caee4b1`
