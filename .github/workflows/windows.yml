@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/dastyar-io/dastkhat-font/main/Webfonts/fonts/DastkhatBar-Variable.woff2' -OutFile 'renderer/DastkhatBar-Variable.woff2'
-          New-Item -ItemType Directory -Force build | Out-Null
+          New-Item -ItemType Directory -Force build, assets, renderer | Out-Null
           Copy-Item '../app/src/main/res/mipmap-xxhdpi/ic_launcher.png' 'assets/icon.png' -Force
           python -m pip install --quiet pillow
           python -c "from PIL import Image; im=Image.open('assets/icon.png').convert('RGBA'); im.save('build/icon.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)]); im.resize((512,512)).save('build/icon.png')"
