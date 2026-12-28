@@ -71,8 +71,10 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -1003,7 +1005,17 @@ fun BottomNavBar(
                                     fontSize = 9.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 1,
+                                    softWrap = false,
                                     overflow = TextOverflow.Ellipsis,
+                                    textAlign = TextAlign.Center,
+                                    style = TextStyle(
+                                        lineHeight = 9.5.sp,
+                                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                        lineHeightStyle = LineHeightStyle(
+                                            alignment = LineHeightStyle.Alignment.Center,
+                                            trim = LineHeightStyle.Trim.Both,
+                                        ),
+                                    ),
                                 )
                             }
                         }
@@ -1115,41 +1127,61 @@ fun <T> SlidingGlassSegmentedControl(
                             ),
                         contentAlignment = Alignment.Center,
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            modifier = Modifier.padding(horizontal = 6.dp),
-                        ) {
-                            // Reserved slot so the label never shifts when the
-                            // pulse dot appears; the dot actually pulses now.
-                            Box(modifier = Modifier.size(10.dp), contentAlignment = Alignment.Center) {
-                                if (idx == pulseIndex) {
-                                    val pulseInf = rememberInfiniteTransition(label = "segmentedPulse")
-                                    val pulseAlpha by pulseInf.animateFloat(
-                                        initialValue = 0.35f,
-                                        targetValue = 1f,
-                                        animationSpec = infiniteRepeatable(
-                                            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-                                            repeatMode = RepeatMode.Reverse,
-                                        ),
-                                        label = "segmentedPulseAlpha",
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .size(5.dp)
-                                            .clip(CircleShape)
-                                            .background(c.signalAmber.copy(alpha = if (reducedMotion) 1f else pulseAlpha)),
-                                    )
-                                }
-                            }
+                        // Label is centered on its own: no reserved dot slot
+                        // in the layout (that pushed every label off-center
+                        // and stole width, truncating e.g. "Scanner").
+                        // Font padding is trimmed so glyphs sit exactly on
+                        // the vertical center, and the size shrinks to fit
+                        // instead of ellipsizing.
+                        key(label, fontSize) {
+                            var fittedSize by remember { mutableFloatStateOf(fontSize.value) }
                             Text(
                                 text = label,
                                 fontFamily = VazirmatnFontFamily,
                                 color = labelColor,
-                                fontSize = fontSize,
+                                fontSize = fittedSize.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
+                                textAlign = TextAlign.Center,
+                                style = TextStyle(
+                                    lineHeight = fittedSize.sp,
+                                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                                    lineHeightStyle = LineHeightStyle(
+                                        alignment = LineHeightStyle.Alignment.Center,
+                                        trim = LineHeightStyle.Trim.Both,
+                                    ),
+                                ),
+                                onTextLayout = { result ->
+                                    if (result.hasVisualOverflow && fittedSize > 9f) {
+                                        fittedSize = (fittedSize - 0.5f).coerceAtLeast(9f)
+                                    }
+                                },
+                                modifier = Modifier.padding(horizontal = 4.dp),
+                            )
+                        }
+                        // Pulse dot overlays the segment edge; it never
+                        // takes layout space, so the label stays centered
+                        // whether the dot is shown or not.
+                        if (idx == pulseIndex) {
+                            val pulseInf = rememberInfiniteTransition(label = "segmentedPulse")
+                            val pulseAlpha by pulseInf.animateFloat(
+                                initialValue = 0.35f,
+                                targetValue = 1f,
+                                animationSpec = infiniteRepeatable(
+                                    animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                                    repeatMode = RepeatMode.Reverse,
+                                ),
+                                label = "segmentedPulseAlpha",
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .align(Alignment.CenterStart)
+                                    .padding(start = 8.dp)
+                                    .size(5.dp)
+                                    .clip(CircleShape)
+                                    .background(c.signalAmber.copy(alpha = if (reducedMotion) 1f else pulseAlpha)),
                             )
                         }
                     }
