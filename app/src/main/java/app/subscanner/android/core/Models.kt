@@ -204,6 +204,13 @@ data class VpnUiState(
     val connectedSinceMs: Long = 0L,
     val failoverCount: Int = 0,
     val errorMessage: String = "",
+    /** Real through-tunnel speed test, shown beside [pingMs]. */
+    val speedPhase: SpeedTestPhase = SpeedTestPhase.IDLE,
+    val downloadMbps: Double = 0.0,
+    val uploadMbps: Double = 0.0,
+    val speedTestBytes: Long = 0L,
+    val speedTestedAtMs: Long = 0L,
+    val speedError: String = "",
 )
 
 data class LogEntry(

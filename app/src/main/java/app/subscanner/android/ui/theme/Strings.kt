@@ -216,6 +216,19 @@ data class Strings(
     val pasteMultipleSuccess: (Int) -> String,
     val accentLabel: String,
     val accentPresetName: (app.subscanner.android.core.AccentPreset) -> String,
+    val speedTestBtn: String,
+    val speedTestingDownload: String,
+    val speedTestingUpload: String,
+    val speedTestCancel: String,
+    val speedTestFailed: String,
+    val speedTestHint: String,
+    val speedResult: (String, String) -> String,
+    val autoBestBtn: String,
+    val autoBestScanning: String,
+    val autoBestConnecting: (String, Int) -> String,
+    val autoBestDone: (String, Int) -> String,
+    val autoBestFailed: String,
+    val autoBestCancel: String,
 ) {
     companion object {
         val En = Strings(
@@ -449,6 +462,19 @@ data class Strings(
                     app.subscanner.android.core.AccentPreset.MONOCHROME -> "Mono"
                 }
             },
+            speedTestBtn = "Speed test",
+            speedTestingDownload = "Testing download… (tap to cancel)",
+            speedTestingUpload = "Testing upload… (tap to cancel)",
+            speedTestCancel = "Cancel test",
+            speedTestFailed = "Speed test failed — check the tunnel and retry",
+            speedTestHint = "Real download/upload through the tunnel · uses data (max ~18+6 MB)",
+            speedResult = { down, up -> "↓ $down Mbps · ↑ $up Mbps" },
+            autoBestBtn = "Best config automatically",
+            autoBestScanning = "Scanning for the fastest config…",
+            autoBestConnecting = { code, ms -> "Connecting to $code · ${ms}ms" },
+            autoBestDone = { code, ms -> "Connected to $code · ${ms}ms" },
+            autoBestFailed = "No verified config found — add a sub or scan again",
+            autoBestCancel = "Cancel",
         )
 
         val Fa = Strings(
@@ -682,6 +708,19 @@ data class Strings(
                     app.subscanner.android.core.AccentPreset.MONOCHROME -> "مونو"
                 }
             },
+            speedTestBtn = "تست سرعت",
+            speedTestingDownload = "در حال تست دانلود… (برای لغو بزن)",
+            speedTestingUpload = "در حال تست آپلود… (برای لغو بزن)",
+            speedTestCancel = "لغو تست",
+            speedTestFailed = "تست سرعت ناموفق بود — تانل رو چک کن و دوباره بزن",
+            speedTestHint = "دانلود و آپلود واقعی از داخل تانل · حجم مصرف می‌کند (حداکثر ~۱۸+۶ مگ)",
+            speedResult = { down, up -> "↓ $down Mbps · ↑ $up Mbps" },
+            autoBestBtn = "بهترین کانفیگ خودکار",
+            autoBestScanning = "در حال اسکن برای سریع‌ترین کانفیگ…",
+            autoBestConnecting = { code, ms -> "در حال اتصال به $code · ${ms}ms" },
+            autoBestDone = { code, ms -> "متصل به $code · ${ms}ms" },
+            autoBestFailed = "کانفیگ تاییدشده‌ای پیدا نشد — ساب اضافه کن یا دوباره اسکن کن",
+            autoBestCancel = "لغو",
         )
 
         fun forLanguage(lang: AppLanguage): Strings = if (lang == AppLanguage.FA) Fa else En

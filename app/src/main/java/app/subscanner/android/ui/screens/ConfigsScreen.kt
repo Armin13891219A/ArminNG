@@ -1,5 +1,13 @@
 package app.subscanner.android.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -29,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,9 +67,11 @@ import app.subscanner.android.ui.components.ShareIcon
 import app.subscanner.android.ui.components.SignalBars
 import app.subscanner.android.ui.components.TrashIcon
 import app.subscanner.android.ui.components.countryFlagEmoji
+import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
+import kotlinx.coroutines.launch
 
 /**
  * «کانفیگ‌ها» / Configs tab (Armin, 2026-12-27): ONE unified list and NO
@@ -276,7 +287,7 @@ fun ConfigsScreen(
                     append(" · ${s.testingPing}")
                 }
             }
-            Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+            Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140)).padding(horizontal = 18.dp)) {
                 MachinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -333,7 +344,7 @@ fun ConfigsScreen(
                 if (reachable > 0) append(" · $reachable ✓ · ${bestPing}ms")
                 if (file.id in state.probingSubIds) append(" · ${s.testingPing}")
             }
-            Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+            Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140)).padding(horizontal = 18.dp)) {
                 MachinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -430,8 +441,12 @@ fun ConfigsScreen(
                     }
                 }
             }
-            if (isBatchScanningPinned) {
-                item {
+            item {
+                AnimatedVisibility(
+                    visible = isBatchScanningPinned,
+                    enter = expandVertically(tween(240, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(200, easing = FastOutSlowInEasing)) + fadeOut(tween(150)),
+                ) {
                     Box(modifier = Modifier.padding(horizontal = 18.dp)) {
                         androidx.compose.runtime.CompositionLocalProvider(
                             androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr,
@@ -483,7 +498,7 @@ fun ConfigsScreen(
                         pinned.lastPingMs >= 300 || pinned.lastPingMs < 0 -> c.statusRed
                         else -> c.inkMuted
                     }
-                    Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                    Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140)).padding(horizontal = 18.dp)) {
                         MachinedCard(
                             modifier = Modifier.fillMaxWidth(),
                             cornerRadius = 15.dp,
@@ -601,6 +616,7 @@ fun ConfigsScreen(
                         val speedFrac = (1f - (group.bestPingMs.toFloat() / (maxPing * 1.2f))).coerceIn(0.25f, 1f)
                         Surface(
                             modifier = Modifier
+                                .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))
                                 .width(148.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .clickable { onSelectCountry(group) },
@@ -672,7 +688,7 @@ fun ConfigsScreen(
             }
         } else {
             items(filtered, key = { it.code }) { group ->
-                Box(modifier = Modifier.padding(horizontal = 18.dp)) {
+                Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140)).padding(horizontal = 18.dp)) {
                     CountryRowCard(
                         group = group,
                         isTop = group.code == fastest.firstOrNull()?.code,
@@ -769,6 +785,23 @@ fun CountryDetailSheet(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val reducedMotion = LocalReducedMotion.current
+    var closing by remember { mutableStateOf(false) }
+    // Programmatic dismissal must run the Material3 hide animation first;
+    // flipping the parent state directly removed the sheet in one frame.
+    fun closeAnimated(after: () -> Unit = {}) {
+        if (closing) return
+        closing = true
+        if (reducedMotion) {
+            after()
+            onDismiss()
+        } else {
+            scope.launch {
+                try { sheetState.hide() } finally { after(); onDismiss() }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -822,10 +855,7 @@ fun CountryDetailSheet(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(c.statusRed.copy(alpha = 0.12f))
-                        .clickable {
-                            onDelete()
-                            onDismiss()
-                        }
+                        .clickable { closeAnimated { onDelete() } }
                         .padding(9.dp),
                 ) {
                     TrashIcon(color = c.statusRed, size = 17.dp)
@@ -859,6 +889,7 @@ fun CountryDetailSheet(
                     }
                     MachinedCard(
                         modifier = Modifier
+                            .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))
                             .fillMaxWidth()
                             .clickable { onCopyNode(node) },
                         cornerRadius = 12.dp,
@@ -1000,6 +1031,23 @@ private fun AddSheet(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val reducedMotion = LocalReducedMotion.current
+    var closing by remember { mutableStateOf(false) }
+    // Programmatic dismissal must run the Material3 hide animation first;
+    // flipping the parent state directly removed the sheet in one frame.
+    fun closeAnimated(after: () -> Unit = {}) {
+        if (closing) return
+        closing = true
+        if (reducedMotion) {
+            after()
+            onDismiss()
+        } else {
+            scope.launch {
+                try { sheetState.hide() } finally { after(); onDismiss() }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1028,7 +1076,7 @@ private fun AddSheet(
             MachinedCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onPaste),
+                    .clickable { closeAnimated { onPaste() } },
                 cornerRadius = 16.dp,
                 borderColor = c.accent.copy(alpha = 0.35f),
             ) {
@@ -1069,7 +1117,7 @@ private fun AddSheet(
             MachinedCard(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(onClick = onImportTxt),
+                    .clickable { closeAnimated { onImportTxt() } },
                 cornerRadius = 16.dp,
             ) {
                 Row(
@@ -1141,6 +1189,23 @@ private fun SubDetailSheet(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val reducedMotion = LocalReducedMotion.current
+    var closing by remember { mutableStateOf(false) }
+    // Programmatic dismissal must run the Material3 hide animation first;
+    // flipping the parent state directly removed the sheet in one frame.
+    fun closeAnimated(after: () -> Unit = {}) {
+        if (closing) return
+        closing = true
+        if (reducedMotion) {
+            after()
+            onDismiss()
+        } else {
+            scope.launch {
+                try { sheetState.hide() } finally { after(); onDismiss() }
+            }
+        }
+    }
     val rows = remember(configs, results) {
         configs.mapNotNull { raw ->
             val details = SubParser.parseConfig(raw) ?: return@mapNotNull null
@@ -1196,7 +1261,7 @@ private fun SubDetailSheet(
                     modifier = Modifier
                         .clip(RoundedCornerShape(10.dp))
                         .background(c.statusRed.copy(alpha = 0.12f))
-                        .clickable(onClick = onDelete)
+                        .clickable { closeAnimated { onDelete() } }
                         .padding(9.dp),
                 ) {
                     TrashIcon(color = c.statusRed, size = 17.dp)
@@ -1330,6 +1395,7 @@ private fun SubDetailSheet(
                         }
                         MachinedCard(
                             modifier = Modifier
+                                .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))
                                 .fillMaxWidth()
                                 .clickable { onCopyRaw(raw) },
                             cornerRadius = 12.dp,

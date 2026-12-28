@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
@@ -27,8 +28,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -77,10 +87,24 @@ fun LogsScreen(
     val s = LocalStrings.current
     val isFa = state.settings.language == app.subscanner.android.core.AppLanguage.FA
     val listState = rememberLazyListState()
+    val reducedMotion = LocalReducedMotion.current
+    var previousLogCount by remember { mutableStateOf(0) }
 
     LaunchedEffect(state.logs.size) {
-        if (state.logs.isNotEmpty()) {
-            listState.animateScrollToItem(state.logs.lastIndex)
+        val count = state.logs.size
+        val added = count - previousLogCount
+        previousLogCount = count
+        if (count == 0) return@LaunchedEffect
+        // Only follow the tail when the user is already near it; yanking the
+        // list away while reading older logs felt like a cut. Batch arrivals
+        // and reduced motion jump instantly instead of queueing scrolls.
+        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+        val nearBottom = lastVisible >= count - 4
+        if (!nearBottom && added in 1..3) return@LaunchedEffect
+        if (reducedMotion || added > 3 || lastVisible < 0) {
+            listState.scrollToItem(count - 1)
+        } else {
+            listState.animateScrollToItem(count - 1)
         }
     }
 
@@ -177,7 +201,10 @@ fun LogsScreen(
                 contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 120.dp),
                 verticalArrangement = Arrangement.spacedBy(0.dp),
             ) {
-                items(state.logs) { entry ->
+                itemsIndexed(
+                    state.logs,
+                    key = { index, entry -> "$index:${entry.timestamp}:${entry.message.hashCode()}" },
+                ) { _, entry ->
                     val dotColor = when (entry.level) {
                         LogLevel.OK -> c.statusGreen
                         LogLevel.WARN -> c.signalAmber
@@ -186,6 +213,7 @@ fun LogsScreen(
                     }
                     Row(
                         modifier = Modifier
+                            .animateItem(fadeInSpec = tween(160), placementSpec = null, fadeOutSpec = tween(120))
                             .fillMaxWidth()
                             .padding(vertical = 0.dp),
                         verticalAlignment = Alignment.Top,
@@ -306,7 +334,7 @@ fun SettingsScreen(
 
         Crossfade(
             targetState = settingsTab,
-            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 150),
+            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing),
             modifier = Modifier.fillMaxSize(),
             label = "settingsTabFade",
         ) { tab ->
@@ -926,7 +954,7 @@ fun SettingsScreen(
                                         strokeWidth = 4.2.dp,
                                         wavelength = 26.dp,
                                         amplitude = 3.0.dp,
-                                        animated = true,
+                                        animated = !reducedMotion,
                                     )
                                 }
                                 if (updateState.totalBytes > 0) {
@@ -1319,6 +1347,16 @@ private fun AccentColorSwatchRow(
                 app.subscanner.android.ui.theme.resolveAccentColorScheme(preset, isDark, context)
             }
             val isSelected = preset == selected
+            val swatchSize by animateDpAsState(
+                targetValue = if (isSelected) 34.dp else 36.dp,
+                animationSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                label = "accentSwatchSize",
+            )
+            val labelColor by animateColorAsState(
+                targetValue = if (isSelected) c.inkPrimary else c.inkMuted,
+                animationSpec = tween(200, easing = FastOutSlowInEasing),
+                label = "accentLabelColor",
+            )
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(5.dp),
@@ -1331,7 +1369,11 @@ private fun AccentColorSwatchRow(
                     modifier = Modifier.size(44.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    if (isSelected) {
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = isSelected,
+                        enter = fadeIn(tween(200)),
+                        exit = fadeOut(tween(160)),
+                    ) {
                         Surface(
                             modifier = Modifier.size(44.dp),
                             shape = cookieShape,
@@ -1340,7 +1382,7 @@ private fun AccentColorSwatchRow(
                         ) {}
                     }
                     Surface(
-                        modifier = Modifier.size(if (isSelected) 34.dp else 36.dp),
+                        modifier = Modifier.size(swatchSize),
                         shape = cookieShape,
                         color = scheme.primary,
                     ) {
@@ -1366,9 +1408,9 @@ private fun AccentColorSwatchRow(
                 Text(
                     text = s.accentPresetName(preset),
                     fontFamily = VazirmatnFontFamily,
-                    color = if (isSelected) c.inkPrimary else c.inkMuted,
+                    color = labelColor,
                     fontSize = 10.sp,
-                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                 )
             }

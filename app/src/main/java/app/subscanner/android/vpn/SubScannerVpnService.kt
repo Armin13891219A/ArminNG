@@ -13,6 +13,8 @@ import androidx.core.app.NotificationCompat
 import app.subscanner.android.MainActivity
 import app.subscanner.android.R
 import app.subscanner.android.core.ConnectProbe
+import app.subscanner.android.core.SpeedTest
+import app.subscanner.android.core.SpeedTestPhase
 import app.subscanner.android.core.LogLevel
 import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.VerifiedNode
@@ -43,6 +45,8 @@ class SubScannerVpnService : VpnService() {
         const val ACTION_SWITCH = "app.subscanner.android.vpn.SWITCH"
         const val ACTION_NEXT = "app.subscanner.android.vpn.NEXT"
         const val ACTION_PING = "app.subscanner.android.vpn.PING"
+        const val ACTION_SPEED_TEST = "app.subscanner.android.vpn.SPEED_TEST"
+        const val ACTION_SPEED_CANCEL = "app.subscanner.android.vpn.SPEED_CANCEL"
         const val ACTION_RELOAD = "app.subscanner.android.vpn.RELOAD"
         const val ACTION_STOP = "app.subscanner.android.vpn.STOP"
         private const val CHANNEL_ID = "subscanner_vpn_channel"
@@ -56,6 +60,7 @@ class SubScannerVpnService : VpnService() {
     private var vpnInterface: ParcelFileDescriptor? = null
     private var controller: CoreController? = null
     private var monitorJob: Job? = null
+    private var speedTestJob: Job? = null
     private var activeNode: VerifiedNode? = null
     private val failedKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val coreLock = Any()
@@ -111,6 +116,18 @@ class SubScannerVpnService : VpnService() {
                 scope.launch { runManualPing() }
                 return START_STICKY
             }
+            ACTION_SPEED_TEST -> {
+                runSpeedTest()
+                return START_STICKY
+            }
+            ACTION_SPEED_CANCEL -> {
+                speedTestJob?.cancel()
+                speedTestJob = null
+                VpnManager.updateState {
+                    it.copy(speedPhase = SpeedTestPhase.IDLE, speedTestBytes = 0L)
+                }
+                return START_STICKY
+            }
             else -> {
                 val engine = ScanManager.state.value.settings.vpnEngine
                 val node = VpnManager.pendingNode ?: if (engine == app.subscanner.android.core.VpnEngine.FIREFOX) {
@@ -147,7 +164,77 @@ class SubScannerVpnService : VpnService() {
         requestTileRefresh()
     }
 
+    private fun runSpeedTest() {
+        if (VpnManager.state.value.status != VpnStatus.CONNECTED) return
+        if (speedTestJob?.isActive == true) return
+        val gen = connectGeneration
+        val endpoint = VpnManager.speedTestEndpoint
+        speedTestJob = scope.launch {
+            VpnManager.updateState {
+                it.copy(
+                    speedPhase = SpeedTestPhase.DOWNLOADING,
+                    speedTestBytes = 0L,
+                    speedError = "",
+                )
+            }
+            try {
+                val result = SpeedTest.run(
+                    socksPort = endpoint.port,
+                    username = endpoint.username,
+                    password = endpoint.password,
+                    onPhase = { phase ->
+                        if (gen == connectGeneration) {
+                            VpnManager.updateState { it.copy(speedPhase = phase) }
+                        }
+                    },
+                    onProgressBytes = { chunk ->
+                        if (gen == connectGeneration) {
+                            VpnManager.updateState {
+                                it.copy(speedTestBytes = it.speedTestBytes + chunk)
+                            }
+                        }
+                    },
+                )
+                if (gen != connectGeneration) return@launch
+                VpnManager.updateState {
+                    it.copy(
+                        speedPhase = SpeedTestPhase.DONE,
+                        downloadMbps = result.downloadMbps,
+                        uploadMbps = result.uploadMbps,
+                        speedTestBytes = result.downloadBytes + result.uploadBytes,
+                        speedTestedAtMs = result.testedAtMs,
+                        speedError = "",
+                    )
+                }
+                VpnManager.logVpn(
+                    "Speed test through tunnel: down ${SpeedTest.formatMbps(result.downloadMbps)} Mbps, " +
+                        "up ${SpeedTest.formatMbps(result.uploadMbps)} Mbps",
+                    LogLevel.OK,
+                )
+            } catch (e: CancellationException) {
+                if (gen == connectGeneration) {
+                    VpnManager.updateState { it.copy(speedPhase = SpeedTestPhase.IDLE) }
+                }
+                throw e
+            } catch (e: Exception) {
+                if (gen != connectGeneration) return@launch
+                val msg = (e.message ?: e.javaClass.simpleName).take(160)
+                VpnManager.updateState {
+                    it.copy(
+                        speedPhase = SpeedTestPhase.ERROR,
+                        speedError = msg,
+                    )
+                }
+                VpnManager.logVpn("Speed test failed: $msg", LogLevel.WARN)
+            } finally {
+                app.subscanner.android.widget.ArminWidget.refresh(this@SubScannerVpnService)
+            }
+        }
+    }
+
     private suspend fun establishAndStart(node: VerifiedNode) {
+        speedTestJob?.cancel()
+        speedTestJob = null
         val gen = ++connectGeneration
         try {
             failedKeys.clear()
@@ -209,6 +296,9 @@ class SubScannerVpnService : VpnService() {
                     bypassDomains = settings.bypassDomains,
                     blockQuic = settings.blockQuic,
                     enableLocalProxy = settings.enableLocalProxy,
+                    speedTestPort = VpnManager.speedTestEndpoint.port,
+                    speedTestUser = VpnManager.speedTestEndpoint.username,
+                    speedTestPass = VpnManager.speedTestEndpoint.password,
                 )
             }
 
@@ -329,6 +419,9 @@ class SubScannerVpnService : VpnService() {
             blockQuic = settings.blockQuic,
             tlsFragment = settings.tlsFragment,
             enableLocalProxy = settings.enableLocalProxy,
+            speedTestPort = VpnManager.speedTestEndpoint.port,
+            speedTestUser = VpnManager.speedTestEndpoint.username,
+            speedTestPass = VpnManager.speedTestEndpoint.password,
         ) ?: run {
             VpnManager.resetDisconnected("Unsupported config for Xray v26")
             return false
@@ -358,6 +451,8 @@ class SubScannerVpnService : VpnService() {
             establishAndStart(next)
             return
         }
+        speedTestJob?.cancel()
+        speedTestJob = null
         val gen = ++connectGeneration
         VpnManager.updateState {
             it.copy(
@@ -500,6 +595,8 @@ class SubScannerVpnService : VpnService() {
 
     private fun stopVpnAndSelf(keepError: Boolean = false) {
         connectGeneration++
+        speedTestJob?.cancel()
+        speedTestJob = null
         val wasFirefox = activeNode?.details?.protocol == "firefox"
         monitorJob?.cancel()
         monitorJob = null
@@ -521,6 +618,7 @@ class SubScannerVpnService : VpnService() {
     }
 
     private fun requestTileRefresh() {
+        app.subscanner.android.widget.ArminWidget.refresh(this)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             runCatching {
                 TileService.requestListeningState(
@@ -537,6 +635,7 @@ class SubScannerVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        speedTestJob?.cancel()
         monitorJob?.cancel()
         stopCore()
         closeTun()

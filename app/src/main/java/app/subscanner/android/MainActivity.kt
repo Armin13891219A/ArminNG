@@ -12,8 +12,14 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -142,6 +148,7 @@ private fun SubScannerRoot(
     var firefoxSheetOpen by remember { mutableStateOf(false) }
     var firefoxSheetTab by remember { mutableStateOf(FirefoxSheetTab.ACCOUNTS) }
     var pendingVpnNode by remember { mutableStateOf<VerifiedNode?>(null) }
+    var pendingAutoBest by remember { mutableStateOf(false) }
     var backupDialogMode by remember { mutableStateOf<String?>(null) } // "export" or "import"
     var backupPassphrase by remember { mutableStateOf("") }
     var backupEnvelopeToImport by remember { mutableStateOf<String?>(null) }
@@ -159,8 +166,14 @@ private fun SubScannerRoot(
     ) { res ->
         val node = pendingVpnNode
         pendingVpnNode = null
-        if (res.resultCode == android.app.Activity.RESULT_OK && node != null) {
-            VpnManager.startVpn(context, node)
+        val autoBest = pendingAutoBest
+        pendingAutoBest = false
+        if (res.resultCode == android.app.Activity.RESULT_OK) {
+            if (autoBest) {
+                app.subscanner.android.vpn.AutoBestManager.start(context)
+            } else if (node != null) {
+                VpnManager.startVpn(context, node)
+            }
         }
     }
 
@@ -293,7 +306,7 @@ private fun SubScannerRoot(
     ) {
         Crossfade(
             targetState = currentTab,
-            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 160),
+            animationSpec = tween(durationMillis = if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing),
             modifier = Modifier.fillMaxSize(),
             label = "tabFade",
         ) { tab ->
@@ -333,6 +346,28 @@ private fun SubScannerRoot(
                                 }
                             },
                             onRetestPing = { VpnManager.retestPing(context) },
+                            onAutoBest = {
+                                app.subscanner.android.vpn.AutoBestManager.start(context) {
+                                    val prep = VpnManager.prepareVpnIntent(context)
+                                    if (prep != null) {
+                                        pendingAutoBest = true
+                                        vpnPermLauncher.launch(prep)
+                                    }
+                                }
+                            },
+                            onCancelAutoBest = {
+                                app.subscanner.android.vpn.AutoBestManager.cancel(context)
+                            },
+                            onSpeedTest = {
+                                val phase = vpnState.speedPhase
+                                if (phase == app.subscanner.android.core.SpeedTestPhase.DOWNLOADING ||
+                                    phase == app.subscanner.android.core.SpeedTestPhase.UPLOADING
+                                ) {
+                                    VpnManager.cancelSpeedTest(context)
+                                } else {
+                                    VpnManager.runSpeedTest(context)
+                                }
+                            },
                             onNextNode = { VpnManager.nextNode(context) },
                             onReloadVpn = {
                                 VpnManager.reloadVpn(context)
@@ -717,7 +752,11 @@ private fun SubScannerRoot(
                             )
                         },
                     )
-                    if (backupErrorText.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = backupErrorText.isNotEmpty(),
+                        enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+                        exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(140)),
+                    ) {
                         androidx.compose.material3.Text(
                             text = backupErrorText,
                             color = c.statusRed,

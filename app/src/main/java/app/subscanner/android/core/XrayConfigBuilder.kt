@@ -342,6 +342,9 @@ object XrayConfigBuilder {
         bypassDomains: String = "",
         blockQuic: Boolean = false,
         enableLocalProxy: Boolean = false,
+        speedTestPort: Int = 0,
+        speedTestUser: String = "",
+        speedTestPass: String = "",
     ): String {
         val socksOutbound = JSONObject().apply {
             put("tag", "proxy")
@@ -365,6 +368,9 @@ object XrayConfigBuilder {
             bypassDomains = bypassDomains,
             blockQuic = blockQuic,
             enableLocalProxy = enableLocalProxy,
+            speedTestPort = speedTestPort,
+            speedTestUser = speedTestUser,
+            speedTestPass = speedTestPass,
         )
     }
 
@@ -378,6 +384,9 @@ object XrayConfigBuilder {
         blockQuic: Boolean = false,
         tlsFragment: Boolean = false,
         enableLocalProxy: Boolean = false,
+        speedTestPort: Int = 0,
+        speedTestUser: String = "",
+        speedTestPass: String = "",
     ): String? {
         val proxyOutbound = buildOutbound(details, "proxy", allowInsecure = false) ?: return null
 
@@ -404,6 +413,9 @@ object XrayConfigBuilder {
             bypassDomains = bypassDomains,
             blockQuic = blockQuic,
             enableLocalProxy = enableLocalProxy,
+            speedTestPort = speedTestPort,
+            speedTestUser = speedTestUser,
+            speedTestPass = speedTestPass,
         )
     }
 
@@ -417,6 +429,9 @@ object XrayConfigBuilder {
         bypassDomains: String,
         blockQuic: Boolean,
         enableLocalProxy: Boolean,
+        speedTestPort: Int = 0,
+        speedTestUser: String = "",
+        speedTestPass: String = "",
     ): String {
         val safeMtu = mtu.coerceIn(1280, 1500)
 
@@ -477,6 +492,40 @@ object XrayConfigBuilder {
             activeInboundTags.put("socks-in").put("http-in")
         }
 
+        // Internal speed-test inbound. The app itself is excluded from the
+        // TUN, so this authenticated loopback SOCKS5 listener is how the
+        // speed test really travels through the tunnel. Credentials are
+        // random per process (see VpnManager) and the routing rule below
+        // pins this inbound to `proxy`, bypassing LAN/Iran direct rules.
+        val speedTestEnabled = speedTestPort in 1..65535 &&
+            speedTestUser.isNotEmpty() && speedTestPass.isNotEmpty()
+        if (speedTestEnabled) {
+            val account = JSONObject()
+                .put("user", speedTestUser)
+                .put("pass", speedTestPass)
+            inbounds.put(
+                JSONObject()
+                    .put("tag", "speed-in")
+                    .put("port", speedTestPort)
+                    .put("listen", "127.0.0.1")
+                    .put("protocol", "socks")
+                    .put(
+                        "settings",
+                        JSONObject()
+                            .put("auth", "password")
+                            // Xray docs name this `users`; several clients
+                            // emit `accounts`. Send both with the same
+                            // account so either core build accepts it.
+                            .put("users", JSONArray().put(account))
+                            .put("accounts", JSONArray().put(account))
+                            .put("udp", false),
+                    ),
+            )
+            // Deliberately NOT in activeInboundTags: bypass/QUIC rules must
+            // never claim speed-test traffic; the explicit rule below pins
+            // it to `proxy`.
+        }
+
         val outbounds = JSONArray()
             .put(proxyOutbound)
             .put(JSONObject().put("tag", "direct").put("protocol", "freedom"))
@@ -508,6 +557,15 @@ object XrayConfigBuilder {
                     .put("port", "53")
                     .put("outboundTag", "dns-out"),
             )
+
+        if (speedTestEnabled) {
+            rules.put(
+                JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("speed-in"))
+                    .put("outboundTag", "proxy"),
+            )
+        }
 
         // Disable QUIC: drop UDP/443 so browsers/apps fall back to faster, stabler TCP over the tunnel
         if (blockQuic) {

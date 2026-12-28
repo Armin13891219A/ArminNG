@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">ArminNg</string>
+    <string name="widget_description">ArminNg VPN — connect, best config, live status</string>
 </resources>

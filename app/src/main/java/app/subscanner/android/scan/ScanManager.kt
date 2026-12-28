@@ -115,6 +115,23 @@ object ScanManager {
     @Volatile
     private var cancelRequested = false
 
+    /**
+     * One-shot listeners for the current scan cycle (used by the
+     * "best config automatically" flow). Each listener is invoked exactly
+     * once with true only when a cycle finishes normally; stopping the
+     * scan or having no sources reports false.
+     */
+    private val scanFinishedListeners = mutableListOf<(Boolean) -> Unit>()
+
+    private fun notifyScanFinished(success: Boolean) {
+        val listeners = synchronized(scanFinishedListeners) {
+            val copy = scanFinishedListeners.toList()
+            scanFinishedListeners.clear()
+            copy
+        }
+        listeners.forEach { listener -> runCatching { listener(success) } }
+    }
+
     private val logTimeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
 
     fun init(context: Context) {
@@ -1145,20 +1162,38 @@ object ScanManager {
             .forEach { probeImportedFileConfigs(it.id) }
     }
 
-    fun startScan(context: Context, preserveExistingResults: Boolean = false) {
+    /**
+     * Starts a scan, or attaches [onFinished] to the scan already running.
+     * Returns false only when there is nothing to scan. With [singleCycle]
+     * the loop stops after one cycle even if an auto-rescan interval is set
+     * (the auto-best flow must connect as soon as its scan is done).
+     */
+    fun startScan(
+        context: Context,
+        preserveExistingResults: Boolean = false,
+        singleCycle: Boolean = false,
+        onFinished: ((Boolean) -> Unit)? = null,
+    ): Boolean {
         init(context)
-        if (_state.value.isRunning) return
+        if (onFinished != null) {
+            synchronized(scanFinishedListeners) { scanFinishedListeners.add(onFinished) }
+        }
+        if (_state.value.isRunning) return true
         val links = _state.value.privateSubs.map { it.url }.distinct()
         val localFiles = _state.value.importedFiles
         if (links.isEmpty() && localFiles.isEmpty()) {
             appendLog("Add at least one subscription or .txt file.", LogLevel.WARN)
-            return
+            notifyScanFinished(false)
+            return false
         }
         cancelRequested = false
         ScanForegroundService.start(context)
         scanJob?.cancel()
         scanJob = scope.launch {
-            runScanLoop(context.applicationContext, links, localFiles, preserveExistingResults)
+            runScanLoop(
+                context.applicationContext, links, localFiles,
+                preserveExistingResults, singleCycle,
+            )
         }
         // Global scan (Armin, 2026-12-27): ONE scan covers everything —
         // every sub incl. the default (in the loop above)
@@ -1170,6 +1205,7 @@ object ScanManager {
         _state.value.importedFiles
             .filter { it.cachedConfigs.isNotEmpty() }
             .forEach { probeImportedFileConfigs(it.id) }
+        return true
     }
 
     fun stopScan() {
@@ -1197,6 +1233,7 @@ object ScanManager {
             }
             persistLastScanAsync(snapshot, st.lastUpdatedAt, st.totalParsed, st.tcpReachable)
         }
+        notifyScanFinished(false)
     }
 
     private suspend fun runScanLoop(
@@ -1204,6 +1241,7 @@ object ScanManager {
         rawLinks: List<String>,
         localFiles: List<ImportedTextSource>,
         preserveExistingResults: Boolean = false,
+        singleCycle: Boolean = false,
     ) {
         var cycle = 1
         try {
@@ -1228,7 +1266,7 @@ object ScanManager {
                 runSingleCycle(appCtx, rawLinks, localFiles, preserveExistingResults = keepOld)
 
                 val intervalMin = _state.value.settings.autoIntervalMin
-                if (cancelRequested || intervalMin <= 0) break
+                if (cancelRequested || singleCycle || intervalMin <= 0) break
 
                 appendLog("Next auto-scan in ${intervalMin}m", LogLevel.INFO)
                 ScanForegroundService.updateNotification(appCtx, "Waiting ${intervalMin}m for next cycle", 100)
@@ -1247,6 +1285,9 @@ object ScanManager {
             xrayEngine.stopActive()
             _state.update { it.copy(isRunning = false) }
             ScanForegroundService.stop(appCtx)
+            notifyScanFinished(
+                !cancelRequested && _state.value.stage == ScanStage.DONE,
+            )
         }
     }
 

@@ -1,0 +1,192 @@
+package app.subscanner.android.widget
+
+import android.content.Context
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.os.Build
+import app.subscanner.android.core.VpnStatus
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+/**
+ * Bitmap art for the home-screen widget, drawn with the same design language
+ * as the in-app UI: Material You dynamic color, the expressive rounded
+ * polygon hero shape (profile changes with connection state, since widgets
+ * cannot morph freely) and the signature wavy bar.
+ */
+object WidgetArt {
+
+    data class Palette(
+        val surface: Int,
+        val onSurface: Int,
+        val muted: Int,
+        val accent: Int,
+        val accentContainer: Int,
+        val onAccentContainer: Int,
+        val green: Int,
+        val amber: Int,
+        val red: Int,
+        val isDark: Boolean,
+    )
+
+    /** Expressive polygon profile per state: (lobes, depth) like ExpressiveShapes. */
+    fun profileFor(status: VpnStatus): Pair<Int, Float> = when (status) {
+        VpnStatus.CONNECTED -> 9 to 0.13f       // soft cookie
+        VpnStatus.CONNECTING, VpnStatus.RECONNECTING -> 12 to 0.16f // sunny burst
+        VpnStatus.ERROR -> 6 to 0.21f           // scallop
+        VpnStatus.DISCONNECTED -> 4 to 0.18f    // clover / squircle
+    }
+
+    fun stateColor(palette: Palette, status: VpnStatus): Int = when (status) {
+        VpnStatus.CONNECTED -> palette.green
+        VpnStatus.CONNECTING, VpnStatus.RECONNECTING -> palette.amber
+        VpnStatus.ERROR -> palette.red
+        VpnStatus.DISCONNECTED -> palette.muted
+    }
+
+    /** Wavy-bar fill fraction: honest quality signal, never decorative-full. */
+    fun waveFraction(status: VpnStatus, pingMs: Int): Float = when (status) {
+        VpnStatus.CONNECTED -> when {
+            pingMs in 1..159 -> 1f
+            pingMs in 160..299 -> 0.66f
+            pingMs >= 300 -> 0.4f
+            else -> 0.8f
+        }
+        VpnStatus.CONNECTING, VpnStatus.RECONNECTING -> 0.45f
+        VpnStatus.ERROR -> 0.15f
+        VpnStatus.DISCONNECTED -> 0f
+    }
+
+    fun palette(context: Context): Palette {
+        val night = (context.resources.configuration.uiMode and
+            Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        fun sys(id: Int, fallback: Int): Int =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getColor(id) else fallback
+        return if (night) {
+            Palette(
+                surface = sys(android.R.color.system_neutral1_800, 0xFF1C1B1F.toInt()),
+                onSurface = sys(android.R.color.system_neutral1_100, 0xFFE6E1E5.toInt()),
+                muted = sys(android.R.color.system_neutral2_400, 0xFF938F99.toInt()),
+                accent = sys(android.R.color.system_accent1_200, 0xFFA8C7FA.toInt()),
+                accentContainer = sys(android.R.color.system_accent1_700, 0xFF0842A0.toInt()),
+                onAccentContainer = sys(android.R.color.system_accent1_100, 0xFFD3E3FD.toInt()),
+                green = 0xFF6DD58C.toInt(),
+                amber = 0xFFFFC24B.toInt(),
+                red = 0xFFFF8A80.toInt(),
+                isDark = true,
+            )
+        } else {
+            Palette(
+                surface = sys(android.R.color.system_neutral1_50, 0xFFF4EFF4.toInt()),
+                onSurface = sys(android.R.color.system_neutral1_900, 0xFF1C1B1F.toInt()),
+                muted = sys(android.R.color.system_neutral2_600, 0xFF625B71.toInt()),
+                accent = sys(android.R.color.system_accent1_600, 0xFF0B57D0.toInt()),
+                accentContainer = sys(android.R.color.system_accent1_100, 0xFFD3E3FD.toInt()),
+                onAccentContainer = sys(android.R.color.system_accent1_900, 0xFF062E6F.toInt()),
+                green = 0xFF146C2E.toInt(),
+                amber = 0xFF8A6100.toInt(),
+                red = 0xFFB3261E.toInt(),
+                isDark = false,
+            )
+        }
+    }
+
+    /** Closed smooth rounded-polygon path, same polar harmonic as ExpressiveShapes. */
+    fun polygonPath(cx: Float, cy: Float, radius: Float, lobes: Int, depth: Float, rotationRad: Float = 0f): Path {
+        val samples = 96
+        val xs = FloatArray(samples)
+        val ys = FloatArray(samples)
+        for (i in 0 until samples) {
+            val theta = (i.toFloat() / samples) * (2f * PI.toFloat())
+            val r = radius * (1f - depth * (0.5f - 0.5f * cos(lobes * theta)))
+            val ang = theta + rotationRad
+            xs[i] = cx + r * cos(ang)
+            ys[i] = cy + r * sin(ang)
+        }
+        return Path().apply {
+            moveTo((xs[samples - 1] + xs[0]) * 0.5f, (ys[samples - 1] + ys[0]) * 0.5f)
+            for (i in 0 until samples) {
+                val next = (i + 1) % samples
+                quadTo(xs[i], ys[i], (xs[i] + xs[next]) * 0.5f, (ys[i] + ys[next]) * 0.5f)
+            }
+            close()
+        }
+    }
+
+    /** Hero badge: expressive polygon in the state color with a power glyph. */
+    fun heroBitmap(palette: Palette, status: VpnStatus, sizePx: Int = 216): Bitmap {
+        val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val color = stateColor(palette, status)
+        val (lobes, depth) = profileFor(status)
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            alpha = if (status == VpnStatus.DISCONNECTED) 90 else 255
+            style = Paint.Style.FILL
+        }
+        canvas.drawPath(polygonPath(cx, cy, sizePx * 0.48f, lobes, depth, rotationRad = -0.35f), fill)
+        // Power glyph: arc + stem, in surface color for contrast.
+        val glyph = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = palette.surface
+            style = Paint.Style.STROKE
+            strokeWidth = sizePx * 0.075f
+            strokeCap = Paint.Cap.ROUND
+        }
+        val r = sizePx * 0.21f
+        canvas.drawArc(RectF(cx - r, cy - r * 0.82f, cx + r, cy + r * 1.18f), -55f, 290f, false, glyph)
+        canvas.drawLine(cx, cy - r * 1.25f, cx, cy - r * 0.15f, glyph)
+        return bmp
+    }
+
+    /** Signature wavy bar: sine stroke, filled part in state color, rest muted. */
+    fun waveBitmap(
+        palette: Palette,
+        status: VpnStatus,
+        pingMs: Int,
+        widthPx: Int = 480,
+        heightPx: Int = 36,
+    ): Bitmap {
+        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bmp)
+        val fraction = waveFraction(status, pingMs)
+        val color = stateColor(palette, status)
+        val wavelength = widthPx / 6f
+        val amplitude = heightPx * 0.30f
+        val midY = heightPx / 2f
+        fun wavePath(fromX: Float, toX: Float): Path {
+            val path = Path()
+            var x = fromX
+            path.moveTo(x, midY + amplitude * sin(2f * PI.toFloat() * x / wavelength))
+            while (x < toX) {
+                x = minOf(x + 4f, toX)
+                path.lineTo(x, midY + amplitude * sin(2f * PI.toFloat() * x / wavelength))
+            }
+            return path
+        }
+        val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = palette.muted
+            alpha = 70
+            style = Paint.Style.STROKE
+            strokeWidth = heightPx * 0.22f
+            strokeCap = Paint.Cap.ROUND
+        }
+        canvas.drawPath(wavePath(2f, widthPx - 2f), track)
+        if (fraction > 0f) {
+            val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = color
+                style = Paint.Style.STROKE
+                strokeWidth = heightPx * 0.22f
+                strokeCap = Paint.Cap.ROUND
+            }
+            canvas.drawPath(wavePath(2f, 2f + (widthPx - 4f) * fraction), fillPaint)
+        }
+        return bmp
+    }
+}

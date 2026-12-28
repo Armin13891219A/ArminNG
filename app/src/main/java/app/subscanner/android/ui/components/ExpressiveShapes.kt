@@ -6,6 +6,7 @@ import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
@@ -16,7 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -67,6 +73,17 @@ private fun smoothStep(t: Float): Float {
 }
 
 /**
+ * Morph blend with a non-zero derivative at both ends (0.65), so the shape
+ * never dwells on a silhouette and then lurches into the next one the way a
+ * plain smoothStep (derivative 0 at every integer phase) does. The derivative
+ * matches across segment boundaries, so velocity is continuous through the loop.
+ */
+private fun morphBlend(t: Float): Float {
+    val x = t.coerceIn(0f, 1f)
+    return x - 0.35f * sin(2f * PI.toFloat() * x) / (2f * PI.toFloat())
+}
+
+/**
  * Builds a closed smooth rounded-polygon [Path] morphing continuously across [ExpressiveProfiles]
  * as [morphPhase] runs from `0f` to `ExpressiveProfiles.size.toFloat()`.
  */
@@ -82,7 +99,7 @@ fun buildExpressivePolygonPath(
     val wrapped = ((morphPhase % count) + count) % count
     val idxA = floor(wrapped).toInt().coerceIn(0, count - 1)
     val idxB = (idxA + 1) % count
-    val blend = smoothStep(wrapped - idxA)
+    val blend = morphBlend(wrapped - idxA)
     val profA = ExpressiveProfiles[idxA]
     val profB = ExpressiveProfiles[idxB]
 
@@ -179,31 +196,42 @@ fun MorphingExpressiveBadge(
     val reducedMotion = LocalReducedMotion.current
     val runAnim = animate && !reducedMotion
 
-    val morphPhase: Float
-    val rotationDeg: Float
-    if (runAnim) {
-        val inf = rememberInfiniteTransition(label = "expressiveMorph")
-        morphPhase = inf.animateFloat(
-            initialValue = 0f,
-            targetValue = ExpressiveProfiles.size.toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = cycleDurationMs, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "morphPhase",
-        ).value
-        rotationDeg = inf.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = cycleDurationMs * 3, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "morphRot",
-        ).value
-    } else {
-        morphPhase = 0f
-        rotationDeg = 0f
+    // Phase-accumulating clock: changing cycleDurationMs (idle/busy/connected)
+    // only changes the speed, never the phase, so the silhouette cannot jump
+    // back to phase 0 the way a restarted infiniteRepeatable tween did.
+    var morphPhase by remember { mutableFloatStateOf(0f) }
+    var rotationDeg by remember { mutableFloatStateOf(0f) }
+    val speedFactor by animateFloatAsState(
+        targetValue = if (runAnim) 1f else 0f,
+        animationSpec = tween(durationMillis = 300, easing = FastOutSlowInEasing),
+        label = "morphSpeed",
+    )
+    val cycleMs = cycleDurationMs.coerceAtLeast(600).toFloat()
+    LaunchedEffect(runAnim, cycleMs) {
+        var lastMs = -1L
+        while (true) {
+            val frameMs = withFrameMillis { it }
+            if (lastMs >= 0L) {
+                val dtMs = (frameMs - lastMs).coerceIn(0L, 50L).toFloat()
+                if (speedFactor > 0.001f) {
+                    morphPhase = (morphPhase + dtMs * speedFactor * 4f / cycleMs) % 4f
+                    rotationDeg = (rotationDeg + dtMs * speedFactor * 360f / (cycleMs * 3f)) % 360f
+                } else if (!runAnim) {
+                    // Settle onto the nearest silhouette instead of snapping to 0.
+                    val targetPhase = kotlin.math.round(morphPhase)
+                    val targetRot = kotlin.math.round(rotationDeg / 360f) * 360f
+                    val k = 1f - kotlin.math.exp(-dtMs / 140f)
+                    morphPhase += (targetPhase - morphPhase) * k
+                    rotationDeg += (targetRot - rotationDeg) * k
+                    if (abs(targetPhase - morphPhase) < 0.001f && abs(targetRot - rotationDeg) < 0.05f) {
+                        morphPhase = targetPhase % 4f
+                        rotationDeg = targetRot % 360f
+                        break
+                    }
+                }
+            }
+            lastMs = frameMs
+        }
     }
 
     Box(modifier = modifier.size(size), contentAlignment = Alignment.Center) {
@@ -215,7 +243,7 @@ fun MorphingExpressiveBadge(
                 radius = r,
                 morphPhase = morphPhase,
                 rotationRad = rotationDeg * (PI.toFloat() / 180f),
-                samples = 84,
+                samples = 64,
             )
             if (fillColor != Color.Transparent) {
                 drawPath(path = path, color = fillColor)
@@ -249,30 +277,38 @@ fun WavyLinearProgressIndicator(
     wavelength: Dp = 28.dp,
     amplitude: Dp = 3.2.dp,
     animated: Boolean = true,
+    animateProgress: Boolean = true,
 ) {
     val reducedMotion = LocalReducedMotion.current
     val clampedTarget = progress.coerceIn(0f, 1f)
     val smoothProgress by animateFloatAsState(
         targetValue = clampedTarget,
-        animationSpec = if (reducedMotion) spring(stiffness = Spring.StiffnessHigh) else spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
+        animationSpec = when {
+            reducedMotion || !animateProgress -> snap()
+            else -> spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = 320f)
+        },
         label = "wavyProgress",
     )
 
-    val phase = if (animated && !reducedMotion && smoothProgress in 0.01f..0.999f) {
-        val inf = rememberInfiniteTransition(label = "wavyPhase")
-        inf.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1250, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "wavyOffset",
-        ).value
-    } else 0f
+    // The phase transition is ALWAYS composed. Previously it only existed
+    // while 0.01 < progress < 0.999, so crossing either threshold destroyed
+    // it and the wave pattern jumped by up to a full wavelength. Only the
+    // amplitude fades in/out now; the phase itself never resets.
+    val inf = rememberInfiniteTransition(label = "wavyPhase")
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1250, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavyOffset",
+    )
+    val ampFactor by animateFloatAsState(
+        targetValue = if (animated && !reducedMotion) 1f else 0f,
+        animationSpec = tween(durationMillis = 260, easing = FastOutSlowInEasing),
+        label = "wavyAmpFactor",
+    )
 
     val totalHeight = (amplitude * 2f) + strokeWidth + 2.dp
     Canvas(
@@ -289,12 +325,12 @@ fun WavyLinearProgressIndicator(
         val gapPx = 5.5.dp.toPx()
         val wlPx = wavelength.toPx().coerceAtLeast(12f)
         // Gently flatten wave amplitude when very close to 0% or 100% (authentic M3 Expressive behavior)
-        val ampScale = when {
-            !animated || reducedMotion -> 0f
-            smoothProgress < 0.06f -> smoothProgress / 0.06f
-            smoothProgress > 0.94f -> (1f - smoothProgress) / 0.06f
+        val edgeScale = when {
+            smoothProgress < 0.06f -> smoothStep(smoothProgress / 0.06f)
+            smoothProgress > 0.94f -> smoothStep((1f - smoothProgress) / 0.06f)
             else -> 1f
         }.coerceIn(0f, 1f)
+        val ampScale = ampFactor * edgeScale
         val ampPx = amplitude.toPx() * ampScale
 
         // 1. Flat remaining track + trailing stop dot
@@ -308,9 +344,10 @@ fun WavyLinearProgressIndicator(
                 strokeWidth = sw,
                 cap = StrokeCap.Round,
             )
-            if (smoothProgress < 0.985f) {
+            val stopAlpha = ((0.995f - smoothProgress) / 0.03f).coerceIn(0f, 1f)
+            if (stopAlpha > 0.01f) {
                 drawCircle(
-                    color = color,
+                    color = color.copy(alpha = color.alpha * stopAlpha),
                     radius = sw * 0.45f,
                     center = Offset(trackEndX, cy),
                 )
@@ -320,7 +357,7 @@ fun WavyLinearProgressIndicator(
         // 2. Sinusoidal active wave segment
         if (smoothProgress > 0.005f) {
             val endX = activeX.coerceAtLeast(padX + 1f)
-            val stepPx = 2.5f
+            val stepPx = (wlPx / 14f).coerceIn(1.5f, 4f)
             val path = Path()
             var x = padX
             var first = true
@@ -337,8 +374,18 @@ fun WavyLinearProgressIndicator(
             }
             drawPath(
                 path = path,
-                color = color,
+                color = color.copy(alpha = color.alpha * ampFactor),
                 style = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round),
+            )
+        }
+        if (ampFactor < 0.99f) {
+            // Reduced-motion resting segment, cross-faded with the moving one.
+            drawLine(
+                color = color.copy(alpha = color.alpha * (1f - ampFactor)),
+                start = Offset(padX + usableW * 0.28f, cy),
+                end = Offset(padX + usableW * 0.68f, cy),
+                strokeWidth = sw,
+                cap = StrokeCap.Round,
             )
         }
     }
@@ -358,32 +405,36 @@ fun WavyIndeterminateProgressIndicator(
     amplitude: Dp = 2.8.dp,
 ) {
     val reducedMotion = LocalReducedMotion.current
-    val sweep: Float
-    val phase: Float
-    if (!reducedMotion) {
-        val inf = rememberInfiniteTransition(label = "wavyIndet")
-        sweep = inf.animateFloat(
-            initialValue = -0.35f,
-            targetValue = 1.05f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1650, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "wavySweep",
-        ).value
-        phase = inf.animateFloat(
-            initialValue = 0f,
-            targetValue = (2f * PI).toFloat(),
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 1050, easing = LinearEasing),
-                repeatMode = RepeatMode.Restart,
-            ),
-            label = "wavyIndetPhase",
-        ).value
-    } else {
-        sweep = 0.25f
-        phase = 0f
-    }
+    // Seamless loop: the segment starts fully off-track left and ends fully
+    // off-track right at constant speed, and the wave phase runs exactly two
+    // cycles per sweep, so the restart frame is identical to the first frame.
+    // (Before: FastOutSlowIn sweep -0.35..1.05 left the track empty and dead
+    // for the last third of every cycle, then re-entered fast, with a wave
+    // phase that differed every loop — the classic bad-cut GIF loop.)
+    val inf = rememberInfiniteTransition(label = "wavyIndet")
+    val sweep by inf.animateFloat(
+        initialValue = -0.42f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavySweep",
+    )
+    val phase by inf.animateFloat(
+        initialValue = 0f,
+        targetValue = (2f * PI).toFloat(),
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 750, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart,
+        ),
+        label = "wavyIndetPhase",
+    )
+    val motionAlpha by animateFloatAsState(
+        targetValue = if (reducedMotion) 0f else 1f,
+        animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing),
+        label = "wavyIndetMotionAlpha",
+    )
 
     val totalHeight = (amplitude * 2f) + strokeWidth + 2.dp
     Canvas(
@@ -396,11 +447,12 @@ fun WavyIndeterminateProgressIndicator(
         val sw = strokeWidth.toPx()
         val padX = sw * 0.5f
         val usableW = (w - sw).coerceAtLeast(1f)
-        val segFrac = 0.36f + 0.14f * (1f - abs(sweep - 0.35f).coerceIn(0f, 0.7f) / 0.7f)
+        val sweepT = ((sweep + 0.42f) / 1.42f).coerceIn(0f, 1f)
+        val segFrac = 0.34f + 0.12f * sin(PI.toFloat() * sweepT)
         val startX = (padX + sweep * usableW).coerceIn(padX, w - padX)
         val endX = (padX + (sweep + segFrac) * usableW).coerceIn(padX, w - padX)
         val wlPx = wavelength.toPx().coerceAtLeast(12f)
-        val ampPx = if (reducedMotion) 0f else amplitude.toPx()
+        val ampPx = amplitude.toPx() * motionAlpha
 
         // Base track
         drawLine(
@@ -424,7 +476,7 @@ fun WavyIndeterminateProgressIndicator(
                     path.lineTo(x, y)
                 }
                 if (x == endX) break
-                x = (x + 2.5f).coerceAtMost(endX)
+                x = (x + (wlPx / 14f).coerceIn(1.5f, 4f)).coerceAtMost(endX)
             }
             drawPath(
                 path = path,

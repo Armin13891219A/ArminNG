@@ -286,24 +286,35 @@ fun LiquidGlassSurface(
             val dx = myRootOffset.x - backdrop.rootOffset.x
             val dy = myRootOffset.y - backdrop.rootOffset.y
 
+            // Cache the shader/effect: rebuilding a RuntimeShader inside the
+            // graphicsLayer block allocated a new effect on every frame the
+            // surface moved (scroll, sheet or keyboard animation), which
+            // dropped frames across every glass surface on screen.
+            val glassEffect = remember(
+                surfaceSize, radiusPx, bezelPx, refractPx, dispersion, tintColor, isDark,
+            ) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    buildLiquidGlassRenderEffect(
+                        widthPx = surfaceSize.width,
+                        heightPx = surfaceSize.height,
+                        radiusPx = radiusPx,
+                        bezelPx = bezelPx,
+                        refractPx = refractPx,
+                        dispersion = dispersion,
+                        tint = tintColor,
+                        isDark = isDark,
+                    ).asComposeRenderEffect()
+                } else {
+                    null
+                }
+            }
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .graphicsLayer {
                         clip = true
                         this.shape = shape
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                            renderEffect = buildLiquidGlassRenderEffect(
-                                widthPx = surfaceSize.width,
-                                heightPx = surfaceSize.height,
-                                radiusPx = radiusPx,
-                                bezelPx = bezelPx,
-                                refractPx = refractPx,
-                                dispersion = dispersion,
-                                tint = tintColor,
-                                isDark = isDark,
-                            ).asComposeRenderEffect()
-                        }
+                        renderEffect = glassEffect
                     }
                     .drawWithContent {
                         translate(left = -dx, top = -dy) {

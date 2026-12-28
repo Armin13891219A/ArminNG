@@ -9,6 +9,20 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -83,6 +97,7 @@ import app.subscanner.android.ui.components.RefreshIcon
 import app.subscanner.android.ui.components.SlidingGlassSegmentedControl
 import app.subscanner.android.ui.components.TrashIcon
 import app.subscanner.android.ui.components.countryFlagEmoji
+import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
@@ -105,6 +120,20 @@ fun FirefoxSheet(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val reducedMotion = LocalReducedMotion.current
+    var closing by remember { mutableStateOf(false) }
+    // Route every programmatic close through sheetState.hide() so the exit
+    // animation actually runs instead of the sheet vanishing in one frame.
+    fun closeAnimated() {
+        if (closing) return
+        closing = true
+        if (reducedMotion) onDismiss()
+        else scope.launch { try { sheetState.hide() } finally { onDismiss() } }
+    }
+    fun closeAfterSelectionFeedback() {
+        if (reducedMotion) closeAnimated()
+        else scope.launch { delay(180L); closeAnimated() }
+    }
 
     val isFa = LocalLayoutDirection.current == LayoutDirection.Rtl
     var tab by remember { mutableStateOf(initialTab) }
@@ -178,12 +207,16 @@ fun FirefoxSheet(
         fxState.coreReady -> s.firefoxOfflineBadge
         else -> "ERR"
     }
-    val statusBadgeColor = when {
-        busy || (!fxState.coreReady && fxState.coreError.isEmpty()) -> c.signalAmber
-        isOnline -> c.statusGreen
-        fxState.coreReady -> c.accent
-        else -> c.statusRed
-    }
+    val statusBadgeColor by animateColorAsState(
+        targetValue = when {
+            busy || (!fxState.coreReady && fxState.coreError.isEmpty()) -> c.signalAmber
+            isOnline -> c.statusGreen
+            fxState.coreReady -> c.accent
+            else -> c.statusRed
+        },
+        animationSpec = tween(260, easing = FastOutSlowInEasing),
+        label = "firefoxStatusColor",
+    )
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -264,7 +297,7 @@ fun FirefoxSheet(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable(onClick = onDismiss),
+                        .clickable { closeAnimated() },
                     shape = CircleShape,
                     color = c.surfaceElevated,
                 ) {
@@ -288,7 +321,11 @@ fun FirefoxSheet(
             )
 
             // Startup progress or error card
-            if (busy || (!fxState.coreReady && fxState.coreError.isEmpty())) {
+            AnimatedVisibility(
+                visible = (busy || (!fxState.coreReady && fxState.coreError.isEmpty())),
+                enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
+                exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -319,7 +356,11 @@ fun FirefoxSheet(
                 }
             }
 
-            if (fxState.coreError.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = fxState.coreError.isNotEmpty(),
+                enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
+                exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -361,7 +402,20 @@ fun FirefoxSheet(
                 }
             }
 
-            if (tab == FirefoxSheetTab.ACCOUNTS) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    val dir = if (targetState == FirefoxSheetTab.SERVERS) 1 else -1
+                    (fadeIn(tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing)) +
+                        slideInHorizontally(tween(if (reducedMotion) 0 else 260, easing = FastOutSlowInEasing)) { dir * it / 10 }) togetherWith
+                        (fadeOut(tween(if (reducedMotion) 0 else 160)) +
+                            slideOutHorizontally(tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing)) { -dir * it / 10 }) using
+                        SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.9f, stiffness = 320f) }
+                },
+                label = "firefoxTabContent",
+            ) { currentTab ->
+              Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            if (currentTab == FirefoxSheetTab.ACCOUNTS) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -371,6 +425,7 @@ fun FirefoxSheet(
                 ) {
                     if (fxState.accounts.isNotEmpty()) {
                         items(fxState.accounts, key = { it.id }) { acc ->
+                          Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))) {
                             FirefoxAccountCard(
                                 account = acc,
                                 // One account action at a time: while any
@@ -446,6 +501,7 @@ fun FirefoxSheet(
                                     }
                                 },
                             )
+                          }
                         }
                     } else {
                         item {
@@ -591,7 +647,17 @@ fun FirefoxSheet(
                                     accentActiveBorder = c.accent.copy(alpha = 0.50f),
                                 )
 
-                                if (loginMode == FirefoxLoginMode.BROWSER) {
+                                AnimatedContent(
+                                    targetState = loginMode,
+                                    transitionSpec = {
+                                        (fadeIn(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) togetherWith
+                                            fadeOut(tween(if (reducedMotion) 0 else 150))) using
+                                            SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.9f, stiffness = 340f) }
+                                    },
+                                    label = "firefoxLoginMode",
+                                ) { currentMode ->
+                                  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                                if (currentMode == FirefoxLoginMode.BROWSER) {
                                     Text(
                                         text = s.firefoxBrowserHint,
                                         fontFamily = VazirmatnFontFamily,
@@ -655,8 +721,14 @@ fun FirefoxSheet(
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
+                                  }
+                                }
 
-                                if (statusMsg.isNotEmpty()) {
+                                AnimatedVisibility(
+                                    visible = statusMsg.isNotEmpty(),
+                                    enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
+                                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
+                                ) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(10.dp),
@@ -704,7 +776,7 @@ fun FirefoxSheet(
                             .clickable(enabled = fxState.coreReady) {
                                 scope.launch {
                                     FirefoxCoreManager.setLocation("")
-                                    onDismiss()
+                                    closeAfterSelectionFeedback()
                                 }
                             },
                         shape = RoundedCornerShape(12.dp),
@@ -730,7 +802,7 @@ fun FirefoxSheet(
                             .clickable(enabled = fxState.coreReady) {
                                 scope.launch {
                                     FirefoxCoreManager.setLocation("fastest")
-                                    onDismiss()
+                                    closeAfterSelectionFeedback()
                                 }
                             },
                         shape = RoundedCornerShape(12.dp),
@@ -811,7 +883,11 @@ fun FirefoxSheet(
                     }
                 }
 
-                if (fxState.isPinging) {
+                AnimatedVisibility(
+                    visible = fxState.isPinging,
+                    enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
+                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
+                ) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                         app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
                             color = c.accent,
@@ -823,7 +899,11 @@ fun FirefoxSheet(
                     }
                 }
 
-                if (pingErrorMsg.isNotEmpty()) {
+                AnimatedVisibility(
+                    visible = pingErrorMsg.isNotEmpty(),
+                    enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
+                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
+                ) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -866,19 +946,23 @@ fun FirefoxSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(fxState.locations, key = { it.code }) { loc ->
+                          Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))) {
                             FirefoxLocationRow(
                                 loc = loc,
                                 selected = fxState.selection.equals(loc.code, ignoreCase = true),
                                 onClick = {
                                     scope.launch {
                                         FirefoxCoreManager.setLocation(loc.code)
-                                        onDismiss()
+                                        closeAfterSelectionFeedback()
                                     }
                                 },
                             )
+                          }
                         }
                     }
                 }
+            }
+              }
             }
         }
     }
@@ -1231,11 +1315,16 @@ private fun FirefoxLocationRow(
         else -> c.inkMuted
     }
 
+    val rowBg by animateColorAsState(
+        targetValue = if (selected) c.surfaceElevated else Color.Transparent,
+        animationSpec = tween(220, easing = FastOutSlowInEasing),
+        label = "firefoxLocationBg",
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(if (selected) c.surfaceElevated else Color.Transparent)
+            .background(rowBg)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1258,7 +1347,7 @@ private fun FirefoxLocationRow(
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
                     fontSize = 14.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )

@@ -1,6 +1,14 @@
 package app.subscanner.android.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -27,6 +35,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,10 +50,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.subscanner.android.ui.components.MachinedCard
 import app.subscanner.android.ui.components.PrimaryPillButton
+import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private data class LaunchableApp(
@@ -65,12 +76,22 @@ fun SplitTunnelSheet(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val scope = rememberCoroutineScope()
+    val reducedMotion = LocalReducedMotion.current
+    var closing by remember { mutableStateOf(false) }
+    fun closeAnimated() {
+        if (closing) return
+        closing = true
+        if (reducedMotion) onDismiss()
+        else scope.launch { try { sheetState.hide() } finally { onDismiss() } }
+    }
+    var loaded by remember { mutableStateOf(false) }
 
     var apps by remember { mutableStateOf<List<LaunchableApp>>(emptyList()) }
     var query by remember { mutableStateOf("") }
 
     LaunchedEffect(Unit) {
-        val loaded = withContext(Dispatchers.IO) {
+        val loadedApps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
@@ -81,7 +102,8 @@ fun SplitTunnelSheet(
                 .sortedBy { it.second.lowercase() }
                 .map { LaunchableApp(it.first, it.second) }
         }
-        apps = loaded
+        apps = loadedApps
+        loaded = true
     }
 
     val filtered = remember(apps, query) {
@@ -118,16 +140,22 @@ fun SplitTunnelSheet(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
-                    Text(
-                        text = if (mode == app.subscanner.android.core.SplitTunnelMode.ALLOW_ONLY) {
-                            s.splitTunnelAllowDesc(selectedPackages.size)
-                        } else {
-                            s.splitTunnelDesc(selectedPackages.size)
-                        },
-                        fontFamily = VazirmatnFontFamily,
-                        color = c.inkMuted,
-                        fontSize = 12.sp,
-                    )
+                    AnimatedContent(
+                        targetState = mode to selectedPackages.size,
+                        transitionSpec = { fadeIn(tween(if (reducedMotion) 0 else 180)) togetherWith fadeOut(tween(if (reducedMotion) 0 else 140)) },
+                        label = "splitModeDesc",
+                    ) { (currentMode, count) ->
+                        Text(
+                            text = if (currentMode == app.subscanner.android.core.SplitTunnelMode.ALLOW_ONLY) {
+                                s.splitTunnelAllowDesc(count)
+                            } else {
+                                s.splitTunnelDesc(count)
+                            },
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.inkMuted,
+                            fontSize = 12.sp,
+                        )
+                    }
                 }
             }
 
@@ -173,7 +201,14 @@ fun SplitTunnelSheet(
 
             Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
 
-            LazyColumn(
+            if (!loaded) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(340.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(text = "…", color = c.inkMuted, fontSize = 20.sp)
+                }
+            } else LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(340.dp),
@@ -181,11 +216,17 @@ fun SplitTunnelSheet(
             ) {
                 items(filtered, key = { it.packageName }) { app ->
                     val checked = app.packageName in selectedPackages
+                    val rowBg by animateColorAsState(
+                        targetValue = if (checked) c.accentContainer else c.surfaceElevated,
+                        animationSpec = tween(200, easing = FastOutSlowInEasing),
+                        label = "splitRowBg",
+                    )
                     Row(
                         modifier = Modifier
+                            .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(c.surfaceElevated)
+                            .background(rowBg)
                             .clickable { onTogglePackage(app.packageName) }
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -224,7 +265,7 @@ fun SplitTunnelSheet(
 
             PrimaryPillButton(
                 text = s.doneLabel,
-                onClick = onDismiss,
+                onClick = { closeAnimated() },
                 containerColor = c.accent,
                 contentColor = c.accentInk,
                 modifier = Modifier.fillMaxWidth(),
