@@ -28,8 +28,8 @@ android {
         applicationId = "app.subscanner.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 37
-        versionName = "1.2.4"
+        versionCode = 38
+        versionName = "1.2.5"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

@@ -682,6 +682,57 @@ object FirefoxCoreManager {
         )
     }
 
+    /**
+     * Mozilla's guardian sits behind Fastly bot protection: on some
+     * networks/phones it answers HTTP 406 (challenge not accepted) even
+     * though account and server list already loaded. That is transient
+     * and network-dependent, not an account problem, so map raw core
+     * errors to a friendly FA/EN message and retry transient ones
+     * instead of showing «guardian returned HTTP 406».
+     */
+    fun guardianHttpCode(raw: String): Int? =
+        Regex("""HTTP\s+(\d{3})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+
+    fun isTransientGuardianError(raw: String): Boolean {
+        val code = guardianHttpCode(raw)
+        if (code != null) return code == 406 || code == 408 || code == 429 || code in 500..599
+        val lower = raw.lowercase()
+        return "timed out" in lower || "timeout" in lower || "connection reset" in lower
+    }
+
+    fun friendlyFirefoxError(raw: String, fa: Boolean): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return clean
+        return when (guardianHttpCode(clean)) {
+            406 -> if (fa) "سرور موزیلا موقتاً درخواست رو رد کرد (چالش امنیتی شبکه). چند لحظه صبر کن و دوباره تلاش کن؛ اگه باز هم شد، شبکه رو عوض کن (وای‌فای/دیتا) یا VPN دیگه‌ای رو خاموش کن."
+            else "Mozilla temporarily rejected the request (network security challenge). Wait a moment and retry; if it persists, switch network (Wi-Fi/mobile data) or turn off any other VPN."
+            401, 403 -> if (fa) "نشست فایرفاکس معتبر نیست؛ یک بار خارج شو و دوباره وارد شو."
+            else "Your Firefox session is no longer valid; sign out and sign in again."
+            451 -> if (fa) "سرور موزیلا از این منطقه درخواست رو قبول نمی‌کنه؛ با یک شبکه یا آی‌پی دیگه تلاش کن."
+            else "Mozilla does not accept requests from this region; try another network or IP."
+            429 -> if (fa) "درخواست‌ها زیاد شدن؛ چند لحظه صبر کن و دوباره تلاش کن."
+            else "Too many requests; wait a moment and retry."
+            in 500..599 -> if (fa) "سرور موزیلا موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کن."
+            else "Mozilla's server is temporarily unavailable; try again shortly."
+            else -> clean
+        }
+    }
+
+    /** Retries [block] on transient guardian errors (406/429/5xx/timeout). */
+    private suspend fun <T> withGuardianRetry(block: () -> T): T {
+        var last: Throwable? = null
+        repeat(3) { attempt ->
+            try {
+                return block()
+            } catch (e: Throwable) {
+                last = e
+                if (attempt == 2 || !isTransientGuardianError(e.message.orEmpty())) throw e
+                delay(if (attempt == 0) 1500L else 3500L)
+            }
+        }
+        throw last ?: IllegalStateException("Firefox request failed")
+    }
+
     suspend fun setPower(on: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             val token = requireToken()
@@ -770,7 +821,9 @@ object FirefoxCoreManager {
         runCatching {
             if (id.isBlank()) throw IllegalArgumentException("Invalid account id")
             val token = requireToken()
-            throwIfApiError(apiPost("/api/accounts/${encodePathSegment(id)}/activate", "{}", token))
+            withGuardianRetry {
+                throwIfApiError(apiPost("/api/accounts/${encodePathSegment(id)}/activate", "{}", token))
+            }
             syncAccountAction(id, "activate", token)
             Unit
         }
@@ -784,9 +837,11 @@ object FirefoxCoreManager {
             // than the 25s default on a slow network; the dashboard fetch
             // has no such cap. A premature timeout left the account
             // "busy" and the test looking broken.
-            throwIfApiError(
-                apiPost("/api/accounts/${encodePathSegment(id)}/refresh", "{}", token, client = pingHttp),
-            )
+            withGuardianRetry {
+                throwIfApiError(
+                    apiPost("/api/accounts/${encodePathSegment(id)}/refresh", "{}", token, client = pingHttp),
+                )
+            }
             syncAccountAction(id, "refresh", token)
             Unit
         }

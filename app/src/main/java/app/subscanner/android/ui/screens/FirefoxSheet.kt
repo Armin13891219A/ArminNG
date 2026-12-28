@@ -188,8 +188,8 @@ fun FirefoxSheet(
                 break
             } else if (polled.isFinished) {
                 val err = polled.error.ifBlank { polled.message }
-                statusMsg = err
-                browserError = err
+                statusMsg = FirefoxCoreManager.friendlyFirefoxError(err, isFa)
+                browserError = FirefoxCoreManager.friendlyFirefoxError(err, isFa)
                 browserStatus = ""
                 ScanManager.logExternal("Firefox sign-in ended: ${polled.step} · $err", LogLevel.ERR)
                 showBrowserDialog = false
@@ -375,7 +375,7 @@ fun FirefoxSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = fxState.coreError,
+                            text = FirefoxCoreManager.friendlyFirefoxError(fxState.coreError, isFa),
                             color = c.statusRed,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace,
@@ -449,7 +449,7 @@ fun FirefoxSheet(
                                                     ).show()
                                                 }
                                                 .onFailure { err ->
-                                                    val msg = err.message ?: "error"
+                                                    val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
                                                     statusMsg = msg
                                                     ScanManager.logExternal("Firefox activate failed: $msg", LogLevel.ERR)
                                                     Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -485,7 +485,7 @@ fun FirefoxSheet(
                                                     Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
                                                 }
                                                 .onFailure { err ->
-                                                    val msg = err.message ?: "error"
+                                                    val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
                                                     statusMsg = msg
                                                     ScanManager.logExternal("Firefox refresh failed: $msg", LogLevel.ERR)
                                                     Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -583,7 +583,7 @@ fun FirefoxSheet(
                                                 scope.launch {
                                                     FirefoxCoreManager.answerSignIn(pending.id, verifyCode.trim())
                                                         .onSuccess { signInState = it }
-                                                        .onFailure { statusMsg = it.message ?: "error" }
+                                                        .onFailure { statusMsg = FirefoxCoreManager.friendlyFirefoxError(it.message ?: "error", isFa) }
                                                 }
                                             },
                                             modifier = Modifier.weight(1f),
@@ -715,7 +715,7 @@ fun FirefoxSheet(
                                             scope.launch {
                                                 FirefoxCoreManager.startDirectSignIn(email.trim(), password)
                                                     .onSuccess { signInState = it }
-                                                    .onFailure { statusMsg = it.message ?: "error" }
+                                                    .onFailure { statusMsg = FirefoxCoreManager.friendlyFirefoxError(it.message ?: "error", isFa) }
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth(),
@@ -852,7 +852,7 @@ fun FirefoxSheet(
                                             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                                         }
                                         .onFailure { err ->
-                                            val msg = err.message ?: "error"
+                                            val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
                                             pingErrorMsg = msg
                                             ScanManager.logExternal("Firefox ping failed: $msg", LogLevel.ERR)
                                             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -1001,7 +1001,7 @@ fun FirefoxSheet(
                             ScanManager.logExternal("Firefox browser sign-in started (id=${started.id.take(6)})", LogLevel.INFO)
                         }
                         .onFailure { err ->
-                            val msg = err.message ?: "error"
+                            val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
                             browserError = msg
                             statusMsg = msg
                             browserStatus = ""
@@ -1064,7 +1064,7 @@ fun FirefoxSheet(
                                             // can retry; closing it on failure
                                             // made a transient error look like
                                             // the account simply cannot be deleted.
-                                            val msg = err.message ?: "error"
+                                            val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
                                             statusMsg = msg
                                             ScanManager.logExternal("Firefox remove failed: $msg", LogLevel.ERR)
                                             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
