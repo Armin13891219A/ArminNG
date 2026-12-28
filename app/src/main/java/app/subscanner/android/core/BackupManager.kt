@@ -215,6 +215,9 @@ object BackupManager {
             .put("themeMode", s.themeMode.name)
             .put("accentPreset", s.accentPreset.name)
             .put("language", s.language.name)
+            .put("delayTestMode", s.delayTestMode.name)
+            .put("delayTestType", s.delayTestType.name)
+            .put("batchTestConcurrency", s.batchTestConcurrency)
 
         return JSONObject()
             .put("linksText", p.linksText)
@@ -302,7 +305,10 @@ object BackupManager {
             themeMode = enumOrDefault(sObj.optString("themeMode"), ThemeMode.DARK),
             accentPreset = enumOrDefault(sObj.optString("accentPreset"), AccentPreset.MATERIAL_YOU),
             language = enumOrDefault(sObj.optString("language"), AppLanguage.FA),
-        )
+            delayTestMode = enumOrDefault(sObj.optString("delayTestMode"), DelayTestMode.WARM),
+            delayTestType = enumOrDefault(sObj.optString("delayTestType"), DelayTestType.HTTPS),
+            batchTestConcurrency = sObj.optInt("batchTestConcurrency", 32),
+        ).normalized()
         return BackupPayload(linksText, subs, pins, settings)
     }
 

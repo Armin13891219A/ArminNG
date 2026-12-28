@@ -491,3 +491,29 @@ fun EyeOffIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
         drawLine(color, Offset(w * 0.18f, w * 0.82f), Offset(w * 0.82f, w * 0.18f), w * 0.10f, StrokeCap.Round)
     }
 }
+
+/** QR code glyph: three finder squares + data dots, same monoline style. */
+@Composable
+fun QrIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        fun finder(x: Float, y: Float) {
+            drawRoundRect(
+                color = color,
+                topLeft = Offset(w * x, w * y),
+                size = Size(w * 0.30f, w * 0.30f),
+                cornerRadius = CornerRadius(w * 0.07f, w * 0.07f),
+                style = st,
+            )
+            drawCircle(color, radius = w * 0.055f, center = Offset(w * (x + 0.15f), w * (y + 0.15f)))
+        }
+        finder(0.08f, 0.08f)
+        finder(0.62f, 0.08f)
+        finder(0.08f, 0.62f)
+        drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.62f, w * 0.62f))
+        drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.80f, w * 0.80f))
+        drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.80f, w * 0.62f))
+        drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.62f, w * 0.80f))
+    }
+}

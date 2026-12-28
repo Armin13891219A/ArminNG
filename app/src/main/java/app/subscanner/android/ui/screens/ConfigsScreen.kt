@@ -60,6 +60,7 @@ import app.subscanner.android.ui.components.BookmarkIcon
 import app.subscanner.android.ui.components.CopyIcon
 import app.subscanner.android.ui.components.FileTxtIcon
 import app.subscanner.android.ui.components.PlusIcon
+import app.subscanner.android.ui.components.QrIcon
 import app.subscanner.android.ui.components.MachinedCard
 import app.subscanner.android.ui.components.MinimalEmptyState
 import app.subscanner.android.ui.components.PowerIcon
@@ -103,6 +104,7 @@ fun ConfigsScreen(
     onRenamePrivateSub: (String, String) -> Unit,
     onRenameImportedFile: (String, String) -> Unit,
     onImportTxt: () -> Unit,
+    onScanQr: () -> Unit,
     onRemoveImportedFile: (String) -> Unit,
     onProbeImportedFile: (String) -> Unit,
     onScanNow: () -> Unit,
@@ -711,6 +713,10 @@ fun ConfigsScreen(
                 addSheetOpen = false
                 onImportTxt()
             },
+            onScanQr = {
+                addSheetOpen = false
+                onScanQr()
+            },
         )
     }
 
@@ -1027,6 +1033,7 @@ private fun AddSheet(
     onDismiss: () -> Unit,
     onPaste: () -> Unit,
     onImportTxt: () -> Unit,
+    onScanQr: () -> Unit,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -1144,6 +1151,46 @@ private fun AddSheet(
                         )
                         Text(
                             text = s.addTxtDesc,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.inkMuted,
+                            fontSize = 11.sp,
+                            lineHeight = 16.sp,
+                        )
+                    }
+                }
+            }
+
+            // 3) Scan QR code -> same auto-detected import pipeline
+            MachinedCard(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { closeAnimated { onScanQr() } },
+                cornerRadius = 16.dp,
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(40.dp)
+                            .clip(RoundedCornerShape(11.dp))
+                            .background(c.surfaceElevated),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        QrIcon(color = c.accent, size = 18.dp)
+                    }
+                    Spacer(Modifier.width(11.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = s.scanQrTitle,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.inkPrimary,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = s.scanQrDesc,
                             fontFamily = VazirmatnFontFamily,
                             color = c.inkMuted,
                             fontSize = 11.sp,

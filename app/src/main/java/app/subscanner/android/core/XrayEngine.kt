@@ -60,6 +60,8 @@ class XrayEngine {
         errorBudget: java.util.concurrent.atomic.AtomicInteger? = null,
         onNodeVerified: ((VerifiedNode) -> Unit)? = null,
         onNodeDone: (() -> Unit)? = null,
+        delayMode: DelayTestMode = DelayTestMode.WARM,
+        delayType: DelayTestType = DelayTestType.HTTPS,
     ): List<VerifiedNode> {
         if (candidates.isEmpty() || isCancelled()) return emptyList()
 
@@ -118,14 +120,34 @@ class XrayEngine {
                                         socksPort = port,
                                         timeoutMs = probeTimeoutMs,
                                         startIndex = idx,
+                                        delayMode = delayMode,
                                         onError = { err -> firstProbeErr.compareAndSet(null, err) },
                                     )
                                     if (geo != null) {
+                                        // TCP delay type: exit IP/country are
+                                        // still verified through the tunnel
+                                        // above; only the reported delay is
+                                        // the direct TCP connect time to the
+                                        // node. Hysteria2 is UDP, so it keeps
+                                        // the HTTPS delay, and a failed TCP
+                                        // connect never un-verifies a node
+                                        // whose tunnel just worked.
+                                        val tcpMs = if (delayType == DelayTestType.TCP &&
+                                            node.details.protocol != "hysteria2"
+                                        ) {
+                                            tcpConnectMs(
+                                                node.details.host,
+                                                node.details.port,
+                                                timeoutMs = minOf(probeTimeoutMs, 3000),
+                                            )
+                                        } else {
+                                            null
+                                        }
                                         val verified = VerifiedNode(
                                             rawConfig = node.rawConfig,
                                             details = node.details,
-                                            pingMs = geo.pingMs,
-                                            rankMs = geo.bestSampleMs,
+                                            pingMs = tcpMs ?: geo.pingMs,
+                                            rankMs = tcpMs ?: geo.bestSampleMs,
                                             exitIp = geo.exitIp,
                                             country = geo.country,
                                             countryCode = geo.countryCode,
@@ -167,11 +189,32 @@ class XrayEngine {
         if (startFailed && activeEntries.size > 1 && !isCancelled()) {
             val activeNodes = activeEntries.map { it.second }
             val mid = activeNodes.size / 2
-            val left = testBatch(activeNodes.subList(0, mid), timeoutSec, allowInsecure, isCancelled, onDiagnostic, errorBudget, onNodeVerified, onNodeDone)
-            val right = testBatch(activeNodes.subList(mid, activeNodes.size), timeoutSec, allowInsecure, isCancelled, onDiagnostic, errorBudget, onNodeVerified, onNodeDone)
+            val left = testBatch(activeNodes.subList(0, mid), timeoutSec, allowInsecure, isCancelled, onDiagnostic, errorBudget, onNodeVerified, onNodeDone, delayMode, delayType)
+            val right = testBatch(activeNodes.subList(mid, activeNodes.size), timeoutSec, allowInsecure, isCancelled, onDiagnostic, errorBudget, onNodeVerified, onNodeDone, delayMode, delayType)
             return left + right
         }
         return result
+    }
+
+    /**
+     * Direct TCP handshake time (SYN -> SYN/ACK) to the node, DNS included
+     * in the measurement start only after resolution so the number stays a
+     * connect time. Rounded to nearest ms; null on any failure.
+     */
+    private fun tcpConnectMs(host: String, port: Int, timeoutMs: Int): Int? {
+        val cleanHost = host.trim().trim('[', ']')
+        if (cleanHost.isEmpty() || port !in 1..65535) return null
+        val address = runCatching { InetAddress.getByName(cleanHost) }.getOrNull() ?: return null
+        val startNs = System.nanoTime()
+        return try {
+            Socket().use { s ->
+                s.connect(InetSocketAddress(address, port), timeoutMs.coerceIn(300, 5000))
+            }
+            val elapsedNs = (System.nanoTime() - startNs).coerceAtLeast(0L)
+            ((elapsedNs + 500_000L) / 1_000_000L).toInt().coerceAtLeast(1)
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun createController(): CoreController {

@@ -5,6 +5,10 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.subscanner.android.core.AppLanguage
+import app.subscanner.android.core.DelayTestMode
+import app.subscanner.android.core.DelayTestType
+import app.subscanner.android.core.ImportDetector
+import app.subscanner.android.core.ImportKind
 import app.subscanner.android.core.CountryGroup
 import app.subscanner.android.core.DEFAULT_LINKS
 import app.subscanner.android.core.ImportedTextSource
@@ -52,6 +56,22 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
+/** Result of importing raw text (QR payload / paste) through [ScanManager.importRawText]. */
+data class RawImportOutcome(
+    val kind: ImportKind,
+    val configCount: Int,
+    val subscriptionCount: Int,
+    val unsupportedReason: String? = null,
+)
+
+/** Result of importing a picked/shared file through [ScanManager.importTextFile]. */
+data class FileImportOutcome(
+    val source: ImportedTextSource? = null,
+    val subscriptionCount: Int = 0,
+    val kind: ImportKind = ImportKind.UNKNOWN,
+    val unsupportedReason: String? = null,
+)
+
 object ScanManager {
 
     private const val PREFS_NAME = "subscanner_prefs"
@@ -83,6 +103,9 @@ object ScanManager {
     private const val KEY_TLS_FRAGMENT = "tls_fragment"
     private const val KEY_LOCAL_PROXY = "enable_local_proxy"
     private const val KEY_IDLE_DISCONNECT = "idle_disconnect_min"
+    private const val KEY_DELAY_TEST_MODE = "delay_test_mode"
+    private const val KEY_DELAY_TEST_TYPE = "delay_test_type"
+    private const val KEY_BATCH_TEST_CONCURRENCY = "batch_test_concurrency"
     private const val MAX_LOGS = 260
     private const val MAX_IMPORT_BYTES = 6 * 1024 * 1024
     private const val TCP_TIMEOUT_MS = 950
@@ -251,7 +274,14 @@ object ScanManager {
             }.getOrDefault(app.subscanner.android.core.AccentPreset.MATERIAL_YOU),
             language = runCatching { AppLanguage.valueOf(p.getString(KEY_LANG, AppLanguage.FA.name) ?: AppLanguage.FA.name) }
                 .getOrDefault(AppLanguage.FA),
-        )
+            delayTestMode = runCatching {
+                DelayTestMode.valueOf(p.getString(KEY_DELAY_TEST_MODE, DelayTestMode.WARM.name) ?: DelayTestMode.WARM.name)
+            }.getOrDefault(DelayTestMode.WARM),
+            delayTestType = runCatching {
+                DelayTestType.valueOf(p.getString(KEY_DELAY_TEST_TYPE, DelayTestType.HTTPS.name) ?: DelayTestType.HTTPS.name)
+            }.getOrDefault(DelayTestType.HTTPS),
+            batchTestConcurrency = p.getInt(KEY_BATCH_TEST_CONCURRENCY, 32),
+        ).normalized()
         val savedLinks = app.subscanner.android.core.migrateDefaultLinks(
             app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_LINKS, DEFAULT_LINKS),
         )
@@ -377,6 +407,8 @@ object ScanManager {
                     allowInsecure = _state.value.settings.allowInsecureTls,
                     isCancelled = { false },
                     onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
+                    delayMode = _state.value.settings.delayTestMode,
+                    delayType = _state.value.settings.delayTestType,
                 ).firstOrNull()
 
                 if (verified != null) {
@@ -454,13 +486,16 @@ object ScanManager {
             val allowInsecure = _state.value.settings.allowInsecureTls
             try {
                 val idByDedup = parseable.associate { (id, node) -> node.details.dedupKey() to id }
-                for (chunk in parseable.map { it.second }.chunked(40)) {
+                val batchSize = _state.value.settings.batchTestConcurrency.coerceIn(1, 32)
+                for (chunk in parseable.map { it.second }.chunked(batchSize)) {
                     pinProbeEngine.testBatch(
                         candidates = chunk,
                         timeoutSec = timeoutSec,
                         allowInsecure = allowInsecure,
                         isCancelled = { false },
                         onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
+                        delayMode = _state.value.settings.delayTestMode,
+                        delayType = _state.value.settings.delayTestType,
                         onNodeVerified = { v ->
                             val key = idByDedup[v.details.dedupKey()] ?: v.details.dedupKey()
                             verifiedByKey[key] = v
@@ -629,7 +664,7 @@ object ScanManager {
         rawText: String,
         onDone: ((ImportedTextSource?) -> Unit)? = null,
     ) {
-        val extracted = SubParser.extractConfigLines(rawText)
+        val extracted = ImportDetector.detect(rawText).configLines
         val dir = importedDir
         if (extracted.isEmpty() || dir == null) {
             onDone?.invoke(null)
@@ -659,6 +694,51 @@ object ScanManager {
             }
             withContext(Dispatchers.Main) { onDone?.invoke(created) }
         }
+    }
+
+    /**
+     * Unified raw-text import (QR payloads; also usable for paste): the
+     * content is auto-detected — configs become a local sub, subscription
+     * URL(s) become subscriptions, recognized-but-unsupported profiles
+     * (WireGuard/OpenVPN) fail with a clear reason. Works while the VPN is
+     * connected; importing never touches the tunnel.
+     */
+    fun importRawText(
+        name: String,
+        rawText: String,
+        onDone: ((RawImportOutcome) -> Unit)? = null,
+    ) {
+        val detection = ImportDetector.detect(rawText)
+        if (detection.unsupportedReason != null) {
+            appendLog("Import skipped: ${detection.unsupportedReason}", LogLevel.WARN)
+            onDone?.invoke(
+                RawImportOutcome(detection.kind, 0, 0, detection.unsupportedReason),
+            )
+            return
+        }
+        if (detection.configLines.isNotEmpty()) {
+            addPastedConfigsAsSub(name, detection.configLines.joinToString("\n"))
+            appendLog(
+                "Imported ${detection.configLines.size} configs (${detection.kind.name.lowercase()})",
+                LogLevel.OK,
+            )
+        }
+        detection.subscriptionUrls.forEach { subUrl ->
+            addPrivateSub("", subUrl)
+        }
+        if (detection.subscriptionUrls.isNotEmpty()) {
+            appendLog(
+                "Imported ${detection.subscriptionUrls.size} subscription link(s) (${detection.kind.name.lowercase()})",
+                LogLevel.OK,
+            )
+        }
+        onDone?.invoke(
+            RawImportOutcome(
+                kind = detection.kind,
+                configCount = detection.configLines.size,
+                subscriptionCount = detection.subscriptionUrls.size,
+            ),
+        )
     }
 
     fun addPrivateSub(
@@ -804,13 +884,16 @@ object ScanManager {
             val timeoutSec = maxOf(_state.value.settings.timeoutSec, 6)
             val allowInsecure = _state.value.settings.allowInsecureTls
             try {
-                for (chunk in parseable.chunked(40)) {
+                val batchSize = _state.value.settings.batchTestConcurrency.coerceIn(1, 32)
+                for (chunk in parseable.chunked(batchSize)) {
                     pinProbeEngine.testBatch(
                         candidates = chunk,
                         timeoutSec = timeoutSec,
                         allowInsecure = allowInsecure,
                         isCancelled = { false },
                         onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
+                        delayMode = _state.value.settings.delayTestMode,
+                        delayType = _state.value.settings.delayTestType,
                         onNodeVerified = { v ->
                             val key = v.details.dedupKey()
                             found[key] = v
@@ -935,19 +1018,27 @@ object ScanManager {
         )
     }
 
+    /**
+     * Unified file import with auto-detection: share-link lists, Base64
+     * bundles, Xray/sing-box JSON, Clash YAML and SIP008 become a local
+     * sub; a file holding only subscription URL(s) adds subscriptions;
+     * WireGuard/OpenVPN profiles fail with a clear reason. Works while
+     * the VPN is connected; importing never touches the tunnel.
+     */
     fun importTextFile(
         context: Context,
         uri: Uri,
-        onResult: (ImportedTextSource?) -> Unit,
+        onResult: (FileImportOutcome) -> Unit,
     ) {
         init(context)
         val appCtx = context.applicationContext
         val dir = importedDir ?: run {
-            onResult(null)
+            onResult(FileImportOutcome())
             return
         }
         scope.launch(Dispatchers.IO) {
-            val imported = runCatching {
+            var outcome = FileImportOutcome()
+            runCatching {
                 val rawName = resolveDisplayName(appCtx, uri) ?: "configs.txt"
                 val safeName = rawName.replace(Regex("[^A-Za-z0-9._\\-\\u0600-\\u06FF ]"), "_").trim().ifEmpty { "configs.txt" }
                 val bytes = appCtx.contentResolver.openInputStream(uri)?.use { input ->
@@ -961,42 +1052,66 @@ object ScanManager {
                         total += read
                     }
                     out.toByteArray()
-                } ?: return@runCatching null
+                } ?: return@runCatching
 
                 val content = bytes.toString(Charsets.UTF_8)
-                val extracted = SubParser.extractConfigLines(content)
-                if (extracted.isEmpty()) return@runCatching null
-
-                val id = UUID.randomUUID().toString()
-                val target = File(dir, "$id.txt")
-                val tmp = File(dir, "$id.txt.tmp")
-                tmp.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
-                if (!tmp.renameTo(target)) {
-                    target.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
-                    tmp.delete()
-                }
-                ImportedTextSource(
-                    id = id,
-                    fileName = safeName,
-                    filePath = target.absolutePath,
-                    configCount = extracted.size,
-                    addedAt = logTimeFmt.format(Date()),
-                    cachedConfigs = extracted.take(500),
+                val detection = ImportDetector.detect(content, fileNameHint = rawName)
+                outcome = FileImportOutcome(
+                    kind = detection.kind,
+                    unsupportedReason = detection.unsupportedReason,
                 )
-            }.getOrNull()
+                if (detection.unsupportedReason != null) {
+                    appendLog("Skipped file $safeName: ${detection.unsupportedReason}", LogLevel.WARN)
+                    return@runCatching
+                }
 
-            if (imported != null) {
-                val next = _state.value.importedFiles + imported
-                saveImportedFiles(next)
-                _state.update { it.copy(importedFiles = next) }
-                appendLog("Imported ${imported.configCount} configs from ${imported.fileName}", LogLevel.OK)
-                // A txt import is a local sub: ping its configs right away,
-                // exactly like a freshly pasted personal sub.
-                probeImportedFileConfigs(imported.id)
-            } else {
-                appendLog("Skipped file: no supported configs found", LogLevel.WARN)
+                if (detection.configLines.isNotEmpty()) {
+                    val extracted = detection.configLines
+                    val id = UUID.randomUUID().toString()
+                    val target = File(dir, "$id.txt")
+                    val tmp = File(dir, "$id.txt.tmp")
+                    tmp.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
+                    if (!tmp.renameTo(target)) {
+                        target.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
+                        tmp.delete()
+                    }
+                    val imported = ImportedTextSource(
+                        id = id,
+                        fileName = safeName,
+                        filePath = target.absolutePath,
+                        configCount = extracted.size,
+                        addedAt = logTimeFmt.format(Date()),
+                        cachedConfigs = extracted.take(500),
+                    )
+                    val next = _state.value.importedFiles + imported
+                    saveImportedFiles(next)
+                    _state.update { it.copy(importedFiles = next) }
+                    appendLog(
+                        "Imported ${imported.configCount} configs from ${imported.fileName} (${detection.kind.name.lowercase()})",
+                        LogLevel.OK,
+                    )
+                    outcome = outcome.copy(source = imported)
+                    // A file import is a local sub: ping its configs right
+                    // away, exactly like a freshly pasted personal sub.
+                    probeImportedFileConfigs(imported.id)
+                }
+
+                if (detection.subscriptionUrls.isNotEmpty()) {
+                    detection.subscriptionUrls.forEach { subUrl ->
+                        addPrivateSub("", subUrl)
+                    }
+                    appendLog(
+                        "Imported ${detection.subscriptionUrls.size} subscription link(s) from $safeName",
+                        LogLevel.OK,
+                    )
+                    outcome = outcome.copy(subscriptionCount = detection.subscriptionUrls.size)
+                }
+
+                if (detection.configLines.isEmpty() && detection.subscriptionUrls.isEmpty()) {
+                    appendLog("Skipped file $safeName: no supported configs found", LogLevel.WARN)
+                }
             }
-            withContext(Dispatchers.Main) { onResult(imported) }
+            withContext(Dispatchers.Main) { onResult(outcome) }
         }
     }
 
@@ -1081,15 +1196,7 @@ object ScanManager {
     }
 
     fun updateSettings(transform: (ScanSettings) -> ScanSettings) {
-        val next = transform(_state.value.settings).let {
-            it.copy(
-                concurrency = it.concurrency.coerceIn(20, 160),
-                timeoutSec = it.timeoutSec.coerceIn(2, 12),
-                autoIntervalMin = it.autoIntervalMin.coerceIn(0, 60),
-                vpnMtu = it.vpnMtu.coerceIn(1280, 1500),
-                idleDisconnectMin = it.idleDisconnectMin.coerceIn(0, 120),
-            )
-        }
+        val next = transform(_state.value.settings).normalized()
         prefs?.edit()
             ?.putInt(KEY_CONCURRENCY, next.concurrency)
             ?.putInt(KEY_TIMEOUT, next.timeoutSec)
@@ -1112,6 +1219,9 @@ object ScanManager {
             ?.putString(KEY_THEME, next.themeMode.name)
             ?.putString(KEY_ACCENT_PRESET, next.accentPreset.name)
             ?.putString(KEY_LANG, next.language.name)
+            ?.putString(KEY_DELAY_TEST_MODE, next.delayTestMode.name)
+            ?.putString(KEY_DELAY_TEST_TYPE, next.delayTestType.name)
+            ?.putInt(KEY_BATCH_TEST_CONCURRENCY, next.batchTestConcurrency)
             ?.apply()
         _state.update { it.copy(settings = next) }
     }
@@ -1580,6 +1690,8 @@ object ScanManager {
                 isCancelled = { cancelRequested },
                 onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
                 errorBudget = errorBudget,
+                delayMode = settings.delayTestMode,
+                delayType = settings.delayTestType,
                 onNodeVerified = { verified ->
                     val snapshotGroups = synchronized(verifiedLock) {
                         verifiedAll.add(verified)

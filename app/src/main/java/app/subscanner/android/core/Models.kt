@@ -133,6 +133,28 @@ enum class VpnEngine {
     FIREFOX,
 }
 
+/**
+ * How the displayed tunnel delay is sampled (Veloce-style delay polish):
+ * [WARM] = median warm HTTPS TTFB on the established connection (default,
+ * the honest typical delay); [COLD] = the very first request's TTFB, which
+ * includes GeoIP lookup time and reads higher but matches a cold page load.
+ */
+enum class DelayTestMode {
+    WARM,
+    COLD,
+}
+
+/**
+ * What the displayed delay measures: [HTTPS] = through-tunnel HTTPS TTFB
+ * (default); [TCP] = direct TCP connect time to the node host:port. Exit
+ * IP/country verification always runs through the tunnel either way — only
+ * the reported delay source changes. Hysteria2 (UDP) always reports HTTPS.
+ */
+enum class DelayTestType {
+    HTTPS,
+    TCP,
+}
+
 data class ScanSettings(
     val concurrency: Int = 100,
     val timeoutSec: Int = 3,
@@ -159,7 +181,22 @@ data class ScanSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val accentPreset: AccentPreset = AccentPreset.MATERIAL_YOU,
     val language: AppLanguage = AppLanguage.FA,
-)
+    // Delay-test polish: warm/cold sampling, HTTPS vs TCP delay source,
+    // and how many pinned/imported configs are probed per batch.
+    val delayTestMode: DelayTestMode = DelayTestMode.WARM,
+    val delayTestType: DelayTestType = DelayTestType.HTTPS,
+    val batchTestConcurrency: Int = 32,
+) {
+    /** Clamps every ranged field; the single place ranges are enforced. */
+    fun normalized(): ScanSettings = copy(
+        concurrency = concurrency.coerceIn(20, 160),
+        timeoutSec = timeoutSec.coerceIn(2, 12),
+        autoIntervalMin = autoIntervalMin.coerceIn(0, 60),
+        vpnMtu = vpnMtu.coerceIn(1280, 1500),
+        idleDisconnectMin = idleDisconnectMin.coerceIn(0, 120),
+        batchTestConcurrency = batchTestConcurrency.coerceIn(1, 32),
+    )
+}
 
 data class PinnedNode(
     val id: String,

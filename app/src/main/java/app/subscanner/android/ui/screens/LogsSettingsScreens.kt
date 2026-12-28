@@ -57,6 +57,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.subscanner.android.BuildConfig
 import app.subscanner.android.core.AppLanguage
+import app.subscanner.android.core.DelayTestMode
+import app.subscanner.android.core.DelayTestType
 import app.subscanner.android.core.DnsPreset
 import app.subscanner.android.core.LogLevel
 import app.subscanner.android.core.RoutingMode
@@ -709,6 +711,80 @@ fun SettingsScreen(
                     step = 5,
                     formatValue = { if (it == 0) s.intervalOff else "${it}m" },
                     onValueChange = { v -> onUpdateSettings { it.copy(autoIntervalMin = v) } },
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    s.delayModeLabel,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(8.dp))
+                SegmentedPicker(
+                    options = listOf(
+                        DelayTestMode.WARM to s.delayModeWarm,
+                        DelayTestMode.COLD to s.delayModeCold,
+                    ),
+                    selected = cfg.delayTestMode,
+                    onSelect = { m -> onUpdateSettings { it.copy(delayTestMode = m) } },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = s.delayModeDesc,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 18.sp,
+                )
+                Spacer(Modifier.height(14.dp))
+
+                Text(
+                    s.delayTypeLabel,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkSecondary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                )
+                Spacer(Modifier.height(8.dp))
+                SegmentedPicker(
+                    options = listOf(
+                        DelayTestType.HTTPS to s.delayTypeHttps,
+                        DelayTestType.TCP to s.delayTypeTcp,
+                    ),
+                    selected = cfg.delayTestType,
+                    onSelect = { m -> onUpdateSettings { it.copy(delayTestType = m) } },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = s.delayTypeDesc,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 18.sp,
+                )
+                Spacer(Modifier.height(14.dp))
+                Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+                Spacer(Modifier.height(14.dp))
+
+                RulerSlider(
+                    label = s.batchConcurrencyLabel,
+                    value = cfg.batchTestConcurrency,
+                    valueRange = 1..32,
+                    step = 1,
+                    formatValue = { "$it" },
+                    onValueChange = { v -> onUpdateSettings { it.copy(batchTestConcurrency = v) } },
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = s.batchConcurrencyDesc,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
+                    lineHeight = 18.sp,
                 )
             }
         }

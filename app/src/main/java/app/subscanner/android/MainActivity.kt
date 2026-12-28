@@ -58,6 +58,7 @@ import app.subscanner.android.ui.screens.FirefoxSheet
 import app.subscanner.android.ui.screens.FirefoxSheetTab
 import app.subscanner.android.ui.screens.HomeScreen
 import app.subscanner.android.ui.screens.LogsScreen
+import app.subscanner.android.ui.screens.QrScanScreen
 import app.subscanner.android.ui.screens.SettingsScreen
 import app.subscanner.android.ui.screens.SplitTunnelSheet
 import app.subscanner.android.ui.theme.LocalReducedMotion
@@ -153,6 +154,7 @@ private fun SubScannerRoot(
     var backupPassphrase by remember { mutableStateOf("") }
     var backupEnvelopeToImport by remember { mutableStateOf<String?>(null) }
     var backupErrorText by remember { mutableStateOf("") }
+    var qrScanOpen by remember { mutableStateOf(false) }
     val signerFingerprintHex = remember(context) {
         app.subscanner.android.core.SignerInfo.getInstalledSignerSha256(context)
     }
@@ -218,18 +220,50 @@ private fun SubScannerRoot(
         }
     }
 
-    // Handle external "Open with -> Sub Scanner" or Share .txt file
+    fun unsupportedImportText(
+        kind: app.subscanner.android.core.ImportKind,
+        reason: String,
+    ): String = when {
+        !isFa -> s.importUnsupportedToast(reason)
+        kind == app.subscanner.android.core.ImportKind.WIREGUARD_CONF ->
+            "پروفایل WireGuard ‏(.conf) پشتیبانی نمی‌شود (پشتیبانی: VLESS، VMess، Trojan، Shadowsocks، Hysteria2)"
+        kind == app.subscanner.android.core.ImportKind.OPENVPN_PROFILE ->
+            "پروفایل OpenVPN ‏(.ovpn) پشتیبانی نمی‌شود (پشتیبانی: VLESS، VMess، Trojan، Shadowsocks، Hysteria2)"
+        else -> s.importUnsupportedToast(reason)
+    }
+
+    fun showFileImportToast(outcome: app.subscanner.android.scan.FileImportOutcome) {
+        val imported = outcome.source
+        when {
+            imported != null -> Toast.makeText(
+                context,
+                s.txtImportedToast(imported.fileName, imported.configCount),
+                Toast.LENGTH_SHORT,
+            ).show()
+            outcome.subscriptionCount > 0 -> Toast.makeText(
+                context,
+                if (isFa) {
+                    "در حال دریافت ${outcome.subscriptionCount} ساب..."
+                } else {
+                    "Importing ${outcome.subscriptionCount} subscription(s)..."
+                },
+                Toast.LENGTH_SHORT,
+            ).show()
+            outcome.unsupportedReason != null -> Toast.makeText(
+                context,
+                unsupportedImportText(outcome.kind, outcome.unsupportedReason),
+                Toast.LENGTH_LONG,
+            ).show()
+            else -> Toast.makeText(context, s.txtInvalidToast, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Handle external "Open with -> Sub Scanner" or Share file
     LaunchedEffect(incomingTxtUri) {
         val uri = incomingTxtUri ?: return@LaunchedEffect
         onConsumeIncomingTxtUri()
         currentTab = AppTab.CONFIGS
-        ScanManager.importTextFile(context, uri) { imported ->
-            if (imported != null) {
-                Toast.makeText(context, s.txtImportedToast(imported.fileName, imported.configCount), Toast.LENGTH_SHORT).show()
-            } else {
-                Toast.makeText(context, s.txtInvalidToast, Toast.LENGTH_SHORT).show()
-            }
-        }
+        ScanManager.importTextFile(context, uri) { outcome -> showFileImportToast(outcome) }
     }
 
     // SAF save-as launcher (never requires WRITE_EXTERNAL_STORAGE!)
@@ -248,18 +282,13 @@ private fun SubScannerRoot(
         }
     }
 
-    // SAF open-document launcher for importing local .txt config lists
+    // SAF open-document launcher for importing config files (auto-detected:
+    // txt, Base64, JSON, Clash YAML, SIP008, sub-URL lists, …)
     val importTxtLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            ScanManager.importTextFile(context, uri) { imported ->
-                if (imported != null) {
-                    Toast.makeText(context, s.txtImportedToast(imported.fileName, imported.configCount), Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(context, s.txtInvalidToast, Toast.LENGTH_SHORT).show()
-                }
-            }
+            ScanManager.importTextFile(context, uri) { outcome -> showFileImportToast(outcome) }
         }
     }
 
@@ -538,8 +567,20 @@ private fun SubScannerRoot(
                             onRenamePrivateSub = ScanManager::renamePrivateSub,
                             onRenameImportedFile = ScanManager::renameImportedFile,
                             onImportTxt = {
-                                importTxtLauncher.launch(arrayOf("text/plain", "text/*", "application/octet-stream"))
+                                importTxtLauncher.launch(
+                                    arrayOf(
+                                        "text/plain",
+                                        "text/*",
+                                        "application/json",
+                                        "application/yaml",
+                                        "application/x-yaml",
+                                        "text/yaml",
+                                        "application/octet-stream",
+                                        "*/*",
+                                    ),
+                                )
                             },
+                            onScanQr = { qrScanOpen = true },
                             onRemoveImportedFile = ScanManager::removeImportedFile,
                             onProbeImportedFile = { id ->
                                 ScanManager.probeImportedFileConfigs(id) { ok, total ->
@@ -630,6 +671,40 @@ private fun SubScannerRoot(
         Box(modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
             BottomNavBar(current = currentTab, onSelect = { currentTab = it })
         }
+    }
+
+    if (qrScanOpen) {
+        QrScanScreen(
+            onResult = { raw ->
+                qrScanOpen = false
+                val subName = if (isFa) "ساب QR" else "QR configs"
+                ScanManager.importRawText(subName, raw) { outcome ->
+                    when {
+                        outcome.configCount > 0 -> Toast.makeText(
+                            context,
+                            s.qrImportedToast(outcome.configCount),
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        outcome.subscriptionCount > 0 -> Toast.makeText(
+                            context,
+                            if (isFa) {
+                                "در حال دریافت ${outcome.subscriptionCount} ساب..."
+                            } else {
+                                "Importing ${outcome.subscriptionCount} subscription(s)..."
+                            },
+                            Toast.LENGTH_SHORT,
+                        ).show()
+                        outcome.unsupportedReason != null -> Toast.makeText(
+                            context,
+                            unsupportedImportText(outcome.kind, outcome.unsupportedReason),
+                            Toast.LENGTH_LONG,
+                        ).show()
+                        else -> Toast.makeText(context, s.qrInvalidToast, Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onClose = { qrScanOpen = false },
+        )
     }
 
     if (activeSheetGroup != null) {

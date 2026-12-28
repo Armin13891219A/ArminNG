@@ -124,6 +124,23 @@ object GeoProbe {
     }
 
     /**
+     * Picks the reported delay (and the ranking sample) for [mode].
+     * WARM: median warm sample for display, best warm sample for ranking,
+     * falling back to the cold first-request TTFB when no warm sample could
+     * be taken. COLD: the first request's TTFB for both — no warm samples
+     * are taken at all in that mode.
+     */
+    internal fun selectDelayMs(
+        mode: DelayTestMode,
+        coldMs: Int,
+        warmSamplesMs: List<Int>,
+    ): Pair<Int, Int> = when (mode) {
+        DelayTestMode.COLD -> coldMs to coldMs
+        DelayTestMode.WARM ->
+            (medianPingMs(warmSamplesMs) ?: coldMs) to (warmSamplesMs.minOrNull() ?: coldMs)
+    }
+
+    /**
      * Fast HTTPS GeoIP probe:
      * - Rotates the starting API endpoint across nodes to avoid burst HTTP 429 limits.
      * - Fails fast immediately on tunnel/SOCKS5/TLS/timeout failures (never wastes time trying 3 APIs on dead nodes).
@@ -133,6 +150,7 @@ object GeoProbe {
         socksPort: Int,
         timeoutMs: Int,
         startIndex: Int = 0,
+        delayMode: DelayTestMode = DelayTestMode.WARM,
         onError: ((String) -> Unit)? = null,
     ): GeoResult? = withContext(Dispatchers.IO) {
         val safeTimeout = timeoutMs.coerceIn(1500, 12000)
@@ -142,7 +160,7 @@ object GeoProbe {
         for (ep in orderedEndpoints(startIndex)) {
             val remainingMs = remainingTimeoutMs(retryDeadlineNs)
             if (remainingMs < 800) break
-            when (val outcome = socks5HttpsGetGeo(socksPort, ep, minOf(safeTimeout, remainingMs))) {
+            when (val outcome = socks5HttpsGetGeo(socksPort, ep, minOf(safeTimeout, remainingMs), delayMode)) {
                 is ProbeOutcome.Success -> return@withContext outcome.result
                 is ProbeOutcome.TunnelFailed -> {
                     onError?.invoke(outcome.reason)
@@ -199,6 +217,7 @@ object GeoProbe {
         socksPort: Int,
         endpoint: GeoEndpoint,
         timeoutMs: Int,
+        delayMode: DelayTestMode = DelayTestMode.WARM,
     ): ProbeOutcome {
         val host = endpoint.host
         val port = 443
@@ -400,7 +419,11 @@ object GeoProbe {
             // squeezing them into the overall deadline made slow-but-working
             // configs look worse and delayed batches.
             val warmDeadlineNs = System.nanoTime() + WARM_BUDGET_MS * 1_000_000L
-            if (responseComplete && !connectionClose && (expectedContentLen >= 0 || isChunked)) {
+            // COLD mode reports the first request's TTFB and takes no warm
+            // samples at all (faster probe, higher/cold-load-like number).
+            if (delayMode == DelayTestMode.WARM &&
+                responseComplete && !connectionClose && (expectedContentLen >= 0 || isChunked)
+            ) {
                 for (sampleIndex in 0 until MAX_WARM_SAMPLES) {
                     val remainingMs = remainingTimeoutMs(warmDeadlineNs)
                     if (remainingMs <= 0) break
@@ -459,8 +482,9 @@ object GeoProbe {
             // Fall back to the cold post-TLS GET TTFB only when no warm
             // sample could be taken (server closed the connection, the
             // first body was not fully consumed, or the deadline ran out).
-            val measuredPingMs = medianPingMs(warmSamplesMs) ?: coldPostTlsTtfbMs
-            val bestSampleMs = warmSamplesMs.minOrNull() ?: coldPostTlsTtfbMs
+            // In COLD mode the first-request TTFB is the reported delay.
+            val (measuredPingMs, bestSampleMs) =
+                selectDelayMs(delayMode, coldPostTlsTtfbMs, warmSamplesMs)
 
             ProbeOutcome.Success(
                 geoBase.copy(pingMs = measuredPingMs, bestSampleMs = bestSampleMs),
