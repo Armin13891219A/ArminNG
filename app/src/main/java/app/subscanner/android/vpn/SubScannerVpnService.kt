@@ -131,10 +131,14 @@ class SubScannerVpnService : VpnService() {
             }
             else -> {
                 val engine = ScanManager.state.value.settings.vpnEngine
-                val node = VpnManager.pendingNode ?: if (engine == app.subscanner.android.core.VpnEngine.FIREFOX) {
-                    VpnManager.firefoxPlaceholderNode()
-                } else {
-                    VpnManager.pickBestCandidate()
+                val node = VpnManager.pendingNode ?: when {
+                    engine == app.subscanner.android.core.VpnEngine.FIREFOX ->
+                        VpnManager.firefoxPlaceholderNode()
+                    app.subscanner.android.core.FreeEngineMode.fromEngine(engine) != null ->
+                        VpnManager.freeEnginePlaceholderNode(
+                            app.subscanner.android.core.FreeEngineMode.fromEngine(engine)!!,
+                        )
+                    else -> VpnManager.pickBestCandidate()
                 }
                 if (node == null) {
                     VpnManager.resetDisconnected("No verified or pinned node available")
@@ -303,6 +307,40 @@ class SubScannerVpnService : VpnService() {
                 )
             }
 
+            val freeMode = app.subscanner.android.core.FreeEngineMode.fromProtocol(node.details.protocol)
+            if (freeMode != null) {
+                VpnManager.logVpn("Starting ${freeMode.protocol} free engine…", LogLevel.INFO)
+                val err = app.subscanner.android.freeengine.AetherEngineManager.start(
+                    context = this,
+                    mode = freeMode,
+                    torTransport = settings.torTransport,
+                    torCustomBridges = settings.torCustomBridges,
+                    psiphonRegion = settings.psiphonRegion,
+                    onLog = { msg -> VpnManager.logVpn(msg, LogLevel.INFO) },
+                )
+                if (err != null) {
+                    VpnManager.resetDisconnected(err)
+                    requestTileRefresh()
+                    stopSelf()
+                    return
+                }
+                effectiveNode = VpnManager.freeEnginePlaceholderNode(freeMode)
+                bridgeConfigJson = XrayConfigBuilder.buildSocksBridgeVpnConfig(
+                    socksHost = app.subscanner.android.core.FreeEngines.SOCKS_HOST,
+                    socksPort = freeMode.socksPort,
+                    mtu = safeMtu,
+                    routingMode = settings.routingMode,
+                    dnsPreset = settings.dnsPreset,
+                    customDohUrl = settings.customDohUrl,
+                    bypassDomains = settings.bypassDomains,
+                    blockQuic = settings.blockQuic,
+                    enableLocalProxy = settings.enableLocalProxy,
+                    speedTestPort = VpnManager.speedTestEndpoint.port,
+                    speedTestUser = VpnManager.speedTestEndpoint.username,
+                    speedTestPass = VpnManager.speedTestEndpoint.password,
+                )
+            }
+
             // Build Android TUN interface with configurable MTU, DNS, and Bypass/Allow-Only Split Tunneling
             val builder = Builder()
                 .setSession("ArminNg VPN")
@@ -338,6 +376,7 @@ class SubScannerVpnService : VpnService() {
 
             val oldFd = vpnInterface
             val pfd = builder.establish() ?: run {
+                app.subscanner.android.freeengine.AetherEngineManager.stop()
                 VpnManager.resetDisconnected("VPN permission revoked or TUN unavailable")
                 requestTileRefresh()
                 stopSelf()
@@ -347,6 +386,7 @@ class SubScannerVpnService : VpnService() {
             runCatching { oldFd?.close() }
 
             if (!startXrayOnCurrentTun(effectiveNode, bridgeConfigJson)) {
+                app.subscanner.android.freeengine.AetherEngineManager.stop()
                 closeTun()
                 requestTileRefresh()
                 stopSelf()
@@ -357,7 +397,11 @@ class SubScannerVpnService : VpnService() {
             // is up; traffic flows seconds later. Stay CONNECTING until the
             // first real probe through the tunnel succeeds.
             updateNotification(effectiveNode, 0, 0L, 0L, connecting = true)
-            val readyMs = awaitTunnelReady(gen)
+            val readyTimeoutMs = app.subscanner.android.core.FreeEngineMode
+                .fromProtocol(effectiveNode.details.protocol)
+                ?.let { app.subscanner.android.core.FreeEngines.readyTimeoutMs(it) }
+                ?: app.subscanner.android.core.ConnectProbe.READY_TIMEOUT_MS
+            val readyMs = awaitTunnelReady(gen, readyTimeoutMs)
             if (gen != connectGeneration) return
             if (readyMs == null) {
                 VpnManager.logVpn("Tunnel did not become ready in time", LogLevel.ERR)
@@ -365,6 +409,7 @@ class SubScannerVpnService : VpnService() {
                 requestTileRefresh()
                 stopCore()
                 closeTun()
+                app.subscanner.android.freeengine.AetherEngineManager.stop()
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 stopSelf()
                 return
@@ -392,11 +437,16 @@ class SubScannerVpnService : VpnService() {
             requestTileRefresh()
             val flags = buildList {
                 if (effectiveNode.details.protocol == "firefox") add("FIREFOX")
+                app.subscanner.android.core.FreeEngineMode
+                    .fromProtocol(effectiveNode.details.protocol)
+                    ?.let { add(it.protocol.uppercase()) }
                 add(settings.routingMode.name)
                 add(settings.dnsPreset.label)
                 add("MTU:$safeMtu")
                 if (settings.blockQuic) add("noQUIC")
-                if (settings.tlsFragment && effectiveNode.details.protocol != "firefox") add("Frag")
+                if (settings.tlsFragment &&
+                    !app.subscanner.android.core.FreeEngines.isPlaceholder(effectiveNode.details.protocol)
+                ) add("Frag")
                 if (settings.enableLocalProxy) add("SOCKS/HTTP")
             }.joinToString("/")
             VpnManager.logVpn("VPN connected ($flags) -> ${effectiveNode.countryCode} ${effectiveNode.exitIp}", LogLevel.OK)
@@ -409,6 +459,7 @@ class SubScannerVpnService : VpnService() {
             requestTileRefresh()
             stopCore()
             closeTun()
+            app.subscanner.android.freeengine.AetherEngineManager.stop()
             stopSelf()
         }
     }
@@ -461,7 +512,15 @@ class SubScannerVpnService : VpnService() {
             VpnManager.logVpn("Auto-switch is off in Settings — staying on the chosen config", LogLevel.INFO)
             return
         }
-        if (vpnInterface == null) {
+        if (vpnInterface == null ||
+            app.subscanner.android.core.FreeEngines.isPlaceholder(next.details.protocol) ||
+            app.subscanner.android.core.FreeEngines.isPlaceholder(activeNode?.details?.protocol.orEmpty())
+        ) {
+            // Engine placeholders own an external process; switching to or
+            // from one is a full establish, not an Xray core swap.
+            stopCore()
+            closeTun()
+            app.subscanner.android.freeengine.AetherEngineManager.stop()
             establishAndStart(next)
             return
         }
@@ -509,8 +568,11 @@ class SubScannerVpnService : VpnService() {
     }
 
     /** First successful through-tunnel probe delay, or null on timeout/cancel. */
-    private suspend fun awaitTunnelReady(gen: Int): Long? =
-        ConnectProbe.awaitReady(isCancelled = { gen != connectGeneration }) {
+    private suspend fun awaitTunnelReady(
+        gen: Int,
+        timeoutMs: Long = ConnectProbe.READY_TIMEOUT_MS,
+    ): Long? =
+        ConnectProbe.awaitReady(timeoutMs = timeoutMs, isCancelled = { gen != connectGeneration }) {
             val ctrl = synchronized(coreLock) { controller } ?: return@awaitReady -1L
             runCatching { ctrl.measureDelay(DELAY_PROBE_URL) }.getOrDefault(-1L)
         }
@@ -564,7 +626,7 @@ class SubScannerVpnService : VpnService() {
                     // enabled «تعویض خودکار کانفیگ» (auto-failover, default
                     // OFF since 1.2.3). When off we stay on the chosen
                     // config and just report the missed check.
-                    if (VpnManager.state.value.status == VpnStatus.CONNECTED && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null && curNode.details.protocol != "firefox") {
+                    if (VpnManager.state.value.status == VpnStatus.CONNECTED && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null && !app.subscanner.android.core.FreeEngines.isPlaceholder(curNode.details.protocol)) {
                         val delayMs = runCatching { ctrl.measureDelay(DELAY_PROBE_URL) }.getOrDefault(-1L)
                         if (delayMs > 0L) {
                             consecutiveFails = 0
@@ -628,6 +690,7 @@ class SubScannerVpnService : VpnService() {
         monitorJob = null
         stopCore()
         closeTun()
+        app.subscanner.android.freeengine.AetherEngineManager.stop()
         activeNode = null
         if (wasFirefox) {
             scope.launch {
@@ -665,6 +728,7 @@ class SubScannerVpnService : VpnService() {
         monitorJob?.cancel()
         stopCore()
         closeTun()
+        app.subscanner.android.freeengine.AetherEngineManager.stop()
         scope.cancel()
         if (VpnManager.state.value.status == VpnStatus.CONNECTED ||
             VpnManager.state.value.status == VpnStatus.CONNECTING ||

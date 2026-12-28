@@ -131,6 +131,19 @@ enum class SplitTunnelMode {
 enum class VpnEngine {
     XRAY,
     FIREFOX,
+    // Free, no-config engines driven through the bundled Aether binary.
+    WARP,
+    PSIPHON,
+    TOR,
+}
+
+/** How Tor reaches the network: auto-fetched bridges or a fixed transport. */
+enum class TorTransport {
+    AUTO,
+    OBFS4,
+    WEBTUNNEL,
+    SNOWFLAKE,
+    DIRECT,
 }
 
 /**
@@ -176,6 +189,11 @@ data class ScanSettings(
     val tlsFragment: Boolean = false,
     val enableLocalProxy: Boolean = false,
     val idleDisconnectMin: Int = 0, // 0 = off
+    val torTransport: TorTransport = TorTransport.AUTO,
+    /** Manual Tor bridge lines (one per line); blank = auto-fetch. */
+    val torCustomBridges: String = "",
+    /** Optional 2-letter Psiphon exit region; blank = any. */
+    val psiphonRegion: String = "",
     val splitTunnelMode: SplitTunnelMode = SplitTunnelMode.BYPASS,
     val splitTunnelPackages: Set<String> = emptySet(),
     val themeMode: ThemeMode = ThemeMode.DARK,

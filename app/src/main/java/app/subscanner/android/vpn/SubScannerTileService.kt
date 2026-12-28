@@ -49,7 +49,14 @@ class SubScannerTileService : TileService() {
             }
             return
         }
-        val best = VpnManager.pickBestCandidate()
+        val freeMode = app.subscanner.android.core.FreeEngineMode.fromEngine(
+            app.subscanner.android.scan.ScanManager.state.value.settings.vpnEngine,
+        )
+        val best = if (freeMode != null) {
+            VpnManager.freeEnginePlaceholderNode(freeMode)
+        } else {
+            VpnManager.pickBestCandidate()
+        }
         if (best != null) {
             VpnManager.startVpn(this, best)
         } else {

@@ -112,6 +112,29 @@ object VpnManager {
         )
     }
 
+    /** Placeholder node for a free engine, same shape as the Firefox one. */
+    fun freeEnginePlaceholderNode(mode: app.subscanner.android.core.FreeEngineMode): VerifiedNode {
+        val (name, code) = when (mode) {
+            app.subscanner.android.core.FreeEngineMode.WARP -> "Cloudflare WARP" to "WA"
+            app.subscanner.android.core.FreeEngineMode.PSIPHON -> "Psiphon" to "PS"
+            app.subscanner.android.core.FreeEngineMode.TOR -> "Tor" to "TO"
+        }
+        return VerifiedNode(
+            rawConfig = "${mode.protocol}://free#${name.replace(' ', '-')}",
+            details = app.subscanner.android.core.NodeDetails(
+                protocol = mode.protocol,
+                host = app.subscanner.android.core.FreeEngines.SOCKS_HOST,
+                port = mode.socksPort,
+                net = "socks",
+                security = "tls",
+            ),
+            pingMs = 0,
+            exitIp = "",
+            country = name,
+            countryCode = code,
+        )
+    }
+
     fun switchNode(context: Context, node: VerifiedNode) {
         if (_state.value.status == VpnStatus.DISCONNECTED || _state.value.status == VpnStatus.ERROR) {
             startVpn(context, node)

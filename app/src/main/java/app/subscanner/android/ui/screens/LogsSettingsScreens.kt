@@ -637,6 +637,24 @@ fun SettingsScreen(
 
                 Spacer(Modifier.height(12.dp))
                 SettingsTextField(
+                    label = s.torBridgesLabel,
+                    value = cfg.torCustomBridges,
+                    hint = s.torBridgesHint,
+                    onValueChange = { v -> onUpdateSettings { it.copy(torCustomBridges = v) } },
+                )
+
+                Spacer(Modifier.height(12.dp))
+                SettingsTextField(
+                    label = s.psiphonRegionLabel,
+                    value = cfg.psiphonRegion,
+                    hint = s.psiphonRegionHint,
+                    onValueChange = { v ->
+                        onUpdateSettings { it.copy(psiphonRegion = v.trim().uppercase().take(2)) }
+                    },
+                )
+
+                Spacer(Modifier.height(12.dp))
+                SettingsTextField(
                     label = s.bypassDomainsLabel,
                     value = cfg.bypassDomains,
                     hint = s.bypassDomainsHint,
