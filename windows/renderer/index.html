@@ -1922,6 +1922,13 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
+  
+    /* Responsive desktop: keep content column centered on wide windows */
+    @media (min-width: 720px) {
+      .screen { padding-left: max(18px, calc((100% - 600px) / 2)); padding-right: max(18px, calc((100% - 600px) / 2)); }
+      .bottom-nav-wrap { left: 50%; right: auto; width: min(600px, calc(100% - 28px)); transform: translateX(-50%); }
+      [dir="rtl"] .bottom-nav-wrap { transform: translateX(50%); }
+    }
   </style>
 </head>
 <body>
