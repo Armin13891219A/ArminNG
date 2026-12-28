@@ -5,20 +5,16 @@ import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import app.subscanner.android.MainActivity
-import app.subscanner.android.core.AppLanguage
-import app.subscanner.android.core.VpnEngine
 import app.subscanner.android.core.VpnStatus
-import app.subscanner.android.firefox.FirefoxCoreManager
 import app.subscanner.android.scan.ScanManager
 
 /**
- * Android Quick Settings tile for 1-tap VPN toggle (supports both Xray and Firefox VPN engines).
+ * Android Quick Settings tile for 1-tap VPN toggle from the notification shade.
  */
 class SubScannerTileService : TileService() {
 
     override fun onStartListening() {
         super.onStartListening()
-        ScanManager.init(this)
         refreshTile()
     }
 
@@ -36,75 +32,69 @@ class SubScannerTileService : TileService() {
         }
         val prep = VpnManager.prepareVpnIntent(this)
         if (prep != null) {
-            openAppFromTile(42)
+            // User must approve VPN permission once from the app UI
+            val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startActivityAndCollapse(
+                    android.app.PendingIntent.getActivity(
+                        this,
+                        42,
+                        launch,
+                        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(launch)
+            }
             return
         }
-
-        val engine = ScanManager.state.value.settings.vpnEngine
-        if (engine == VpnEngine.FIREFOX) {
-            if (FirefoxCoreManager.state.value.hasAccount) {
-                VpnManager.startFirefoxVpn(this)
-            } else {
-                openAppFromTile(44)
-                return
-            }
+        val best = VpnManager.pickBestCandidate()
+        if (best != null) {
+            VpnManager.startVpn(this, best)
         } else {
-            val best = VpnManager.pickBestCandidate()
-            if (best != null) {
-                VpnManager.startVpn(this, best)
+            val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                startActivityAndCollapse(
+                    android.app.PendingIntent.getActivity(
+                        this,
+                        43,
+                        launch,
+                        android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
+                    ),
+                )
             } else {
-                openAppFromTile(43)
-                return
+                @Suppress("DEPRECATION")
+                startActivityAndCollapse(launch)
             }
         }
         refreshTile()
     }
 
-    private fun openAppFromTile(requestCode: Int) {
-        val launch = Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            startActivityAndCollapse(
-                android.app.PendingIntent.getActivity(
-                    this,
-                    requestCode,
-                    launch,
-                    android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT,
-                ),
-            )
-        } else {
-            @Suppress("DEPRECATION")
-            startActivityAndCollapse(launch)
-        }
-    }
-
     private fun refreshTile() {
         val tile = qsTile ?: return
         val st = VpnManager.state.value
-        val isFa = ScanManager.state.value.settings.language == AppLanguage.FA
         when (st.status) {
             VpnStatus.CONNECTED -> {
                 tile.state = Tile.STATE_ACTIVE
                 tile.label = st.activeNode?.let { "${it.countryCode} VPN" } ?: "ArminNg"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = if (st.pingMs > 0) "${st.pingMs} ms" else if (isFa) "متصل" else "Connected"
+                    tile.subtitle = if (st.pingMs > 0) "${st.pingMs} ms" else "Connected"
                 }
             }
             VpnStatus.CONNECTING, VpnStatus.RECONNECTING -> {
-                tile.state = Tile.STATE_ACTIVE
+                // Not active until the tunnel really carries traffic.
+                tile.state = Tile.STATE_INACTIVE
                 tile.label = "ArminNg"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = if (st.status == VpnStatus.RECONNECTING) {
-                        if (isFa) "جابه‌جایی…" else "Switching…"
-                    } else {
-                        if (isFa) "در حال اتصال…" else "Connecting…"
-                    }
+                    tile.subtitle = if (st.status == VpnStatus.RECONNECTING) "Switching…" else "Connecting…"
                 }
             }
             else -> {
                 tile.state = Tile.STATE_INACTIVE
                 tile.label = "ArminNg"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                    tile.subtitle = if (isFa) "خاموش" else "Off"
+                    tile.subtitle = "Off"
                 }
             }
         }

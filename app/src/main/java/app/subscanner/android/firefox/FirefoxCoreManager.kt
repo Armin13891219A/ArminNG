@@ -1,7 +1,10 @@
 package app.subscanner.android.firefox
 
 import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -38,6 +41,8 @@ data class FirefoxAccount(
     val remainingBytes: Long,
     val usedPercent: Double,
     val unlimited: Boolean,
+    val reasonCode: String = "",
+    val usageCheckedAt: String = "",
 )
 
 data class FirefoxLocation(
@@ -123,6 +128,10 @@ object FirefoxCoreManager {
         return if (c.isNotEmpty()) c else fallbackEmail.trim()
     }
 
+    /**
+     * Serializes a WebChannel `messageId` value while preserving its exact JSON type
+     * (`null`, number, boolean, or string) so accounts.firefox.com matches the reply to its request.
+     */
     fun toJsonLiteral(value: Any?): String = when (value) {
         null, JSONObject.NULL -> "null"
         is Boolean -> value.toString()
@@ -145,6 +154,11 @@ object FirefoxCoreManager {
         return "window.__armanReply && window.__armanReply($idLit, $msgIdLit, $cmdLit, $dataJson)"
     }
 
+    /**
+     * WebChannel JS hook matching Firefox desktop's `fxaccounts:login` message protocol.
+     * Uses capture-phase listeners on both `window` and `document` so events are captured even if
+     * the page stops propagation, and re-injection is safe across SPA navigations.
+     */
     fun buildWebChannelHookJs(): String = """
 (function () {
   var send = function (o) { try { ArmanFxa.postMessage(JSON.stringify(o)); } catch (e) {} };
@@ -166,8 +180,148 @@ object FirefoxCoreManager {
 })();
 """.trimIndent()
 
-    fun encodePathSegment(raw: String): String =
-        java.net.URLEncoder.encode(raw.trim(), "UTF-8").replace("+", "%20")
+    /**
+     * Percent-encodes one URL path segment (RFC 3986). `URLEncoder` is for
+     * `application/x-www-form-urlencoded` bodies, not paths: it leaves `*`
+     * raw and encodes `~`, so an account id containing those characters did
+     * not round-trip through the core router the way the dashboard's
+     * `encodeURIComponent(account.id)` does.
+     */
+    fun encodePathSegment(raw: String): String {
+        val unreserved = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"
+        val out = StringBuilder()
+        for (byte in raw.trim().toByteArray(Charsets.UTF_8)) {
+            val value = byte.toInt() and 0xFF
+            val ch = value.toChar()
+            if (ch in unreserved) {
+                out.append(ch)
+            } else {
+                out.append('%')
+                out.append("0123456789ABCDEF"[value shr 4])
+                out.append("0123456789ABCDEF"[value and 0x0F])
+            }
+        }
+        return out.toString()
+    }
+
+    /** Normalizes a `dashboard.addr` value to a bare `host:port`. */
+    fun normalizeDashboardAddr(raw: String?): String? {
+        var clean = raw?.trim().orEmpty()
+        if (clean.isEmpty()) return null
+        clean = clean.removePrefix("http://").removePrefix("https://").trimEnd('/')
+        return clean.takeIf { it.contains(':') && !it.contains('/') && !it.contains(' ') }
+    }
+
+    private fun JSONObject.optStringOrNull(key: String): String? =
+        if (has(key) && !isNull(key)) optString(key).trim().takeIf { it.isNotEmpty() } else null
+
+    private fun JSONObject.optBooleanOrNull(key: String): Boolean? =
+        if (has(key) && !isNull(key)) optBoolean(key) else null
+
+    /**
+     * Parses the core's `/api/accounts` payload. Field spellings have varied
+     * across core builds (`name` vs `label`, `active` vs `is_active`, quota
+     * nested under `usage` vs flat), and a blank `id` made every account
+     * action fail with "Invalid account id", so fall back instead of
+     * trusting exactly one spelling.
+     */
+    fun parseAccounts(obj: JSONObject): List<FirefoxAccount> {
+        val arr = obj.optJSONArray("accounts") ?: JSONArray()
+        val list = ArrayList<FirefoxAccount>(arr.length())
+        for (i in 0 until arr.length()) {
+            val a = arr.optJSONObject(i) ?: continue
+            val u = a.optJSONObject("usage")
+            val email = a.optStringOrNull("email").orEmpty()
+            val id = a.optStringOrNull("id")
+                ?: a.optStringOrNull("account_id")
+                ?: a.optStringOrNull("uid")
+                ?: email
+            if (id.isEmpty()) continue
+            val limit = u?.optLong("limit_bytes", 0L)?.takeIf { it > 0L }
+                ?: a.optLong("limit_bytes", 0L)
+            val rem = u?.optLong("remaining_bytes", 0L)?.takeIf { it > 0L }
+                ?: a.optLong("remaining_bytes", 0L)
+            val unlimited = u?.optBooleanOrNull("unlimited")
+                ?: a.optBooleanOrNull("unlimited")
+                ?: a.optBooleanOrNull("quota_unlimited")
+                ?: false
+            val used = if (unlimited || limit <= 0L) 0L else (limit - rem).coerceAtLeast(0L)
+            val usedPercent = a.optDouble("used_percent", Double.NaN)
+                .takeIf { !it.isNaN() }
+                ?: if (!unlimited && limit > 0L) used * 100.0 / limit else 0.0
+            list.add(
+                FirefoxAccount(
+                    id = id,
+                    email = email.ifEmpty { id.takeIf { it.contains('@') }.orEmpty() },
+                    name = a.optStringOrNull("name")
+                        ?: a.optStringOrNull("label")
+                        ?: email,
+                    enabled = a.optBooleanOrNull("enabled") ?: true,
+                    active = a.optBooleanOrNull("active")
+                        ?: a.optBooleanOrNull("is_active")
+                        ?: false,
+                    status = a.optStringOrNull("status").orEmpty(),
+                    reason = a.optStringOrNull("reason")
+                        ?: a.optStringOrNull("reason_detail")
+                        ?: "",
+                    usedBytes = used,
+                    limitBytes = limit,
+                    remainingBytes = rem,
+                    usedPercent = usedPercent,
+                    unlimited = unlimited,
+                    reasonCode = a.optStringOrNull("reason_code").orEmpty(),
+                    usageCheckedAt = u?.optStringOrNull("checked_at")
+                        ?: a.optStringOrNull("checked_at")
+                        ?: "",
+                ),
+            )
+        }
+        return list
+    }
+
+    /** Local state to show as soon as the core accepts an account action. */
+    fun applyOptimisticAccountAction(
+        accounts: List<FirefoxAccount>,
+        id: String,
+        action: String,
+    ): List<FirefoxAccount> = when (action) {
+        "remove" -> accounts.filterNot { it.id == id }
+        "activate" -> accounts.map {
+            if (it.id == id) {
+                it.copy(active = true, enabled = true, status = "ready", reason = "", reasonCode = "")
+            } else {
+                it.copy(active = false)
+            }
+        }
+        else -> accounts
+    }
+
+    /** Whether a freshly read account list proves [action] took effect. */
+    fun accountActionConfirmed(
+        accounts: List<FirefoxAccount>,
+        id: String,
+        action: String,
+    ): Boolean = when (action) {
+        "remove" -> accounts.none { it.id == id }
+        "activate" -> accounts.any { it.id == id && it.active }
+        // Refresh is the "is this account still usable" test: the account
+        // must still be listed after the core re-read its quota/status.
+        "refresh" -> accounts.any { it.id == id }
+        else -> true
+    }
+
+    /**
+     * Some core handlers answer HTTP 200 with an `error` field (or
+     * `ok: false`); treating that as success made remove/refresh look
+     * done while nothing had changed.
+     */
+    fun throwIfApiError(obj: JSONObject) {
+        val error = obj.optStringOrNull("error")
+        if (error != null) throw IllegalStateException(error)
+        if (obj.has("ok") && !obj.isNull("ok") && !obj.optBoolean("ok", true)) {
+            throw IllegalStateException("Firefox core rejected the request")
+        }
+    }
 
     fun buildPingLocationsBody(codes: List<String>, fresh: Boolean = true): String {
         val arr = JSONArray()
@@ -184,7 +338,6 @@ object FirefoxCoreManager {
 
     private val jsonType = "application/json; charset=utf-8".toMediaType()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val startMutex = Mutex()
 
     private val http = OkHttpClient.Builder()
         .proxy(Proxy.NO_PROXY)
@@ -193,6 +346,7 @@ object FirefoxCoreManager {
         .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
+    // Pinging all Fastly/Firefox locations can exceed 25s on slow networks.
     private val pingHttp = http.newBuilder()
         .readTimeout(90, TimeUnit.SECONDS)
         .callTimeout(95, TimeUnit.SECONDS)
@@ -220,17 +374,6 @@ object FirefoxCoreManager {
         return dir
     }
 
-    private fun hasPersistedFirefoxAccountData(context: Context): Boolean {
-        val dir = File(context.applicationContext.filesDir, "firefox_core")
-        if (!dir.exists() || !dir.isDirectory) return false
-        val files = dir.listFiles() ?: return false
-        return files.any { f ->
-            f.isFile && f.name.lowercase().let { n ->
-                n.contains("account") || n.contains("state") || n.contains("session") || n.endsWith(".db")
-            } && f.length() > 16L
-        }
-    }
-
     private fun readLocalToken(dir: File): String? {
         val f = File(dir, "local-api.token")
         if (!f.exists()) return null
@@ -240,7 +383,7 @@ object FirefoxCoreManager {
     private fun readDashboardAddr(dir: File): String? {
         val f = File(dir, "dashboard.addr")
         if (!f.exists()) return null
-        return runCatching { f.readText(Charsets.UTF_8).trim() }.getOrNull()?.takeIf { it.contains(":") }
+        return normalizeDashboardAddr(runCatching { f.readText(Charsets.UTF_8) }.getOrNull())
     }
 
     private fun ensureInitialAssets(context: Context, dir: File) {
@@ -281,146 +424,302 @@ object FirefoxCoreManager {
         }
     }
 
+    /** Serializes daemon spawn/adopt/kill so UI, VPN and auto-ping cannot race two spawns. */
+    private val ensureMutex = Mutex()
+
+    // Short-timeout client for the exit call: a wedged daemon must not
+    // hold stop() hostage for the normal 25s read timeout.
+    private val exitHttp = http.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Probes a daemon that may already be running — ours from earlier in
+     * this process, or an orphan left by a previous app process (the
+     * daemon outlives the app). A healthy one is adopted: spawning a
+     * second daemon would fight the orphan over the dashboard/proxy
+     * ports while the orphan keeps the signed-in session.
+     */
+    private suspend fun probeExistingDaemon(dir: File): Boolean {
+        val token = readLocalToken(dir) ?: return false
+        val addr = readDashboardAddr(dir) ?: return false
+        dashboardAddr = addr
+        repeat(2) { attempt ->
+            val st = runCatching { apiGet("/api/status", token, client = exitHttp) }.getOrNull()
+            if (st != null) {
+                _state.update { it.copy(coreRunning = true, coreReady = true, coreError = "") }
+                applyStatusJson(st)
+                runCatching { refreshAccountsInternal(token) }
+                return true
+            }
+            if (attempt == 0) delay(400L)
+        }
+        return false
+    }
+
+    private fun hasDaemonFiles(dir: File): Boolean =
+        File(dir, "local-api.token").exists() || File(dir, "dashboard.addr").exists()
+
+    /**
+     * Kills daemon processes that are not answering (stale orphan or
+     * wedged child) so a fresh spawn can bind the dashboard/proxy ports.
+     * Only same-uid processes are visible in /proc, and the match is our
+     * own bundled binary name, so this can never hit another app.
+     */
+    private fun killStaleDaemonProcesses() {
+        val ownPid = android.os.Process.myPid()
+        val proc = File("/proc")
+        val entries = runCatching { proc.listFiles() }.getOrNull() ?: return
+        for (entry in entries) {
+            val pid = entry.name.toIntOrNull() ?: continue
+            if (pid == ownPid) continue
+            val cmdline = runCatching {
+                File(entry, "cmdline").readBytes().toString(Charsets.UTF_8)
+            }.getOrNull() ?: continue
+            if (cmdline.contains("libarmancore.so")) {
+                runCatching { android.os.Process.killProcess(pid) }
+            }
+        }
+    }
+
+    private suspend fun killOwnProcess() {
+        val p = process ?: return
+        process = null
+        runCatching { stdinKeepAlive?.close() }
+        stdinKeepAlive = null
+        runCatching { p.destroy() }
+        repeat(10) {
+            val alive = try {
+                p.exitValue()
+                false
+            } catch (_: IllegalThreadStateException) {
+                true
+            }
+            if (!alive) return
+            delay(100L)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { p.destroyForcibly() }
+        }
+    }
+
+    private fun spawnDaemon(
+        appCtx: Context,
+        dir: File,
+        lastStderr: java.util.concurrent.atomic.AtomicReference<String>,
+    ): Boolean {
+        val bin = File(appCtx.applicationInfo.nativeLibraryDir, "libarmancore.so")
+        if (!bin.exists()) {
+            _state.update { it.copy(coreRunning = false, coreReady = false, coreError = "libarmancore.so missing") }
+            return false
+        }
+        ensureInitialAssets(appCtx, dir)
+        val staleToken = File(dir, "local-api.token")
+        if (staleToken.exists()) staleToken.delete()
+        val staleAddr = File(dir, "dashboard.addr")
+        if (staleAddr.exists()) staleAddr.delete()
+
+        val tz = TimeZone.getDefault()
+        val offsetSec = tz.getOffset(System.currentTimeMillis()) / 1000
+        val apexDir = File("/apex/com.android.conscrypt/cacerts")
+        val sysDir = if (apexDir.exists()) apexDir.absolutePath else "/system/etc/security/cacerts"
+        val certDirs = "$sysDir:/data/misc/keychain/certs-added"
+        val rootsFile = File(dir, "extra-roots.pem")
+
+        // The WARP engine ships beside the core as libaether.so;
+        // without registering it the core has no fallback route
+        // to Mozilla when guardian answers HTTP 406.
+        val warpEngine = File(appCtx.applicationInfo.nativeLibraryDir, "libaether.so")
+        val cmd = mutableListOf(
+            bin.absolutePath,
+            "-data-dir",
+            dir.absolutePath,
+            "-tz",
+            tz.id,
+            "-tz-offset",
+            offsetSec.toString(),
+        )
+        if (warpEngine.exists()) {
+            cmd += listOf("-warp-engine", warpEngine.absolutePath)
+        }
+        val pb = ProcessBuilder(cmd)
+        pb.directory(dir)
+        val env = pb.environment()
+        env["SSL_CERT_DIR"] = certDirs
+        if (rootsFile.exists()) env["SSL_CERT_FILE"] = rootsFile.absolutePath
+        env["TZ"] = tz.id
+        env["HOME"] = dir.absolutePath
+
+        val started = runCatching { pb.start() }.getOrElse { e ->
+            _state.update {
+                it.copy(coreRunning = false, coreReady = false, coreError = e.message ?: "start failed")
+            }
+            return false
+        }
+        process = started
+        // Keep stdin pipe open so daemon stays alive cleanly.
+        stdinKeepAlive = started.outputStream
+        _state.update { it.copy(coreRunning = true, coreReady = false, coreError = "") }
+
+        // Drain stdout/stderr asynchronously to avoid pipe blocking.
+        scope.launch {
+            runCatching {
+                started.errorStream.bufferedReader().forEachLine { line ->
+                    if (line.isNotBlank()) lastStderr.set(line.take(180))
+                }
+            }
+        }
+        scope.launch {
+            runCatching { started.inputStream.bufferedReader().forEachLine { } }
+        }
+        return true
+    }
+
+    /** Waits up to 12s for the dashboard address, token and `/api/status`. */
+    private suspend fun waitForDaemonReady(
+        dir: File,
+        lastStderr: java.util.concurrent.atomic.AtomicReference<String>,
+    ): Boolean {
+        var lastApiErr = ""
+        repeat(48) {
+            if (!isProcessAlive()) {
+                _state.update {
+                    it.copy(
+                        coreRunning = false,
+                        coreReady = false,
+                        coreError = lastStderr.get().ifBlank { lastApiErr.ifBlank { "Firefox core exited" } },
+                    )
+                }
+                return false
+            }
+            val addr = readDashboardAddr(dir)
+            val token = readLocalToken(dir)
+            if (addr != null && token != null) {
+                dashboardAddr = addr
+                val stRes = runCatching { apiGet("/api/status", token) }
+                val st = stRes.getOrNull()
+                if (st != null) {
+                    _state.update { it.copy(coreReady = true, coreError = "") }
+                    applyStatusJson(st)
+                    runCatching { refreshAccountsInternal(token) }
+                    return true
+                } else {
+                    lastApiErr = stRes.exceptionOrNull()?.message.orEmpty()
+                }
+            }
+            delay(250L)
+        }
+        _state.update {
+            it.copy(
+                coreReady = false,
+                coreError = lastApiErr.ifBlank { "Firefox core API timeout" },
+            )
+        }
+        return false
+    }
+
     suspend fun ensureRunning(context: Context): Boolean = withContext(Dispatchers.IO) {
-        startMutex.withLock {
-            val appCtx = context.applicationContext
-            val dir = getDataDir(appCtx)
-            if (isProcessAlive() && _state.value.coreReady) {
-                return@withLock true
+        val appCtx = context.applicationContext
+        val dir = getDataDir(appCtx)
+        ensureMutex.withLock {
+            // Adopt a healthy daemon if one is already answering,
+            // whether we spawned it or a previous app process left it.
+            if (probeExistingDaemon(dir)) return@withLock true
+            // Nothing healthy answering: any daemon still around is
+            // stale or wedged. Kill it so the fresh spawn can bind —
+            // previously the wedged process was left alive and every
+            // later ensureRunning just waited on it again, forever.
+            if (isProcessAlive() || hasDaemonFiles(dir)) {
+                killOwnProcess()
+                killStaleDaemonProcesses()
+                delay(300L)
             }
             val lastStderr = java.util.concurrent.atomic.AtomicReference("")
-            if (!isProcessAlive()) {
-                val bin = File(appCtx.applicationInfo.nativeLibraryDir, "libarmancore.so")
-                if (!bin.exists()) {
-                    _state.update { it.copy(coreRunning = false, coreReady = false, coreError = "libarmancore.so missing") }
-                    return@withLock false
-                }
-                ensureInitialAssets(appCtx, dir)
-                val staleToken = File(dir, "local-api.token")
-                if (staleToken.exists()) staleToken.delete()
-                val staleAddr = File(dir, "dashboard.addr")
-                if (staleAddr.exists()) staleAddr.delete()
-
-                val tz = TimeZone.getDefault()
-                val offsetSec = tz.getOffset(System.currentTimeMillis()) / 1000
-                val apexDir = File("/apex/com.android.conscrypt/cacerts")
-                val sysDir = if (apexDir.exists()) apexDir.absolutePath else "/system/etc/security/cacerts"
-                val certDirs = "$sysDir:/data/misc/keychain/certs-added"
-                val rootsFile = File(dir, "extra-roots.pem")
-
-                val pb = ProcessBuilder(
-                    bin.absolutePath,
-                    "-data-dir",
-                    dir.absolutePath,
-                    "-tz",
-                    tz.id,
-                    "-tz-offset",
-                    offsetSec.toString(),
-                )
-                pb.directory(dir)
-                val env = pb.environment()
-                env["SSL_CERT_DIR"] = certDirs
-                if (rootsFile.exists()) env["SSL_CERT_FILE"] = rootsFile.absolutePath
-                env["TZ"] = tz.id
-                env["HOME"] = dir.absolutePath
-
-                val started = runCatching { pb.start() }.getOrElse { e ->
-                    _state.update {
-                        it.copy(coreRunning = false, coreReady = false, coreError = e.message ?: "start failed")
-                    }
-                    return@withLock false
-                }
-                process = started
-                stdinKeepAlive = started.outputStream
-                _state.update { it.copy(coreRunning = true, coreError = "") }
-
-                scope.launch {
-                    runCatching {
-                        started.errorStream.bufferedReader().forEachLine { line ->
-                            if (line.isNotBlank()) lastStderr.set(line.take(180))
-                        }
-                    }
-                }
-                scope.launch {
-                    runCatching { started.inputStream.bufferedReader().forEachLine { } }
-                }
+            repeat(2) { attempt ->
+                if (!spawnDaemon(appCtx, dir, lastStderr)) return@withLock false
+                if (waitForDaemonReady(dir, lastStderr)) return@withLock true
+                // Live-but-unready after the full timeout (or exited):
+                // kill and retry once instead of leaving a zombie.
+                killOwnProcess()
+                killStaleDaemonProcesses()
+                if (attempt == 0) delay(300L)
             }
-
-            var lastApiErr = ""
-            repeat(48) {
-                if (!isProcessAlive()) {
-                    _state.update {
-                        it.copy(
-                            coreRunning = false,
-                            coreReady = false,
-                            coreError = lastStderr.get().ifBlank { lastApiErr.ifBlank { "Firefox core exited" } },
-                        )
-                    }
-                    return@withLock false
-                }
-                val addr = readDashboardAddr(dir)
-                val token = readLocalToken(dir)
-                if (addr != null && token != null) {
-                    dashboardAddr = addr
-                    val stRes = runCatching { apiGet("/api/status", token) }
-                    val st = stRes.getOrNull()
-                    if (st != null) {
-                        _state.update { it.copy(coreReady = true, coreError = "") }
-                        applyStatusJson(st)
-                        runCatching { refreshAccountsInternal(token) }
-                        return@withLock true
-                    } else {
-                        lastApiErr = stRes.exceptionOrNull()?.message.orEmpty()
-                    }
-                }
-                delay(250L)
-            }
-            _state.update {
-                it.copy(
-                    coreReady = false,
-                    coreError = lastApiErr.ifBlank { "Firefox core API timeout" },
-                )
-            }
+            _state.update { it.copy(coreRunning = false, coreReady = false) }
             false
         }
     }
 
     fun stop() {
-        scope.launch { stopAndWait() }
-    }
-
-    suspend fun stopAndWait() = withContext(Dispatchers.IO) {
-        startMutex.withLock {
-            val p = process
-            val dir = dataDir
-            val token = dir?.let { readLocalToken(it) }
-            if (token != null && isProcessAlive()) {
-                runCatching { apiPost("/api/power", JSONObject().put("on", false).toString(), token) }
-                runCatching { apiPost("/api/app/exit", "{}", token) }
-                delay(220L)
+        val p = process
+        val dir = dataDir
+        scope.launch {
+            withContext(NonCancellable) {
+                val token = dir?.let { readLocalToken(it) }
+                if (token != null) {
+                    runCatching { apiPost("/api/app/exit", "{}", token, client = exitHttp) }
+                }
+                delay(250L)
+                runCatching { stdinKeepAlive?.close() }
+                stdinKeepAlive = null
+                runCatching { p?.destroy() }
+                // Do not clear a newer spawn that replaced this process.
+                if (process === p) process = null
+                _state.update { it.copy(coreRunning = false, coreReady = false, phase = "off", proxyListen = "") }
             }
-            runCatching { stdinKeepAlive?.close() }
-            runCatching { p?.destroy() }
-            process = null
-            stdinKeepAlive = null
-            _state.update { it.copy(coreRunning = false, coreReady = false, phase = "off", proxyListen = "") }
         }
     }
 
-    private fun apiGet(path: String, token: String): JSONObject {
-        val req = Request.Builder()
-            .url("http://$dashboardAddr$path")
-            .header("X-Local-Token", token)
-            .get()
-            .build()
-        http.newCall(req).execute().use { res ->
+    /**
+     * Power-off on this manager's own scope, non-cancellable: used when
+     * the VPN service is being destroyed and its scope is about to be
+     * cancelled, which used to silently drop the power-off and leave
+     * Firefox powered with no tunnel.
+     */
+    fun powerOffInBackground() {
+        scope.launch {
+            withContext(NonCancellable) {
+                setPower(false)
+            }
+        }
+    }
+
+    /**
+     * The dashboard address is ephemeral (the core rewrites
+     * `dashboard.addr` when it restarts or moves), while the token was
+     * already re-read per request. Caching only the address meant every
+     * account action after a core restart went to a dead port even though
+     * the account list from before was still on screen.
+     */
+    private fun apiUrl(path: String): String {
+        dataDir?.let { dir -> readDashboardAddr(dir)?.let { dashboardAddr = it } }
+        return "http://$dashboardAddr$path"
+    }
+
+    private fun executeApi(req: Request, client: OkHttpClient = http): JSONObject {
+        client.newCall(req).execute().use { res ->
             val body = res.body?.string().orEmpty()
             if (!res.isSuccessful) {
                 val msg = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
                 throw IllegalStateException(msg.ifBlank { "HTTP ${res.code}" })
             }
+            // Not throwIfApiError here: sign-in polling legitimately
+            // returns an `error` field for a failed step.
             return if (body.isBlank()) JSONObject() else JSONObject(body)
         }
+    }
+
+    private fun apiGet(
+        path: String,
+        token: String,
+        client: OkHttpClient = http,
+    ): JSONObject {
+        val req = Request.Builder()
+            .url(apiUrl(path))
+            .header("X-Local-Token", token)
+            .get()
+            .build()
+        return executeApi(req, client)
     }
 
     private fun apiPost(
@@ -430,34 +729,23 @@ object FirefoxCoreManager {
         client: OkHttpClient = http,
     ): JSONObject {
         val req = Request.Builder()
-            .url("http://$dashboardAddr$path")
+            .url(apiUrl(path))
             .header("X-Local-Token", token)
             .post(jsonBody.toRequestBody(jsonType))
             .build()
-        client.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                val msg = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
-                throw IllegalStateException(msg.ifBlank { "HTTP ${res.code}" })
-            }
-            return if (body.isBlank()) JSONObject() else JSONObject(body)
-        }
+        return executeApi(req, client)
     }
 
     private fun apiDelete(path: String, token: String): JSONObject {
+        // The core's own dashboard sends a JSON body on every non-GET
+        // request, DELETE included; a body-less DELETE was rejected as an
+        // invalid request body, so accounts could never be removed.
         val req = Request.Builder()
-            .url("http://$dashboardAddr$path")
+            .url(apiUrl(path))
             .header("X-Local-Token", token)
-            .delete()
+            .delete("{}".toRequestBody(jsonType))
             .build()
-        http.newCall(req).execute().use { res ->
-            val body = res.body?.string().orEmpty()
-            if (!res.isSuccessful) {
-                val msg = runCatching { JSONObject(body).optString("error") }.getOrNull().orEmpty()
-                throw IllegalStateException(msg.ifBlank { "HTTP ${res.code}" })
-            }
-            return if (body.isBlank()) JSONObject() else JSONObject(body)
-        }
+        return executeApi(req)
     }
 
     private fun requireToken(): String {
@@ -482,49 +770,131 @@ object FirefoxCoreManager {
         }
     }
 
-    suspend fun refreshStatusAndAccounts() = withContext(Dispatchers.IO) {
-        val token = runCatching { requireToken() }.getOrNull() ?: return@withContext
+    /**
+     * Best-effort status + accounts sync for boot/sign-in paths.
+     * Returns whether the account list was actually re-read; callers that
+     * report success to the user must not ignore a `false` here (that is
+     * how a removed account stayed on screen and a refreshed account
+     * kept showing its old active/quota state).
+     */
+    suspend fun refreshStatusAndAccounts(): Boolean = withContext(Dispatchers.IO) {
+        val token = runCatching { requireToken() }.getOrNull() ?: return@withContext false
         runCatching { applyStatusJson(apiGet("/api/status", token)) }
-        runCatching { refreshAccountsInternal(token) }
+        runCatching { refreshAccountsInternal(token) }.isSuccess
     }
 
-    private fun refreshAccountsInternal(token: String) {
-        val obj = apiGet("/api/accounts", token)
-        val arr = obj.optJSONArray("accounts") ?: JSONArray()
-        val list = ArrayList<FirefoxAccount>(arr.length())
-        for (i in 0 until arr.length()) {
-            val a = arr.optJSONObject(i) ?: continue
-            val u = a.optJSONObject("usage")
-            val limit = u?.optLong("limit_bytes", 0L) ?: 0L
-            val rem = u?.optLong("remaining_bytes", 0L) ?: 0L
-            val unlimited = u?.optBoolean("unlimited", false) ?: false
-            val used = if (unlimited || limit <= 0L) 0L else (limit - rem).coerceAtLeast(0L)
-            list.add(
-                FirefoxAccount(
-                    id = a.optString("id"),
-                    email = a.optString("email"),
-                    name = a.optString("name"),
-                    enabled = a.optBoolean("enabled", true),
-                    active = a.optBoolean("active", false),
-                    status = a.optString("status"),
-                    reason = a.optString("reason"),
-                    usedBytes = used,
-                    limitBytes = limit,
-                    remainingBytes = rem,
-                    usedPercent = a.optDouble("used_percent", 0.0),
-                    unlimited = unlimited,
-                ),
-            )
-        }
+    private fun refreshAccountsInternal(token: String): List<FirefoxAccount> {
+        val list = parseAccounts(apiGet("/api/accounts", token))
         _state.update { it.copy(accounts = list) }
+        return list
+    }
+
+    /**
+     * After the core accepts an account action its account list can lag
+     * behind for a moment (the dashboard waits 600ms before reloading).
+     * Show the accepted change immediately, then re-read until the list
+     * proves it took effect instead of letting one stale read resurrect a
+     * removed account or clear the active flag again. If the core never
+     * confirms, restore its last list and report the failure honestly.
+     */
+    private suspend fun syncAccountAction(id: String, action: String, token: String) {
+        val before = _state.value.accounts
+        _state.update { it.copy(accounts = applyOptimisticAccountAction(it.accounts, id, action)) }
+        var lastServerList: List<FirefoxAccount>? = null
+        var lastError: Throwable? = null
+        repeat(4) { attempt ->
+            delay(if (attempt == 0) 600L else 500L)
+            val result = runCatching { refreshAccountsInternal(token) }
+            val serverList = result.getOrNull()
+            if (serverList != null) {
+                lastServerList = serverList
+                if (accountActionConfirmed(serverList, id, action)) {
+                    runCatching { applyStatusJson(apiGet("/api/status", token)) }
+                    return
+                }
+                // Stale list: keep the optimistic state while retrying.
+                _state.update {
+                    it.copy(accounts = applyOptimisticAccountAction(serverList, id, action))
+                }
+            } else {
+                lastError = result.exceptionOrNull()
+            }
+        }
+        _state.update { it.copy(accounts = lastServerList ?: before) }
+        throw IllegalStateException(
+            lastError?.message
+                ?: "Firefox core did not confirm the account change",
+        )
+    }
+
+    /**
+     * Mozilla's guardian sits behind Fastly bot protection: on some
+     * networks/phones it answers HTTP 406 (challenge not accepted) even
+     * though account and server list already loaded. That is transient
+     * and network-dependent, not an account problem, so map raw core
+     * errors to a friendly FA/EN message and retry transient ones
+     * instead of showing «guardian returned HTTP 406».
+     */
+    fun guardianHttpCode(raw: String): Int? =
+        Regex("""HTTP\s+(\d{3})""").find(raw)?.groupValues?.get(1)?.toIntOrNull()
+
+    fun isTransientGuardianError(raw: String): Boolean {
+        val code = guardianHttpCode(raw)
+        if (code != null) return code == 406 || code == 408 || code == 429 || code in 500..599
+        val lower = raw.lowercase()
+        return "timed out" in lower || "timeout" in lower || "connection reset" in lower
+    }
+
+    fun friendlyFirefoxError(raw: String, fa: Boolean): String {
+        val clean = raw.trim()
+        if (clean.isEmpty()) return clean
+        return when (guardianHttpCode(clean)) {
+            406 -> if (fa) "سرور موزیلا درخواست رو رد کرد (چالش ضدربات) و مسیر جایگزین WARP هم جواب نداد. چند لحظه صبر کن و دوباره تلاش کن."
+            else "Mozilla rejected the request (bot challenge) and the WARP fallback route did not get through either. Wait a moment and retry."
+            401, 403 -> if (fa) "نشست فایرفاکس معتبر نیست؛ یک بار خارج شو و دوباره وارد شو."
+            else "Your Firefox session is no longer valid; sign out and sign in again."
+            451 -> if (fa) "سرور موزیلا از این منطقه درخواست رو قبول نمی‌کنه؛ با یک شبکه یا آی‌پی دیگه تلاش کن."
+            else "Mozilla does not accept requests from this region; try another network or IP."
+            429 -> if (fa) "درخواست‌ها زیاد شدن؛ چند لحظه صبر کن و دوباره تلاش کن."
+            else "Too many requests; wait a moment and retry."
+            in 500..599 -> if (fa) "سرور موزیلا موقتاً در دسترس نیست؛ کمی بعد دوباره تلاش کن."
+            else "Mozilla's server is temporarily unavailable; try again shortly."
+            else -> clean
+        }
+    }
+
+    /** Retries [block] on transient guardian errors (406/429/5xx/timeout). */
+    private suspend fun <T> withGuardianRetry(block: () -> T): T {
+        var last: Throwable? = null
+        repeat(3) { attempt ->
+            try {
+                return block()
+            } catch (e: Throwable) {
+                last = e
+                if (attempt == 2 || !isTransientGuardianError(e.message.orEmpty())) throw e
+                delay(if (attempt == 0) 1500L else 3500L)
+            }
+        }
+        throw last ?: IllegalStateException("Firefox request failed")
     }
 
     suspend fun setPower(on: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val token = requireToken()
-            apiPost("/api/power", JSONObject().put("on", on).toString(), token)
+            // HTTP 200 with an `error` field is a rejection, not success
+            // (same rule the account actions already follow); treating it
+            // as success left the UI claiming Firefox was powered on/off
+            // when the core had refused.
+            throwIfApiError(apiPost("/api/power", JSONObject().put("on", on).toString(), token))
             refreshStatusAndAccounts()
-            Unit
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            // runCatching used to swallow this, so a disconnect during
+            // power-on surfaced as a normal failure and the caller ran
+            // its error teardown over the disconnect.
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -587,19 +957,13 @@ object FirefoxCoreManager {
         }
 
     suspend fun pollSignIn(id: String): Result<FirefoxSignInState> = withContext(Dispatchers.IO) {
-        runCatching {
-            val enc = encodePathSegment(id)
-            if (enc.isEmpty()) throw IllegalArgumentException("Invalid sign-in id")
-            parseSignIn(apiGet("/api/signin/$enc", requireToken()))
-        }
+        runCatching { parseSignIn(apiGet("/api/signin/$id", requireToken())) }
     }
 
     suspend fun answerSignIn(id: String, value: String): Result<FirefoxSignInState> = withContext(Dispatchers.IO) {
         runCatching {
-            val enc = encodePathSegment(id)
-            if (enc.isEmpty()) throw IllegalArgumentException("Invalid sign-in id")
             val body = JSONObject().put("value", value).toString()
-            parseSignIn(apiPost("/api/signin/$enc", body, requireToken()))
+            parseSignIn(apiPost("/api/signin/$id", body, requireToken()))
         }
     }
 
@@ -611,33 +975,40 @@ object FirefoxCoreManager {
 
     suspend fun activateAccount(id: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val enc = encodePathSegment(id)
-            if (enc.isEmpty()) throw IllegalArgumentException("Invalid account id")
+            if (id.isBlank()) throw IllegalArgumentException("Invalid account id")
             val token = requireToken()
-            apiPost("/api/accounts/$enc/activate", "{}", token)
-            refreshStatusAndAccounts()
+            withGuardianRetry {
+                throwIfApiError(apiPost("/api/accounts/${encodePathSegment(id)}/activate", "{}", token))
+            }
+            syncAccountAction(id, "activate", token)
             Unit
         }
     }
 
     suspend fun refreshAccount(id: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val enc = encodePathSegment(id)
-            if (enc.isEmpty()) throw IllegalArgumentException("Invalid account id")
+            if (id.isBlank()) throw IllegalArgumentException("Invalid account id")
             val token = requireToken()
-            apiPost("/api/accounts/$enc/refresh", "{}", token)
-            refreshStatusAndAccounts()
+            // Re-reading quota talks to Mozilla and can take far longer
+            // than the 25s default on a slow network; the dashboard fetch
+            // has no such cap. A premature timeout left the account
+            // "busy" and the test looking broken.
+            withGuardianRetry {
+                throwIfApiError(
+                    apiPost("/api/accounts/${encodePathSegment(id)}/refresh", "{}", token, client = pingHttp),
+                )
+            }
+            syncAccountAction(id, "refresh", token)
             Unit
         }
     }
 
     suspend fun removeAccount(id: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val enc = encodePathSegment(id)
-            if (enc.isEmpty()) throw IllegalArgumentException("Invalid account id")
+            if (id.isBlank()) throw IllegalArgumentException("Invalid account id")
             val token = requireToken()
-            apiDelete("/api/accounts/$enc", token)
-            refreshStatusAndAccounts()
+            throwIfApiError(apiDelete("/api/accounts/${encodePathSegment(id)}", token))
+            syncAccountAction(id, "remove", token)
             Unit
         }
     }
@@ -707,6 +1078,7 @@ object FirefoxCoreManager {
                     )
                     _state.update { it.copy(locations = merged) }
                 }
+                // Also sync server-persisted locations silently.
                 runCatching { loadLocations() }
                 val latest = _state.value.locations
                 val answered = latest.filter { it.pingMs > 0L }.sortedBy { it.pingMs }
@@ -724,11 +1096,17 @@ object FirefoxCoreManager {
     }
 
     suspend fun setLocation(countryCode: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val token = requireToken()
-            apiPost("/api/location", JSONObject().put("country", countryCode).toString(), token)
+            throwIfApiError(
+                apiPost("/api/location", JSONObject().put("country", countryCode).toString(), token),
+            )
             refreshStatusAndAccounts()
-            Unit
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -736,18 +1114,69 @@ object FirefoxCoreManager {
     private var autoPingedOnLaunch = false
 
     /**
-     * Only boots `libarmancore.so` and pings Firefox servers on app launch when the user actually
-     * uses Firefox VPN or already has saved Firefox account state — avoids battery/RAM drain for Xray-only users.
+     * Launch auto-ping only makes sense for someone who actually uses
+     * Firefox: the engine is selected, a session/account exists on disk,
+     * or the core is already up. Spawning the daemon (and pinging every
+     * location) on every launch for users who never touched Firefox
+     * wasted battery/data and left an orphan daemon behind.
      */
-    suspend fun autoPingOnLaunch(context: Context, isFirefoxSelected: Boolean = false) = withContext(Dispatchers.IO) {
+    fun shouldAutoPing(
+        engineIsFirefox: Boolean,
+        hasSessionOnDisk: Boolean,
+        coreAlreadyActive: Boolean,
+    ): Boolean = engineIsFirefox || hasSessionOnDisk || coreAlreadyActive
+
+    /**
+     * Whether the daemon's data dir holds anything beyond the files we
+     * or a bare spawn create (config, roots, dashboard addr/token) —
+     * i.e. account/session state from real use. Does not create the dir.
+     */
+    private fun hasSessionOnDisk(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        val transient = setOf("config.json", "extra-roots.pem", "dashboard.addr", "local-api.token")
+        if (dir.listFiles()?.any { it.name !in transient } == true) return true
+        // The daemon may keep accounts inside config.json itself (our
+        // initial config has only dashboard/proxy), so a non-empty
+        // accounts list or an account email there also proves real use.
+        val cfg = File(dir, "config.json")
+        if (!cfg.isFile) return false
+        val root = runCatching { JSONObject(cfg.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: return false
+        return jsonHasAccount(root)
+    }
+
+    private fun jsonHasAccount(value: Any?): Boolean = when (value) {
+        is JSONObject -> {
+            val accounts = value.optJSONArray("accounts")
+            if (accounts != null && accounts.length() > 0) {
+                true
+            } else if (value.optString("email").isNotBlank()) {
+                true
+            } else {
+                value.keys().asSequence().any { jsonHasAccount(value.opt(it)) }
+            }
+        }
+        is JSONArray -> (0 until value.length()).any { jsonHasAccount(value.opt(it)) }
+        else -> false
+    }
+
+    suspend fun autoPingOnLaunch(context: Context) = withContext(Dispatchers.IO) {
         if (autoPingedOnLaunch) return@withContext
-        if (!isFirefoxSelected && !hasPersistedFirefoxAccountData(context)) return@withContext
+        val appCtx = context.applicationContext
+        app.subscanner.android.scan.ScanManager.init(appCtx)
+        val engineIsFirefox = app.subscanner.android.scan.ScanManager.state.value
+            .settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX
+        val dir = File(appCtx.filesDir, "firefox_core")
+        val coreAlreadyActive = _state.value.coreReady || _state.value.hasAccount
+        if (!shouldAutoPing(engineIsFirefox, hasSessionOnDisk(dir), coreAlreadyActive)) {
+            return@withContext
+        }
         autoPingedOnLaunch = true
         runCatching {
             if (ensureRunning(context)) {
                 refreshStatusAndAccounts()
                 loadLocations()
-                if (_state.value.hasAccount && _state.value.locations.isNotEmpty() && !_state.value.isPinging) {
+                if (_state.value.locations.isNotEmpty() && !_state.value.isPinging) {
                     pingLocations()
                 }
             }

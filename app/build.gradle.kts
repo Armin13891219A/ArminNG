@@ -16,7 +16,9 @@ val releaseProps = Properties().apply {
         externalSigningFile.inputStream().use { load(it) }
     }
 }
-val hasReleaseSigning = releaseProps.getProperty("storeFile")?.let { File(it).isFile } == true
+val hasReleaseSigning = listOf("storeFile", "storePassword", "keyAlias", "keyPassword")
+    .all { !releaseProps.getProperty(it).isNullOrBlank() } &&
+    File(releaseProps.getProperty("storeFile")).isFile
 
 android {
     namespace = "app.subscanner.android"
@@ -106,6 +108,30 @@ android {
     }
 }
 
+// A release build without real signing keys must fail loudly instead of silently
+// producing an unsigned (or debug-signed) APK/AAB.
+if (!hasReleaseSigning) {
+    val releaseSigningError = "Release signing is not configured: provide " +
+        "storeFile/storePassword/keyAlias/keyPassword via SUBSCANNER_SIGNING_PROPS or " +
+        "~/.subscanner-signing/signing.properties. Refusing to build an unsigned release."
+    // Packaging tasks only (assembleRelease, packageArm64-v8aRelease, bundleRelease;
+    // bundleRelease pulls in signReleaseBundle, so it is covered): contains("Release")
+    // also matched packageReleaseResources / bundleReleaseClassesToCompileJar and
+    // blocked even compileReleaseKotlin / unit tests without signing keys.
+    fun isReleasePackagingTask(taskName: String): Boolean =
+        Regex("^(package|assemble|bundle|sign).*Release$").matches(taskName)
+    gradle.taskGraph.whenReady {
+        if (allTasks.any { it.project == project && isReleasePackagingTask(it.name) }) {
+            throw org.gradle.api.GradleException(releaseSigningError)
+        }
+    }
+    tasks.configureEach {
+        if (isReleasePackagingTask(name)) {
+            doFirst { throw org.gradle.api.GradleException(releaseSigningError) }
+        }
+    }
+}
+
 dependencies {
     implementation(files("libs/libv2ray.aar"))
 
@@ -120,31 +146,27 @@ dependencies {
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
 
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
+    implementation("androidx.glance:glance-appwidget:1.1.1")
+    implementation("androidx.glance:glance-material3:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
+    // QR scanning (CameraX preview/analysis + ZXing decode)
+    val cameraXVersion = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraXVersion")
+    implementation("androidx.camera:camera-camera2:$cameraXVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraXVersion")
+    implementation("androidx.camera:camera-view:$cameraXVersion")
+    implementation("com.google.zxing:core:3.5.3")
+
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.8.1")
-}
-
-// Fail loudly instead of silently producing an unsigned release APK.
-gradle.taskGraph.whenReady {
-    val releaseTasks = allTasks.any { task ->
-        task.name.contains("Release") && !task.name.contains("UnitTest") && !task.name.contains("AndroidTest")
-    }
-    if (releaseTasks && !hasReleaseSigning) {
-        throw GradleException(
-            "Release signing is not configured: expected signing.properties at " +
-                externalSigningFile.absolutePath + " (or SUBSCANNER_SIGNING_PROPS). " +
-                "Refusing to build an unsigned release."
-        )
-    }
 }

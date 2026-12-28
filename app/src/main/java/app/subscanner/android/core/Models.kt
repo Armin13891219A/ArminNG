@@ -59,24 +59,42 @@ data class NodeDetails(
     val serviceName: String = "",
     val pcs: String = "",
     val vcn: String = "",
-    val obfs: String = "",
-    val obfsPassword: String = "",
-    val portHopping: String = "",
 ) {
+    /**
+     * Identity of the *behavior* of this node: every field that changes how
+     * the tunnel is built. Two configs differing only in e.g. ss method,
+     * flow, Host header, gRPC serviceName, reality sid/spx or alpn are
+     * different nodes and must not deduplicate into one. Display-only data
+     * (remark) is not part of [NodeDetails], so it never splits a key.
+     */
     fun dedupKey(): String {
-        val cred = uuid.ifEmpty { secret.ifEmpty { password } }
         return listOf(
-            protocol,
+            protocol.lowercase(),
             host.lowercase(),
             port.toString(),
-            cred,
-            net,
-            security,
+            uuid,
+            secret,
+            password,
+            alterId.toString(),
+            cipher.lowercase(),
+            method.lowercase(),
+            net.lowercase(),
+            headerType.lowercase(),
+            security.lowercase(),
+            sni.lowercase(),
+            hostHeader.lowercase(),
             path,
-            sni,
+            fp.lowercase(),
+            alpn.lowercase(),
             pbk,
-            obfs,
-            portHopping,
+            sid,
+            spx,
+            flow,
+            encryption.lowercase(),
+            mode.lowercase(),
+            serviceName,
+            pcs,
+            vcn,
         ).joinToString("|")
     }
 }
@@ -91,10 +109,18 @@ data class ParsedNode(
 data class VerifiedNode(
     val rawConfig: String,
     val details: NodeDetails,
+    /** Displayed delay: median warm HTTPS TTFB through the tunnel. */
     val pingMs: Int,
     val exitIp: String,
     val country: String,
     val countryCode: String,
+    /**
+     * Selection/ranking metric: best (minimum) warm TTFB sample. The latency
+     * floor correlates with real connection speed better than the median,
+     * which penalizes jittery-but-fast exits; the UI still displays the
+     * honest median ([pingMs]).
+     */
+    val rankMs: Int = pingMs,
 )
 
 data class CountryGroup(
@@ -113,11 +139,11 @@ enum class RoutingMode {
     BYPASS_IRAN,
 }
 
-enum class DnsPreset(val label: String, val dohUrl: String, val ip: String, val ipv6: String) {
-    CLOUDFLARE("1.1.1.1", "https://1.1.1.1/dns-query", "1.1.1.1", "2606:4700:4700::1111"),
-    GOOGLE("8.8.8.8", "https://8.8.8.8/dns-query", "8.8.8.8", "2001:4860:4860::8888"),
-    QUAD9("9.9.9.9", "https://9.9.9.9/dns-query", "9.9.9.9", "2620:fe::fe"),
-    ADGUARD("AdGuard", "https://94.140.14.14/dns-query", "94.140.14.14", "2a10:50c0::ad1:ff"),
+enum class DnsPreset(val label: String, val dohUrl: String, val ip: String) {
+    CLOUDFLARE("1.1.1.1", "https://1.1.1.1/dns-query", "1.1.1.1"),
+    GOOGLE("8.8.8.8", "https://8.8.8.8/dns-query", "8.8.8.8"),
+    QUAD9("9.9.9.9", "https://9.9.9.9/dns-query", "9.9.9.9"),
+    ADGUARD("AdGuard", "https://94.140.14.14/dns-query", "94.140.14.14"),
 }
 
 enum class SplitTunnelMode {
@@ -130,20 +156,46 @@ enum class VpnEngine {
     FIREFOX,
 }
 
+/**
+ * How the displayed tunnel delay is sampled (Veloce-style delay polish):
+ * [WARM] = median warm HTTPS TTFB on the established connection (default,
+ * the honest typical delay); [COLD] = the very first request's TTFB, which
+ * includes GeoIP lookup time and reads higher but matches a cold page load.
+ */
+enum class DelayTestMode {
+    WARM,
+    COLD,
+}
+
+/**
+ * What the displayed delay measures: [HTTPS] = through-tunnel HTTPS TTFB
+ * (default); [TCP] = direct TCP connect time to the node host:port. Exit
+ * IP/country verification always runs through the tunnel either way — only
+ * the reported delay source changes. Hysteria2 (UDP) always reports HTTPS.
+ */
+enum class DelayTestType {
+    HTTPS,
+    TCP,
+}
+
 data class ScanSettings(
     val concurrency: Int = 100,
     val timeoutSec: Int = 3,
     val autoIntervalMin: Int = 0, // 0 = single run (off)
-    val allowInsecureTls: Boolean = false, // Deprecated in Xray v26+; retained for backup compatibility
+    val allowInsecureTls: Boolean = false, // Secure by default
     val skipPrivateHosts: Boolean = true,
-    val autoFailover: Boolean = true,
+    // 1.2.3: OFF by default — auto-switching changed the exit IP without
+    // the user asking; opt-in via Settings «تعویض خودکار کانفیگ».
+    val autoFailover: Boolean = false,
     val vpnEngine: VpnEngine = VpnEngine.XRAY,
     val routingMode: RoutingMode = RoutingMode.BYPASS_LAN,
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
     val customDohUrl: String = "",
     val bypassDomains: String = "",
-    val vpnMtu: Int = 1500,
-    val blockQuic: Boolean = false,
+    // 1.2.7: MTU 1400 + QUIC blocked by default — 1500/QUIC-over-TCP
+    // stalled Instagram media on some Wi-Fi paths despite good ping.
+    val vpnMtu: Int = 1400,
+    val blockQuic: Boolean = true,
     val tlsFragment: Boolean = false,
     val enableLocalProxy: Boolean = false,
     val idleDisconnectMin: Int = 0, // 0 = off
@@ -152,7 +204,22 @@ data class ScanSettings(
     val themeMode: ThemeMode = ThemeMode.DARK,
     val accentPreset: AccentPreset = AccentPreset.MATERIAL_YOU,
     val language: AppLanguage = AppLanguage.FA,
-)
+    // Delay-test polish: warm/cold sampling, HTTPS vs TCP delay source,
+    // and how many pinned/imported configs are probed per batch.
+    val delayTestMode: DelayTestMode = DelayTestMode.WARM,
+    val delayTestType: DelayTestType = DelayTestType.HTTPS,
+    val batchTestConcurrency: Int = 32,
+) {
+    /** Clamps every ranged field; the single place ranges are enforced. */
+    fun normalized(): ScanSettings = copy(
+        concurrency = concurrency.coerceIn(20, 160),
+        timeoutSec = timeoutSec.coerceIn(2, 12),
+        autoIntervalMin = autoIntervalMin.coerceIn(0, 60),
+        vpnMtu = vpnMtu.coerceIn(1280, 1500),
+        idleDisconnectMin = idleDisconnectMin.coerceIn(0, 120),
+        batchTestConcurrency = batchTestConcurrency.coerceIn(1, 32),
+    )
+}
 
 data class PinnedNode(
     val id: String,
@@ -201,6 +268,13 @@ data class VpnUiState(
     val connectedSinceMs: Long = 0L,
     val failoverCount: Int = 0,
     val errorMessage: String = "",
+    /** Real through-tunnel speed test, shown beside [pingMs]. */
+    val speedPhase: SpeedTestPhase = SpeedTestPhase.IDLE,
+    val downloadMbps: Double = 0.0,
+    val uploadMbps: Double = 0.0,
+    val speedTestBytes: Long = 0L,
+    val speedTestedAtMs: Long = 0L,
+    val speedError: String = "",
 )
 
 data class LogEntry(
@@ -222,7 +296,19 @@ data class ImportedTextSource(
     val filePath: String,
     val configCount: Int,
     val addedAt: String,
-)
+    /**
+     * Configs read from the imported .txt file (the file on disk stays the
+     * source of truth; this is loaded from it). Lets a txt import behave
+     * exactly like a pasted/private sub: merged into country lists with a tag, ping on entry.
+     */
+    val cachedConfigs: List<String> = emptyList(),
+    /** User-chosen name (Armin, 2026-12-27); blank = use [fileName]. */
+    val customName: String = "",
+    /** "txt" for imported files, "paste" for pasted configs. */
+    val origin: String = "txt",
+) {
+    val displayName: String get() = customName.ifBlank { fileName }
+}
 
 data class PrivateSub(
     val id: String,
@@ -236,6 +322,8 @@ data class PrivateSub(
     val configCount: Int = 0,
     val cachedConfigs: List<String> = emptyList(),
     val lastError: String = "",
+    /** True once the user renamed the sub; refresh must never overwrite it. */
+    val nameCustomized: Boolean = false,
 ) {
     val usedBytes: Long get() = (uploadBytes + downloadBytes).coerceAtLeast(0L)
     val isUnlimited: Boolean get() = totalBytes <= 0L
@@ -263,7 +351,7 @@ data class ScanUiState(
     val pinnedNodes: List<PinnedNode> = emptyList(),
     val probingPinnedIds: Set<String> = emptySet(),
     val logs: List<LogEntry> = emptyList(),
-    val linksText: String = DEFAULT_LINKS,
+    val linksText: String = "",
     val privateSubs: List<PrivateSub> = emptyList(),
     val refreshingSubIds: Set<String> = emptySet(),
     val probingSubIds: Set<String> = emptySet(),
@@ -273,12 +361,129 @@ data class ScanUiState(
     val lastUpdatedAt: String = "",
     val settings: ScanSettings = ScanSettings(),
 ) {
+    /**
+     * Node key -> owning source name (personal sub / imported .txt).
+     * Sub configs live in the normal country lists like every other
+     * config, carrying this tag so their origin stays visible
+     * (Armin, 2026-12-27 — no expandable section under the sub card).
+     */
+    fun sourceTagsByNodeKey(): Map<String, String> {
+        val tags = LinkedHashMap<String, String>()
+        for (sub in privateSubs) {
+            val label = sub.name.ifBlank { sub.url }
+            for (key in privateSubNodeResults[sub.id].orEmpty().keys) {
+                if (key !in tags) tags[key] = label
+            }
+        }
+        for (file in importedFiles) {
+            for (key in privateSubNodeResults[file.id].orEmpty().keys) {
+                if (key !in tags) tags[key] = file.displayName
+            }
+        }
+        return tags
+    }
+
+    /**
+     * Scan country groups with verified personal-sub / txt configs merged
+     * in by country, deduplicated by node key and sorted like the rest.
+     */
+    fun mergedCountries(): List<CountryGroup> {
+        val byKey = LinkedHashMap<String, VerifiedNode>()
+        for (group in countries) {
+            for (node in group.items) byKey.putIfAbsent(node.details.dedupKey(), node)
+        }
+        val sourceIds = privateSubs.map { it.id } + importedFiles.map { it.id }
+        for (id in sourceIds) {
+            for (node in privateSubNodeResults[id].orEmpty().values) {
+                if (node.pingMs > 0 && node.countryCode.isNotBlank()) {
+                    byKey.putIfAbsent(node.details.dedupKey(), node)
+                }
+            }
+        }
+        return byKey.values
+            .groupBy { it.countryCode }
+            .map { (code, items) ->
+                CountryGroup(
+                    code = code,
+                    country = items.first().country.ifBlank { code },
+                    items = items.sortedBy { it.pingMs },
+                )
+            }
+            .sortedBy { it.bestPingMs }
+    }
+
     val workingCount: Int get() = countries.sumOf { it.count }
     val countryCount: Int get() = countries.size
     val bestPingMs: Int get() = countries.minOfOrNull { it.bestPingMs } ?: 0
 }
 
-val DEFAULT_LINKS: String = listOf(
+/**
+ * The ONLY subscription preloaded on a fresh install (Armin, 2026-12-27).
+ * Existing users keep whatever they saved; see [migrateDefaultLinks].
+ */
+val DEFAULT_LINKS: String =
+    "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/iran/configs_base64.txt"
+
+/** Pre-1.1.4 factory defaults, kept only to recognize untouched installs. */
+val OLD_DEFAULT_LINKS: String = listOf(
     "https://raw.githubusercontent.com/barry-far/V2ray-config/main/Sub7.txt",
     "https://github.com/barry-far/v2ray-config",
 ).joinToString("\n")
+
+/**
+ * If the saved links are exactly the old factory defaults (user never edited
+ * them), swap in the new single default. Any user-edited list is returned
+ * untouched, so nobody's own subscriptions are wiped by the update.
+ */
+fun migrateDefaultLinks(saved: String): String {
+    val normalized = saved.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString("\n")
+    return if (normalized == OLD_DEFAULT_LINKS) DEFAULT_LINKS else saved
+}
+
+/** Display name for a sub migrated from a legacy scan link. */
+fun subNameForUrl(url: String): String {
+    val clean = url.substringBefore("#").trim()
+    if (clean.equals(DEFAULT_LINKS, ignoreCase = true)) return "0xRadikal · ایران"
+    val frag = url.substringAfter("#", "").takeIf { url.contains("#") && it.isNotBlank() }
+        ?.let { runCatching { java.net.URLDecoder.decode(it, Charsets.UTF_8.name()) }.getOrDefault(it).trim() }
+    if (!frag.isNullOrBlank()) return frag.take(40)
+    val repo = Regex("""^https?://github\.com/([^/\s?#]+)/([^/\s?#]+?)(?:\.git)?(?:/.*)?$""", RegexOption.IGNORE_CASE)
+        .find(clean)
+    if (repo != null) return "${repo.groupValues[1]}/${repo.groupValues[2]}"
+    val path = clean.substringAfter("://", clean).substringBefore("?")
+    val host = path.substringBefore("/")
+    val last = path.substringAfterLast("/").substringBefore(".")
+        .replace(Regex("[_\\-]+"), " ").trim()
+    return (last.takeIf { it.length >= 3 } ?: host).take(40).ifBlank { clean.take(40) }
+}
+
+/**
+ * 1.1.7 (Armin, 2026-12-27): scan links are gone — everything is a sub.
+ * Each legacy scan-link URL becomes a [PrivateSub] (skipping URLs that
+ * already are subs), so the default sub and every user link keep working
+ * as tappable, renamable sub rows covered by the global scan.
+ */
+fun migrateScanLinksToSubs(linksText: String, existing: List<PrivateSub>): List<PrivateSub> {
+    val existingUrls = existing.map { it.url.lowercase() }.toSet()
+    val seen = HashSet<String>()
+    val out = ArrayList<PrivateSub>()
+    for (line in linksText.lineSequence()) {
+        val raw = line.trim()
+        if (raw.isEmpty() || raw.startsWith("#")) continue
+        val url = raw.substringBefore("#").trim()
+        if (!url.startsWith("http://", ignoreCase = true) &&
+            !url.startsWith("https://", ignoreCase = true)
+        ) continue
+        val key = url.lowercase()
+        if (key in existingUrls || !seen.add(key)) continue
+        out.add(
+            PrivateSub(
+                id = java.util.UUID.randomUUID().toString(),
+                name = subNameForUrl(raw),
+                url = url,
+                nameCustomized = true,
+            ),
+        )
+    }
+    return out
+}

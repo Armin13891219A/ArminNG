@@ -1,12 +1,12 @@
 package app.subscanner.android.core
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.Callback
-import okhttp3.Dns
-import okhttp3.Interceptor
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
@@ -14,9 +14,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.IOException
-import java.net.InetAddress
-import java.net.URI
-import java.net.UnknownHostException
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -41,9 +38,22 @@ data class PrivateSubFetchResult(
     val error: String = "",
 )
 
+/** A subscription URL (or redirect hop) points at a private/local target. */
+class BlockedSubscriptionUrlException(message: String) : IOException(message)
+
 class SubFetcher(
     private val client: OkHttpClient = defaultClient(),
 ) {
+
+    // Redirects are followed manually so every hop can be validated
+    // against private/loopback targets before any request is sent to it.
+    // Deriving from the injected client keeps its pool/interceptors.
+    private val noRedirectClient: OkHttpClient by lazy {
+        client.newBuilder()
+            .followRedirects(false)
+            .followSslRedirects(false)
+            .build()
+    }
 
     companion object {
         private val GH_REPO_REGEX = Regex(
@@ -75,57 +85,46 @@ class SubFetcher(
             "README.md",
         )
 
-        /**
-         * DNS-level SSRF guard: rejects any hostname resolving to loopback, LAN, CGNAT,
-         * link-local, multicast, or IPv4-mapped IPv6 addresses (including 127.0.0.1:10820).
-         */
-        private val SAFE_PUBLIC_DNS = object : Dns {
-            override fun lookup(hostname: String): List<InetAddress> {
-                if (SubParser.isPrivateOrLoopbackHost(hostname)) {
-                    throw UnknownHostException("Blocked private or loopback host: $hostname")
-                }
-                val resolved = Dns.SYSTEM.lookup(hostname)
-                if (resolved.isEmpty()) {
-                    throw UnknownHostException("No DNS records for $hostname")
-                }
-                for (addr in resolved) {
-                    if (SubParser.isPrivateOrLoopbackInetAddress(addr)) {
-                        throw UnknownHostException("Blocked host $hostname resolving to private IP")
-                    }
-                }
-                return resolved
-            }
-        }
-
-        private val SAFE_URL_INTERCEPTOR = Interceptor { chain ->
-            val req = chain.request()
-            val url = req.url
-            if (url.scheme != "http" && url.scheme != "https") {
-                throw IOException("Blocked unsupported URL scheme: ${url.scheme}")
-            }
-            if (SubParser.isPrivateOrLoopbackHost(url.host)) {
-                throw IOException("Blocked private or loopback URL host: ${url.host}")
-            }
-            chain.proceed(req)
-        }
-
-        fun isSafePublicHttpUrl(rawUrl: String): Boolean {
-            val uri = runCatching { URI(rawUrl.trim()) }.getOrNull() ?: return false
-            val scheme = uri.scheme?.lowercase() ?: return false
-            val host = uri.host?.trim()?.takeIf { it.isNotEmpty() } ?: return false
-            if (scheme != "http" && scheme != "https") return false
-            return !SubParser.isPrivateOrLoopbackHost(host)
-        }
-
         fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
-            .dns(SAFE_PUBLIC_DNS)
-            .addNetworkInterceptor(SAFE_URL_INTERCEPTOR)
             .connectTimeout(6, TimeUnit.SECONDS)
             .readTimeout(15, TimeUnit.SECONDS)
             .callTimeout(25, TimeUnit.SECONDS)
-            .followRedirects(true)
-            .followSslRedirects(true)
+            // Manual redirect handling in executeWithRedirects validates
+            // every hop; OkHttp must not follow redirects on its own.
+            .followRedirects(false)
+            .followSslRedirects(false)
             .build()
+
+        private const val MAX_REDIRECTS = 5
+        private val REDIRECT_CODES = setOf(301, 302, 303, 307, 308)
+        private val URL_IN_TEXT_REGEX = Regex("https?://[^\\s<>\"'`]+", RegexOption.IGNORE_CASE)
+
+        /**
+         * Log-safe form of a subscription URL: scheme + host (+ non-default
+         * port) only. Path/query/fragment/userinfo routinely carry the
+         * subscription token and must never reach logs or error strings.
+         */
+        fun redactUrlForLog(url: String): String {
+            val parsed = url.trim().toHttpUrlOrNull()
+            if (parsed != null) {
+                val host = if (':' in parsed.host) "[${parsed.host}]" else parsed.host
+                val defaultPort = if (parsed.scheme == "https") 443 else 80
+                val port = if (parsed.port != defaultPort) ":${parsed.port}" else ""
+                return "${parsed.scheme}://$host$port/…"
+            }
+            val scheme = url.trim().substringBefore("://", "").lowercase()
+            return if (scheme == "http" || scheme == "https") "$scheme://…" else "…"
+        }
+
+        /** Redacts every http(s) URL embedded in free text (e.g. errors). */
+        fun redactUrlsInText(text: String): String =
+            URL_IN_TEXT_REGEX.replace(text) { match ->
+                redactUrlForLog(match.value.trimEnd('.', ',', ';', ')', ']'))
+            }
+
+        /** SSRF gate for the initial URL and every redirect hop. */
+        fun isBlockedSubscriptionUrl(url: String): Boolean =
+            SubParser.isBlockedSubscriptionUrl(url)
 
         fun toRawGitHubBlobUrl(url: String): String {
             val cleaned = url.trim().substringBefore("#")
@@ -139,6 +138,7 @@ class SubFetcher(
 
         fun matchGitHubRepo(url: String): Pair<String, String>? {
             val ref = parseGitHubRepoRef(url) ?: return null
+            if (ref.branch != null || ref.subPath.isNotEmpty()) return ref.owner to ref.repo
             return ref.owner to ref.repo
         }
 
@@ -156,6 +156,10 @@ class SubFetcher(
             return GitHubRepoRef(owner = owner, repo = repo, branch = branch, subPath = subPath)
         }
 
+        /**
+         * Selects the best non-redundant subscription/config files from a GitHub repo listing
+         * (supports subdirectories, `.txt`/`.sub`/`.conf`/`.list`, extensionless files, and avoids duplicate base64 mirrors).
+         */
         fun selectRepoTxtUrls(entries: List<Pair<String, String>>): List<String> {
             if (entries.isEmpty()) return emptyList()
             val allPlain = entries.firstOrNull { (path, _) ->
@@ -182,6 +186,7 @@ class SubFetcher(
                 val ext = name.substringAfterLast('.', "")
                 if (ext.isNotEmpty() && ext in IGNORE_EXT) return@filter false
                 if (ext.isEmpty()) {
+                    // Keep likely extensionless sub files only
                     name.contains("sub") || name.contains("config") || name.contains("v2ray") ||
                         name.contains("node") || name.contains("all") || name.contains("mix")
                 } else {
@@ -205,9 +210,9 @@ class SubFetcher(
         }
     }
 
-    private suspend fun executeCancellable(req: Request): Response? =
+    private suspend fun executeOnce(req: Request): Response? =
         suspendCancellableCoroutine { cont ->
-            val call = client.newCall(req)
+            val call = noRedirectClient.newCall(req)
             cont.invokeOnCancellation { runCatching { call.cancel() } }
             call.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
@@ -223,6 +228,66 @@ class SubFetcher(
                 }
             })
         }
+
+    /**
+     * Executes [initial] following redirects manually, validating the
+     * initial URL and every redirect hop before requesting it: only
+     * http(s) to public literal hosts (no private/loopback/link-local,
+     * incl. decimal/octal/hex and IPv4-mapped forms — see
+     * [SubParser.isPrivateOrLoopbackHost]). An https->http downgrade to a
+     * private target is rejected like any private hop. Throws
+     * [BlockedSubscriptionUrlException] for a blocked hop; returns null on
+     * network failure. Note: hostnames that *resolve* to private addresses
+     * (DNS rebinding) are not pinned here — literal targets, the QR/file
+     * auto-fetch vector, are fully covered.
+     */
+    private suspend fun executeWithRedirects(initial: Request): Response? {
+        var current = initial
+        var redirects = 0
+        while (true) {
+            val url = current.url
+            if (SubParser.isPrivateOrLoopbackHost(url.host) ||
+                isBlockedSubscriptionUrl(url.toString())
+            ) {
+                throw BlockedSubscriptionUrlException(
+                    "Blocked private/local subscription URL: ${redactUrlForLog(url.toString())}",
+                )
+            }
+            val resp = executeOnce(current) ?: return null
+            val location = resp.header("Location")
+            if (resp.code !in REDIRECT_CODES || location.isNullOrBlank()) {
+                return resp
+            }
+            resp.close()
+            if (++redirects > MAX_REDIRECTS) {
+                throw IOException("Too many redirects fetching ${redactUrlForLog(url.toString())}")
+            }
+            val next = url.resolve(location)
+                ?: throw IOException("Invalid redirect from ${redactUrlForLog(url.toString())}")
+            if (url.scheme == "https" && next.scheme == "http" &&
+                SubParser.isPrivateOrLoopbackHost(next.host)
+            ) {
+                throw BlockedSubscriptionUrlException(
+                    "Blocked https->http downgrade to private target: ${redactUrlForLog(next.toString())}",
+                )
+            }
+            if (SubParser.isPrivateOrLoopbackHost(next.host) ||
+                isBlockedSubscriptionUrl(next.toString())
+            ) {
+                throw BlockedSubscriptionUrlException(
+                    "Blocked redirect to private/local target: ${redactUrlForLog(next.toString())}",
+                )
+            }
+            val builder = current.newBuilder().url(next)
+            if (!next.host.equals(url.host, ignoreCase = true)) {
+                // Never leak credentials to a different host on redirect.
+                builder.removeHeader("Authorization")
+                builder.removeHeader("Cookie")
+            }
+            current = builder.build()
+        }
+    }
+
 
     private fun readBodyCapped(resp: Response): String {
         val body = resp.body ?: return ""
@@ -240,14 +305,20 @@ class SubFetcher(
     }
 
     private suspend fun fetchRawText(url: String): String? {
-        if (!isSafePublicHttpUrl(url)) return null
-        val req = Request.Builder()
-            .url(url)
-            .header("User-Agent", "ArminNg/1.3.3")
-            .build()
-        val resp = executeCancellable(req) ?: return null
-        return resp.use {
-            if (!it.isSuccessful) null else readBodyCapped(it)
+        if (isBlockedSubscriptionUrl(url)) return null
+        return try {
+            val req = Request.Builder()
+                .url(url)
+                .header("User-Agent", "v2rayNG/1.9")
+                .build()
+            val resp = executeWithRedirects(req) ?: return null
+            resp.use {
+                if (!it.isSuccessful) null else readBodyCapped(it)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Throwable) {
+            null
         }
     }
 
@@ -258,20 +329,25 @@ class SubFetcher(
         val resolved = LinkedHashSet<String>()
         onLog("Inspecting GitHub repo ${ref.owner}/${ref.repo}${if (ref.subPath.isNotEmpty()) "/${ref.subPath}" else ""}", LogLevel.INFO)
 
+        // 1. Discover default branch if not provided
         var branch = ref.branch
         var apiRateLimited = false
         if (branch == null) {
             val metaReq = Request.Builder()
                 .url("https://api.github.com/repos/${ref.owner}/${ref.repo}")
-                .header("User-Agent", "ArminNg/1.3.3")
+                .header("User-Agent", "SubScannerAndroid/1.0")
                 .header("Accept", "application/vnd.github+json")
                 .build()
-            val metaResp = executeCancellable(metaReq)
+            val metaResp = executeWithRedirects(metaReq)
             if (metaResp != null) {
                 metaResp.use {
                     when {
                         it.isSuccessful -> {
-                            val obj = runCatching { JSONObject(readBodyCapped(it)) }.getOrNull()
+                            val obj = try {
+                                JSONObject(readBodyCapped(it))
+                            } catch (_: Throwable) {
+                                null
+                            }
                             branch = obj?.optString("default_branch", "")?.takeIf { b -> b.isNotEmpty() }
                         }
                         it.code == 403 || it.code == 429 -> {
@@ -283,6 +359,7 @@ class SubFetcher(
             }
         }
 
+        // 2. Recursive Git Trees API (discovers files in root AND subdirectories in a single API request!)
         val treeEntries = ArrayList<Pair<String, String>>()
         val candidateBranches = if (branch != null) listOf(branch!!) else listOf("main", "master")
         var readmeUrl: String? = null
@@ -293,15 +370,19 @@ class SubFetcher(
                 val treeUrl = "https://api.github.com/repos/${ref.owner}/${ref.repo}/git/trees/$br?recursive=1"
                 val treeReq = Request.Builder()
                     .url(treeUrl)
-                    .header("User-Agent", "ArminNg/1.3.3")
+                    .header("User-Agent", "SubScannerAndroid/1.0")
                     .header("Accept", "application/vnd.github+json")
                     .build()
-                val treeResp = executeCancellable(treeReq) ?: continue
+                val treeResp = executeWithRedirects(treeReq) ?: continue
                 val ok = treeResp.use {
                     when {
                         it.isSuccessful -> {
                             usedBranch = br
-                            val root = runCatching { JSONObject(readBodyCapped(it)) }.getOrNull()
+                            val root = try {
+                                JSONObject(readBodyCapped(it))
+                            } catch (_: Throwable) {
+                                null
+                            }
                             val arr: JSONArray? = root?.optJSONArray("tree")
                             if (arr != null) {
                                 val prefix = if (ref.subPath.isNotEmpty()) "${ref.subPath}/" else ""
@@ -341,6 +422,7 @@ class SubFetcher(
             onLog("Selected ${chosen.size}/${treeEntries.size} sources from ${ref.repo} ($usedBranch)", LogLevel.OK)
         }
 
+        // 3. Fallback to README links & common raw file names when API is rate-limited or yields nothing
         if (resolved.isEmpty()) {
             val basePrefix = if (ref.subPath.isNotEmpty()) "${ref.subPath}/" else ""
             if (readmeUrl != null) {
@@ -349,7 +431,7 @@ class SubFetcher(
                     if (SubParser.extractConfigLines(md).isNotEmpty()) {
                         resolved.add(readmeUrl!!)
                     }
-                    resolved.addAll(SubParser.extractSubUrlsFromMarkdown(md).filter { isSafePublicHttpUrl(it) })
+                    resolved.addAll(SubParser.extractSubUrlsFromMarkdown(md).filterNot { isBlockedSubscriptionUrl(it) })
                 }
             }
             if (resolved.isEmpty()) {
@@ -361,7 +443,7 @@ class SubFetcher(
                             if (SubParser.extractConfigLines(text).isNotEmpty()) {
                                 resolved.add(candidate)
                             }
-                            resolved.addAll(SubParser.extractSubUrlsFromMarkdown(text).filter { isSafePublicHttpUrl(it) })
+                            resolved.addAll(SubParser.extractSubUrlsFromMarkdown(text).filterNot { isBlockedSubscriptionUrl(it) })
                         } else if (SubParser.extractConfigLines(text).isNotEmpty()) {
                             resolved.add(candidate)
                         }
@@ -388,8 +470,18 @@ class SubFetcher(
         for (raw in rawLinks) {
             val url = raw.trim()
             if (url.isEmpty() || url.startsWith("#")) continue
-            if (!isSafePublicHttpUrl(url)) {
-                onLog("Blocked non-HTTP or private/local source: $url", LogLevel.WARN)
+            if (!url.startsWith("https://", ignoreCase = true) &&
+                !url.startsWith("http://", ignoreCase = true)
+            ) {
+                // Never log the raw source: it may be a config link with a secret.
+                onLog("Skipped non-HTTP source", LogLevel.WARN)
+                continue
+            }
+            if (isBlockedSubscriptionUrl(url)) {
+                onLog(
+                    "Blocked private/local subscription URL: ${redactUrlForLog(url)}",
+                    LogLevel.WARN,
+                )
                 continue
             }
             if ("github.com/" in url && "/blob/" in url) {
@@ -398,10 +490,16 @@ class SubFetcher(
             }
             val repoRef = parseGitHubRepoRef(url)
             if (repoRef != null) {
-                runCatching {
+                try {
                     resolved.addAll(resolveGitHubRepo(repoRef, onLog))
-                }.onFailure { e ->
-                    onLog("GitHub error (${repoRef.owner}/${repoRef.repo}): ${e.message ?: e.javaClass.simpleName}", LogLevel.WARN)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Throwable) {
+                    onLog(
+                        "GitHub error (${repoRef.owner}/${repoRef.repo}): " +
+                            redactUrlsInText(e.message ?: e.javaClass.simpleName),
+                        LogLevel.WARN,
+                    )
                 }
                 continue
             }
@@ -420,11 +518,14 @@ class SubFetcher(
         ) {
             return@withContext PrivateSubFetchResult(emptyList(), null, urlFragmentName, "URL must start with http:// or https://")
         }
-        if (!isSafePublicHttpUrl(cleaned)) {
-            return@withContext PrivateSubFetchResult(emptyList(), null, urlFragmentName, "Blocked private or loopback subscription URL")
+        if (isBlockedSubscriptionUrl(cleaned)) {
+            return@withContext PrivateSubFetchResult(
+                emptyList(), null, urlFragmentName,
+                "Blocked private/local subscription URL: ${redactUrlForLog(cleaned)}",
+            )
         }
 
-        val userAgents = listOf("v2rayNG/1.9.34", "HiddifyNext/2.0.5", "ArminNg/1.3.3")
+        val userAgents = listOf("v2rayNG/1.9.34", "HiddifyNext/2.0.5", "curl/8.0")
         var bestUserInfo: SubscriptionUserInfo? = null
         var bestTitle: String? = urlFragmentName
         var lastError = ""
@@ -437,7 +538,7 @@ class SubFetcher(
                     .header("User-Agent", ua)
                     .header("Accept", "*/*")
                     .build()
-                val resp = executeCancellable(req)
+                val resp = executeWithRedirects(req)
                 if (resp == null) {
                     lastError = "Network timeout / unreachable"
                     continue
@@ -458,7 +559,11 @@ class SubFetcher(
                     if (bestTitle.isNullOrBlank() || bestTitle == urlFragmentName) {
                         parseProfileTitleFromBody(content)?.let { bestTitle = it }
                     }
-                    val configs = if (content.isBlank()) emptyList() else SubParser.extractConfigLines(content)
+                    val configs = if (content.isBlank()) {
+                        emptyList()
+                    } else {
+                        SubParser.extractConfigLinesDetailed(content).lines
+                    }
                     if (configs.isNotEmpty()) {
                         PrivateSubFetchResult(configs, bestUserInfo, bestTitle, "") to false
                     } else {
@@ -478,8 +583,15 @@ class SubFetcher(
                 }
                 if (result.first != null) return@withContext result.first!!
                 if (!result.second) break
-            } catch (e: Exception) {
-                lastError = e.message ?: e.javaClass.simpleName
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: BlockedSubscriptionUrlException) {
+                // Redirect hop to a private target: retrying with another
+                // User-Agent cannot help and must not re-request it.
+                lastError = e.message ?: "Blocked private/local subscription URL"
+                break
+            } catch (e: Throwable) {
+                lastError = redactUrlsInText(e.message ?: e.javaClass.simpleName)
             }
         }
 
@@ -495,30 +607,44 @@ class SubFetcher(
         url: String,
         onLog: (String, LogLevel) -> Unit,
     ): List<String> = withContext(Dispatchers.IO) {
-        if (!isSafePublicHttpUrl(url)) {
-            onLog("Blocked private or non-HTTP URL: $url", LogLevel.WARN)
+        if (isBlockedSubscriptionUrl(url)) {
+            onLog("Blocked private/local subscription URL: ${redactUrlForLog(url)}", LogLevel.WARN)
             return@withContext emptyList()
         }
         try {
             val req = Request.Builder()
                 .url(url)
-                .header("User-Agent", "ArminNg/1.3.3")
+                .header("User-Agent", "v2rayNG/1.9")
                 .build()
-            val resp = executeCancellable(req) ?: run {
-                onLog("Timeout/network error: $url", LogLevel.WARN)
+            val resp = executeWithRedirects(req) ?: run {
+                onLog("Timeout/network error: ${redactUrlForLog(url)}", LogLevel.WARN)
                 return@withContext emptyList()
             }
             resp.use {
                 if (!it.isSuccessful) {
-                    onLog("HTTP ${it.code} fetching $url", LogLevel.WARN)
+                    onLog("HTTP ${it.code} fetching ${redactUrlForLog(url)}", LogLevel.WARN)
                     return@withContext emptyList()
                 }
                 val content = readBodyCapped(it)
                 if (content.isBlank()) return@withContext emptyList()
-                SubParser.extractConfigLines(content)
+                val extracted = SubParser.extractConfigLinesDetailed(content)
+                if (extracted.truncated || extracted.lines.size >= SubParser.MAX_EXTRACTED_CONFIGS) {
+                    onLog(
+                        "Config list capped at ${SubParser.MAX_EXTRACTED_CONFIGS} " +
+                            "from ${redactUrlForLog(url)}",
+                        LogLevel.WARN,
+                    )
+                }
+                extracted.lines
             }
-        } catch (e: Exception) {
-            onLog("Fetch failed ($url): ${e.message ?: e.javaClass.simpleName}", LogLevel.WARN)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            onLog(
+                "Fetch failed (${redactUrlForLog(url)}): " +
+                    redactUrlsInText(e.message ?: e.javaClass.simpleName),
+                LogLevel.WARN,
+            )
             emptyList()
         }
     }
@@ -576,3 +702,4 @@ fun parseProfileTitleFromBody(body: String): String? {
     }
     return null
 }
+
