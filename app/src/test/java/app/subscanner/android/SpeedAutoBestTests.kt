@@ -51,11 +51,16 @@ class SpeedAutoBestTests {
     }
 
     @Test
-    fun extraRoundOnlyAfterFastCompletedRound() {
-        assertTrue(SpeedTest.shouldRunExtraRound(elapsedMs = 1_000L, completed = true))
-        assertFalse(SpeedTest.shouldRunExtraRound(elapsedMs = 3_000L, completed = true))
-        assertFalse(SpeedTest.shouldRunExtraRound(elapsedMs = 1_000L, completed = false))
-        assertFalse(SpeedTest.shouldRunExtraRound(elapsedMs = 0L, completed = true))
+    fun speedTestStaysWithinOneMegabyteBudget() {
+        // Armin (1.2.2): whole test (warm-up + download + upload) ≤ 1 MB.
+        assertEquals(1_000_000L, SpeedTest.TOTAL_BUDGET_BYTES)
+        assertTrue(SpeedTest.plannedTotalBytes() <= SpeedTest.TOTAL_BUDGET_BYTES)
+        assertEquals(
+            SpeedTest.WARMUP_BYTES +
+                SpeedTest.DOWNLOAD_STREAMS * SpeedTest.DOWNLOAD_STREAM_BYTES +
+                SpeedTest.UPLOAD_STREAMS * SpeedTest.UPLOAD_STREAM_BYTES,
+            SpeedTest.plannedTotalBytes(),
+        )
     }
 
     @Test

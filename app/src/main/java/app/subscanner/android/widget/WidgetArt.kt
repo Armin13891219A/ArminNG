@@ -26,6 +26,26 @@ import kotlin.math.sin
  */
 object WidgetArt {
 
+    // Bitmap/typeface caches: a Glance update renders three responsive
+    // sizes, and re-drawing identical art + reloading the font each time
+    // made renders slow enough to lag seconds behind the app (1.2.1).
+    private val bitmapCache = object : LinkedHashMap<String, Bitmap>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Bitmap>): Boolean =
+            size > 48
+    }
+    private val typefaceCache = HashMap<Int, android.graphics.Typeface?>()
+
+    private fun cached(key: String, make: () -> Bitmap): Bitmap =
+        synchronized(bitmapCache) { bitmapCache.getOrPut(key, make) }
+
+    private fun typeface(context: Context, resId: Int): android.graphics.Typeface? =
+        synchronized(typefaceCache) {
+            if (resId !in typefaceCache) {
+                typefaceCache[resId] = ResourcesCompat.getFont(context, resId)
+            }
+            typefaceCache[resId]
+        }
+
     data class Palette(
         val surface: Int,
         val onSurface: Int,
@@ -124,7 +144,12 @@ object WidgetArt {
     }
 
     /** Hero badge: expressive polygon in the state color with a power glyph. */
-    fun heroBitmap(palette: Palette, status: VpnStatus, sizePx: Int = 216): Bitmap {
+    fun heroBitmap(palette: Palette, status: VpnStatus, sizePx: Int = 216): Bitmap =
+        cached("hero|$status|$sizePx|${palette.surface}|${stateColor(palette, status)}") {
+            drawHero(palette, status, sizePx)
+        }
+
+    private fun drawHero(palette: Palette, status: VpnStatus, sizePx: Int): Bitmap {
         val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
         val color = stateColor(palette, status)
@@ -164,12 +189,17 @@ object WidgetArt {
         sizeSp: Float,
         bold: Boolean = false,
     ): Pair<Bitmap, Pair<Float, Float>> {
+        val density0 = context.resources.displayMetrics.density
+        val cacheKey = "text|$text|$color|$sizeSp|$bold|$density0"
+        synchronized(bitmapCache) { bitmapCache[cacheKey] }?.let { bmp ->
+            return bmp to (bmp.width / (density0 * 3f) to bmp.height / (density0 * 3f))
+        }
         val scale = 3f
         val density = context.resources.displayMetrics.density
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             this.color = color
             textSize = sizeSp * density * scale
-            typeface = ResourcesCompat.getFont(
+            typeface = typeface(
                 context,
                 if (bold) R.font.vazirmatn_bold else R.font.vazirmatn_medium,
             )
@@ -187,6 +217,7 @@ object WidgetArt {
         val heightPx = layout.height.coerceAtLeast(1)
         val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         layout.draw(Canvas(bmp))
+        synchronized(bitmapCache) { bitmapCache[cacheKey] = bmp }
         return bmp to (widthPx / (density * scale) to heightPx / (density * scale))
     }
 
@@ -197,6 +228,17 @@ object WidgetArt {
         pingMs: Int,
         widthPx: Int = 480,
         heightPx: Int = 36,
+    ): Bitmap = cached(
+        "wave|$status|${waveFraction(status, pingMs)}|$widthPx|$heightPx|" +
+            "${palette.muted}|${stateColor(palette, status)}",
+    ) { drawWave(palette, status, pingMs, widthPx, heightPx) }
+
+    private fun drawWave(
+        palette: Palette,
+        status: VpnStatus,
+        pingMs: Int,
+        widthPx: Int,
+        heightPx: Int,
     ): Bitmap {
         val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)

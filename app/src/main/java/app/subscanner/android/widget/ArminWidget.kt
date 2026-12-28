@@ -82,22 +82,53 @@ class ArminWidget : GlanceAppWidget() {
     }
 
     companion object {
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+        // Off the main thread: provideGlance renders bitmaps for three
+        // responsive sizes, and doing that on Main queued up behind UI work.
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
-        @Volatile
+        private val lock = Any()
         private var lastKey: String = ""
+        private var updating = false
+        private var pending = false
 
-        /** Refresh all widget instances; cheap no-op when nothing visible changed. */
+        /**
+         * Refresh all widget instances, latest-wins coalesced.
+         *
+         * 1.2.1 bug (Armin): every transition launched its own updateAll,
+         * and each render (3 responsive sizes × bitmap art) took long
+         * enough that renders queued serially — the widget showed stale
+         * intermediate states seconds after the app had moved on. Now at
+         * most one render is in flight; transitions during a render only
+         * set [pending], and the loop re-renders once with the freshest
+         * state (provideGlance re-reads VpnManager.state at render time),
+         * so lag is bounded by a single render, never a queue.
+         */
         fun refresh(context: Context) {
             val vpn = VpnManager.state.value
             val auto = AutoBestManager.state.value
             val key = "${vpn.status}|${vpn.activeNode?.countryCode}|${vpn.pingMs}|${auto.phase}|${isFa(context)}"
-            if (key == lastKey) return
-            lastKey = key
             val appCtx = context.applicationContext
+            synchronized(lock) {
+                if (key == lastKey && !pending) return
+                lastKey = key
+                if (updating) {
+                    pending = true
+                    return
+                }
+                updating = true
+            }
             scope.launch {
-                runCatching { ArminWidget().updateAll(appCtx) }
-                    .onFailure { lastKey = "" } // allow retry on next transition
+                while (true) {
+                    val result = runCatching { ArminWidget().updateAll(appCtx) }
+                    synchronized(lock) {
+                        if (result.isFailure) lastKey = "" // allow retry
+                        if (!pending) {
+                            updating = false
+                            return@launch
+                        }
+                        pending = false
+                    }
+                }
             }
         }
 

@@ -77,14 +77,27 @@ object SpeedTest {
         "t2.speed.cloudflare.com",
     )
 
-    private const val WARMUP_BYTES = 100_000L
-    private const val DOWNLOAD_STREAM_BYTES = 2_000_000L
-    private const val DOWNLOAD_EXTRA_STREAM_BYTES = 4_000_000L
-    private const val UPLOAD_STREAM_BYTES = 1_000_000L
-    private const val UPLOAD_EXTRA_STREAM_BYTES = 2_000_000L
+    /**
+     * Hard data budget (Armin, 1.2.2): the whole test — warm-up plus
+     * download plus upload body bytes — must stay within 1 MB so it does
+     * not eat the user's data plan. Planned body bytes are 925_000,
+     * leaving headroom for TLS/HTTP overhead inside the same 1 MB.
+     * No extra rounds: a fast link simply finishes sooner.
+     */
+    const val TOTAL_BUDGET_BYTES = 1_000_000L
+    const val WARMUP_BYTES = 25_000L
+    const val DOWNLOAD_STREAMS = 2
+    const val DOWNLOAD_STREAM_BYTES = 225_000L
+    const val UPLOAD_STREAMS = 2
+    const val UPLOAD_STREAM_BYTES = 225_000L
+
+    /** Total body bytes a full run can move; must never exceed the budget. */
+    fun plannedTotalBytes(): Long = WARMUP_BYTES +
+        DOWNLOAD_STREAMS * DOWNLOAD_STREAM_BYTES +
+        UPLOAD_STREAMS * UPLOAD_STREAM_BYTES
+
     private const val ROUND_DEADLINE_MS = 12_000L
-    private const val EXTRA_ROUND_THRESHOLD_MS = 2_500L
-    private const val MIN_MEASURED_BYTES = 100_000L
+    private const val MIN_MEASURED_BYTES = 50_000L
     private const val BUFFER_SIZE = 64 * 1024
 
     private val sslFactory: SSLSocketFactory =
@@ -133,10 +146,6 @@ object SpeedTest {
         return mbps(bytes, windowNs)
     }
 
-    /** A second, larger round is only spent when the first was fast. */
-    fun shouldRunExtraRound(elapsedMs: Long, completed: Boolean): Boolean =
-        completed && elapsedMs in 1 until EXTRA_ROUND_THRESHOLD_MS
-
     fun formatMbps(value: Double): String = when {
         value <= 0.0 || value.isNaN() || value.isInfinite() -> "—"
         value < 10.0 -> String.format(Locale.US, "%.1f", value)
@@ -172,17 +181,10 @@ object SpeedTest {
 
         val downloadRounds = ArrayList<List<SpeedStreamSample>>()
         val firstDownload = downloadRound(
-            socksPort, username, password, STREAM_HOSTS,
+            socksPort, username, password, STREAM_HOSTS.take(DOWNLOAD_STREAMS),
             DOWNLOAD_STREAM_BYTES, ROUND_DEADLINE_MS, onProgressBytes,
         )
         downloadRounds += firstDownload.samples
-        if (shouldRunExtraRound(firstDownload.elapsedMs, firstDownload.completed)) {
-            val extra = downloadRound(
-                socksPort, username, password, STREAM_HOSTS,
-                DOWNLOAD_EXTRA_STREAM_BYTES, ROUND_DEADLINE_MS, onProgressBytes,
-            )
-            downloadRounds += extra.samples
-        }
         val downloadBytes = downloadRounds.sumOf { aggregateBytes(it) }
         val downloadMbps = aggregateRoundsMbps(downloadRounds)
         if (downloadBytes < MIN_MEASURED_BYTES || downloadMbps <= 0.0) {
@@ -192,17 +194,10 @@ object SpeedTest {
         onPhase(SpeedTestPhase.UPLOADING)
         val uploadRounds = ArrayList<List<SpeedStreamSample>>()
         val firstUpload = uploadRound(
-            socksPort, username, password, STREAM_HOSTS.take(2),
+            socksPort, username, password, STREAM_HOSTS.take(UPLOAD_STREAMS),
             UPLOAD_STREAM_BYTES, ROUND_DEADLINE_MS, onProgressBytes,
         )
         uploadRounds += firstUpload.samples
-        if (shouldRunExtraRound(firstUpload.elapsedMs, firstUpload.completed)) {
-            val extra = uploadRound(
-                socksPort, username, password, STREAM_HOSTS.take(2),
-                UPLOAD_EXTRA_STREAM_BYTES, ROUND_DEADLINE_MS, onProgressBytes,
-            )
-            uploadRounds += extra.samples
-        }
         val uploadBytes = uploadRounds.sumOf { aggregateBytes(it) }
         val uploadMbps = aggregateRoundsMbps(uploadRounds)
         if (uploadBytes < MIN_MEASURED_BYTES || uploadMbps <= 0.0) {
