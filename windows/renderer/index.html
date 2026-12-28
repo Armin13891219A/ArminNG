@@ -164,6 +164,13 @@
       padding: 0 12px 0 6px;
     }
 
+    .titlebar-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
     .titlebar-brand {
       display: flex;
       align-items: center;
@@ -180,6 +187,46 @@
       border-radius: 5px;
       overflow: hidden;
       flex-shrink: 0;
+    }
+
+    /* Top-left desktop quick buttons (hidden in narrow mode <900px) */
+    .wide-top-actions {
+      display: none;
+      align-items: center;
+      gap: 4px;
+      -webkit-app-region: no-drag;
+    }
+
+    .wide-top-sep {
+      width: 1px;
+      height: 14px;
+      background: var(--hairline-strong);
+      margin: 0 4px;
+    }
+
+    .wide-top-btn {
+      width: 30px;
+      height: 26px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--ink-secondary);
+      transition: background-color 0.18s ease, color 0.18s ease, transform 0.16s var(--ease-spring);
+    }
+
+    .wide-top-btn:hover {
+      background: var(--surface-elevated);
+      color: var(--ink-primary);
+    }
+
+    .wide-top-btn:active {
+      transform: scale(0.92);
+    }
+
+    .wide-top-btn.active {
+      background: var(--active-nav-bg);
+      color: var(--active-nav-ink);
     }
 
     .titlebar-controls {
@@ -208,6 +255,40 @@
     .win-btn.close:hover {
       background: #E11D48;
       color: #FFFFFF;
+    }
+
+    /* Overlay back button (hidden in narrow mode <900px) */
+    .overlay-back-btn {
+      display: none;
+      height: 36px;
+      padding: 0 13px 0 10px;
+      border-radius: var(--radius-pill);
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      color: var(--ink-primary);
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      flex-shrink: 0;
+      transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s var(--ease-spring);
+    }
+
+    html[dir="rtl"] .overlay-back-btn {
+      padding: 0 10px 0 13px;
+    }
+
+    html[dir="rtl"] .overlay-back-btn svg {
+      transform: rotate(180deg);
+    }
+
+    .overlay-back-btn:hover {
+      background: var(--surface-hover);
+      border-color: var(--hairline-strong);
+    }
+
+    .overlay-back-btn:active {
+      transform: scale(0.96);
     }
 
     /* ========================================================================
@@ -646,6 +727,7 @@
       align-items: center;
       justify-content: center;
       gap: 8px;
+      flex-wrap: wrap;
     }
 
     .engine-chip {
@@ -958,6 +1040,7 @@
       display: flex;
       align-items: center;
       gap: 7px;
+      flex-shrink: 0;
     }
 
     .scan-progress-wrap {
@@ -1017,6 +1100,7 @@
 
     .search-box input {
       flex: 1;
+      min-width: 0;
       font-size: 13.5px;
       color: var(--ink-primary);
     }
@@ -1141,6 +1225,7 @@
       padding-bottom: 6px;
       margin-bottom: 10px;
       scrollbar-width: none;
+      max-width: 100%;
     }
 
     .pinned-row::-webkit-scrollbar { display: none; }
@@ -1338,6 +1423,13 @@
       margin-bottom: 12px;
     }
 
+    .header-title-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
     .logs-actions {
       display: flex;
       align-items: center;
@@ -1408,6 +1500,10 @@
        8. SCREEN 4: SETTINGS (EXACT OBSIDIAN & PAPER + EMERALD PARITY)
        ======================================================================== */
     .settings-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
       margin-bottom: 14px;
     }
 
@@ -1922,12 +2018,337 @@
       opacity: 1;
       transform: translateX(-50%) translateY(0);
     }
-  
-    /* Responsive desktop: keep content column centered on wide windows */
-    @media (min-width: 720px) {
-      .screen { padding-left: max(18px, calc((100% - 600px) / 2)); padding-right: max(18px, calc((100% - 600px) / 2)); }
-      .bottom-nav-wrap { left: 50%; right: auto; width: min(600px, calc(100% - 28px)); transform: translateX(-50%); }
-      [dir="rtl"] .bottom-nav-wrap { transform: translateX(50%); }
+
+    /* Medium narrow window (720px–899px): keep narrow mobile layout centered */
+    @media (min-width: 720px) and (max-width: 899px) {
+      .screen {
+        padding-left: max(18px, calc((100% - 600px) / 2));
+        padding-right: max(18px, calc((100% - 600px) / 2));
+      }
+      .bottom-nav-wrap {
+        left: 50%;
+        right: auto;
+        width: min(600px, calc(100% - 28px));
+        transform: translateX(-50%);
+      }
+      [dir="rtl"] .bottom-nav-wrap {
+        transform: translateX(50%);
+      }
+    }
+
+    /* ========================================================================
+       11. WIDE DESKTOP SPLIT-PANE LAYOUT (>= 900px)
+       Left half: Home (always visible) | Right half: Configs (always visible)
+       Top-left: Minimal Logs & Settings buttons opening full slide-over panels
+       ======================================================================== */
+    @media (min-width: 900px) {
+      .titlebar {
+        height: 42px;
+        padding: 0 10px 0 16px;
+        border-bottom: 1px solid var(--hairline);
+      }
+
+      html[dir="rtl"] .titlebar {
+        padding: 0 16px 0 10px;
+      }
+
+      .wide-top-actions {
+        display: flex;
+      }
+
+      /* 1. Completely hide bottom navigation bar in wide mode */
+      .bottom-nav-wrap {
+        display: none !important;
+      }
+
+      /* 2. Full-bleed two-half split viewport */
+      .viewport {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        grid-template-rows: minmax(0, 1fr);
+        width: 100%;
+        height: 100%;
+        position: relative;
+        overflow: hidden;
+      }
+
+      /* Both Home (left) and Configs (right) always visible, full height, independently scrollable */
+      #screenHome,
+      #screenConfigs {
+        position: relative;
+        inset: auto;
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+        min-height: 0;
+        opacity: 1 !important;
+        transform: none !important;
+        pointer-events: auto !important;
+        overflow-y: auto;
+        overflow-x: hidden;
+      }
+
+      #screenHome {
+        grid-column: 1;
+        grid-row: 1;
+        display: flex;
+        flex-direction: column;
+        padding: 22px 30px 28px;
+        border-inline-end: 1px solid var(--hairline);
+      }
+
+      #screenConfigs {
+        grid-column: 2;
+        grid-row: 1;
+        padding: 22px 30px 28px;
+      }
+
+      /* Hide redundant VPN/Scanner toggle pill on Home when Configs is live right next to it */
+      #homeModeSeg {
+        display: none;
+      }
+
+      /* Balance Home top bar and center hero smoothly within full column height */
+      #screenHome .home-top-row {
+        justify-content: space-between;
+        margin-top: 0;
+      }
+
+      #screenHome .home-engine-row {
+        margin-top: 12px;
+        justify-content: flex-start;
+      }
+
+      #screenHome .home-meta-line {
+        text-align: start;
+        margin-top: 10px;
+        padding-inline-start: 4px;
+      }
+
+      #screenHome .hero-zone {
+        margin: auto 0 6px;
+        padding-top: 14px;
+      }
+
+      #screenHome .hero-btn {
+        width: 244px;
+        height: 244px;
+      }
+
+      #screenHome .hero-svg {
+        width: 240px;
+        height: 240px;
+      }
+
+      #screenHome .hero-power-icon {
+        width: 48px;
+        height: 48px;
+      }
+
+      #screenHome .hero-power-icon svg {
+        width: 46px;
+        height: 46px;
+      }
+
+      #screenHome .hero-title {
+        font-size: 25px;
+      }
+
+      #screenHome .hero-subtitle {
+        font-size: 13.5px;
+      }
+
+      #screenHome .hero-labels {
+        margin-bottom: auto;
+        padding-bottom: 18px;
+      }
+
+      #screenHome .server-card,
+      #screenHome .scanner-summary-card {
+        padding: 16px 18px;
+      }
+
+      #screenConfigs .configs-header {
+        margin-bottom: 16px;
+      }
+
+      #screenConfigs .search-box {
+        height: 46px;
+        margin-bottom: 16px;
+      }
+
+      #screenConfigs .source-list {
+        gap: 10px;
+        margin-bottom: 8px;
+      }
+
+      #screenConfigs .pinned-card {
+        width: 158px;
+        padding: 14px 15px;
+      }
+
+      #screenConfigs .country-list {
+        gap: 10px;
+      }
+
+      /* 3. Settings & Logs as full-window slide-over overlay panels from the left (RTL: right) */
+      #screenLogs,
+      #screenSettings {
+        position: absolute;
+        inset: 0;
+        z-index: 45;
+        background: var(--canvas);
+        padding: 24px 36px 32px;
+        opacity: 0;
+        transform: translateX(-32px);
+        pointer-events: none;
+        transition: opacity 0.24s var(--ease-spring), transform 0.3s var(--ease-spring);
+      }
+
+      html[dir="rtl"] #screenLogs,
+      html[dir="rtl"] #screenSettings {
+        transform: translateX(32px);
+      }
+
+      #screenLogs.overlay-open,
+      #screenSettings.overlay-open {
+        opacity: 1;
+        transform: translateX(0);
+        pointer-events: auto;
+      }
+
+      .overlay-back-btn {
+        display: inline-flex;
+      }
+
+      /* Full-height, full-width Logs console inside Logs overlay */
+      #screenLogs {
+        display: flex;
+        flex-direction: column;
+        overflow: hidden;
+      }
+
+      #screenLogs .logs-header {
+        margin-bottom: 16px;
+        flex-shrink: 0;
+      }
+
+      #screenLogs .logs-filter-seg {
+        max-width: 420px;
+        margin-bottom: 16px;
+        flex-shrink: 0;
+      }
+
+      #screenLogs .logs-console {
+        flex: 1;
+        height: auto;
+        min-height: 0;
+        padding: 16px 18px;
+        font-size: 12.5px;
+      }
+
+      /* Spacious full-width 2-column grid inside Settings overlay */
+      #screenSettings .settings-header {
+        margin-bottom: 18px;
+      }
+
+      #screenSettings .settings-tabs {
+        max-width: 460px;
+        margin-bottom: 22px;
+      }
+
+      .settings-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 22px;
+        align-items: start;
+      }
+
+      .settings-col > .section-title-sm:first-child {
+        margin-top: 0;
+      }
+
+      .settings-card {
+        padding: 20px 20px;
+      }
+
+      .scanner-wide-grid {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        gap: 24px;
+        align-items: start;
+      }
+
+      /* Modals become centered expressive desktop dialogs */
+      .modal-overlay {
+        inset: 42px 0 0 0;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+      }
+
+      .sheet {
+        width: min(520px, 100%);
+        max-height: 82%;
+        border: 1px solid var(--hairline-strong);
+        border-radius: 30px;
+        padding: 22px 24px 24px;
+        transform: translateY(16px) scale(0.97);
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55);
+      }
+
+      .modal-overlay.open .sheet {
+        transform: translateY(0) scale(1);
+      }
+
+      .sheet-handle {
+        display: none;
+      }
+
+      .toast {
+        top: 54px;
+      }
+    }
+
+    /* Extra spacious desktop scaling (>= 1320px, e.g., 1500x900) */
+    @media (min-width: 1320px) {
+      #screenHome {
+        padding: 28px 48px 34px;
+      }
+
+      #screenConfigs {
+        padding: 28px 44px 34px;
+      }
+
+      #screenHome .hero-btn {
+        width: 268px;
+        height: 268px;
+      }
+
+      #screenHome .hero-svg {
+        width: 264px;
+        height: 264px;
+      }
+
+      #screenLogs,
+      #screenSettings {
+        padding: 28px 52px 36px;
+      }
+
+      .settings-grid {
+        gap: 28px;
+      }
+    }
+
+    /* Subtle pulse highlight when clicking Home cards in wide mode */
+    @keyframes panePulse {
+      0% { box-shadow: inset 0 0 0 0 transparent; }
+      35% { box-shadow: inset 0 0 0 2px var(--accent); }
+      100% { box-shadow: inset 0 0 0 0 transparent; }
+    }
+
+    #screenConfigs.pane-pulse {
+      animation: panePulse 0.65s ease;
     }
   </style>
 </head>
@@ -1935,20 +2356,40 @@
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
     <header class="titlebar">
-      <div class="titlebar-brand">
-        <div class="titlebar-icon">
-          <svg viewBox="0 0 100 100" width="18" height="18" xmlns="http://www.w3.org/2000/svg">
-            <rect width="100" height="100" rx="22" fill="#0B0C0E" />
-            <rect x="46.2" y="10" width="7.6" height="15" rx="1.2" fill="#F5C518" />
-            <rect x="46.2" y="75" width="7.6" height="15" rx="1.2" fill="#F5C518" />
-            <rect x="10" y="46.2" width="15" height="7.6" rx="1.2" fill="#F5C518" />
-            <rect x="75" y="46.2" width="15" height="7.6" rx="1.2" fill="#F5C518" />
-            <circle cx="50" cy="50" r="21.5" fill="none" stroke="#F4F1E8" stroke-width="6.8" />
-            <circle cx="50" cy="50" r="8.2" fill="#F4F1E8" />
-          </svg>
+      <div class="titlebar-left">
+        <div class="titlebar-brand">
+          <div class="titlebar-icon">
+            <svg viewBox="0 0 100 100" width="18" height="18" xmlns="http://www.w3.org/2000/svg">
+              <rect width="100" height="100" rx="22" fill="#0B0C0E" />
+              <rect x="46.2" y="10" width="7.6" height="15" rx="1.2" fill="#F5C518" />
+              <rect x="46.2" y="75" width="7.6" height="15" rx="1.2" fill="#F5C518" />
+              <rect x="10" y="46.2" width="15" height="7.6" rx="1.2" fill="#F5C518" />
+              <rect x="75" y="46.2" width="15" height="7.6" rx="1.2" fill="#F5C518" />
+              <circle cx="50" cy="50" r="21.5" fill="none" stroke="#F4F1E8" stroke-width="6.8" />
+              <circle cx="50" cy="50" r="8.2" fill="#F4F1E8" />
+            </svg>
+          </div>
+          <span>ArminNg</span>
         </div>
-        <span>ArminNg</span>
+
+        <!-- Wide-mode (>=900px) minimal top-left Logs & Settings triggers -->
+        <div class="wide-top-actions" aria-label="Panels">
+          <span class="wide-top-sep"></span>
+          <button class="wide-top-btn" id="btnWideLogs" title="Logs (Ctrl+3)" aria-label="Logs">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" />
+              <path d="M8 10l2.8 2.4L8 14.8M12.8 14.8h3.4" />
+            </svg>
+          </button>
+          <button class="wide-top-btn" id="btnWideSettings" title="Settings (Ctrl+4)" aria-label="Settings">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3.2" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
+        </div>
       </div>
+
       <div class="titlebar-controls">
         <button class="win-btn" id="btnWinMin" title="Minimize" aria-label="Minimize">
           <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
@@ -1964,7 +2405,7 @@
 
     <main class="viewport">
       <!-- ====================================================================
-           SCREEN 1: HOME
+           SCREEN 1: HOME (Left half in wide mode)
            ==================================================================== -->
       <section class="screen active" id="screenHome">
         <div class="home-top-row">
@@ -2072,7 +2513,7 @@
       </section>
 
       <!-- ====================================================================
-           SCREEN 2: CONFIGS
+           SCREEN 2: CONFIGS (Right half in wide mode)
            ==================================================================== -->
       <section class="screen" id="screenConfigs">
         <div class="configs-header">
@@ -2130,11 +2571,17 @@
       </section>
 
       <!-- ====================================================================
-           SCREEN 3: LOGS
+           SCREEN 3: LOGS (Full slide-over overlay in wide mode)
            ==================================================================== -->
       <section class="screen" id="screenLogs">
         <div class="logs-header">
-          <h1 class="page-title" data-i18n="logs">Logs</h1>
+          <div class="header-title-group">
+            <button class="overlay-back-btn" id="btnLogsBack" aria-label="Close Logs">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              <span data-i18n="back">Back</span>
+            </button>
+            <h1 class="page-title" data-i18n="logs">Logs</h1>
+          </div>
           <div class="logs-actions">
             <button class="accent-pill-btn" id="btnCopyLogs">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
@@ -2157,11 +2604,17 @@
       </section>
 
       <!-- ====================================================================
-           SCREEN 4: SETTINGS
+           SCREEN 4: SETTINGS (Full slide-over overlay in wide mode)
            ==================================================================== -->
       <section class="screen" id="screenSettings">
         <div class="settings-header">
-          <h1 class="page-title" data-i18n="settings">Settings</h1>
+          <div class="header-title-group">
+            <button class="overlay-back-btn" id="btnSettingsBack" aria-label="Close Settings">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              <span data-i18n="back">Back</span>
+            </button>
+            <h1 class="page-title" data-i18n="settings">Settings</h1>
+          </div>
         </div>
 
         <div class="capsule-seg settings-tabs" id="settingsTabs">
@@ -2173,138 +2626,150 @@
 
         <!-- TAB 1: GENERAL -->
         <div class="settings-pane active" id="stabGeneral">
-          <div class="section-title-sm" style="margin-top:0" data-i18n="appearance">Appearance</div>
-          <div class="m3-card settings-card">
-            <div class="setting-label-row">
-              <span class="setting-label" data-i18n="theme">Theme</span>
-            </div>
-            <div class="capsule-seg theme-seg" id="themeSeg">
-              <div class="capsule-seg-pill" id="themeSegPill" style="width: calc((100% - 8px) / 3);"></div>
-              <button class="capsule-seg-btn" data-theme="obsidian" data-i18n="obsidian">Obsidian</button>
-              <button class="capsule-seg-btn" data-theme="paper" data-i18n="paper">Paper</button>
-              <button class="capsule-seg-btn" data-theme="system" data-i18n="system">System</button>
-            </div>
+          <div class="settings-grid">
+            <div class="settings-col">
+              <div class="section-title-sm" style="margin-top:0" data-i18n="appearance">Appearance</div>
+              <div class="m3-card settings-card">
+                <div class="setting-label-row">
+                  <span class="setting-label" data-i18n="theme">Theme</span>
+                </div>
+                <div class="capsule-seg theme-seg" id="themeSeg">
+                  <div class="capsule-seg-pill" id="themeSegPill" style="width: calc((100% - 8px) / 3);"></div>
+                  <button class="capsule-seg-btn" data-theme="obsidian" data-i18n="obsidian">Obsidian</button>
+                  <button class="capsule-seg-btn" data-theme="paper" data-i18n="paper">Paper</button>
+                  <button class="capsule-seg-btn" data-theme="system" data-i18n="system">System</button>
+                </div>
 
-            <div class="setting-label-row">
-              <span class="setting-label" data-i18n="accentColor">Accent color</span>
-              <span class="setting-accent-value" id="accentLabelValue">Material You</span>
-            </div>
-            <div class="accent-row" id="accentRow"></div>
+                <div class="setting-label-row">
+                  <span class="setting-label" data-i18n="accentColor">Accent color</span>
+                  <span class="setting-accent-value" id="accentLabelValue">Material You</span>
+                </div>
+                <div class="accent-row" id="accentRow"></div>
 
-            <div class="setting-label-row">
-              <span class="setting-label" data-i18n="language">Language</span>
-            </div>
-            <div class="capsule-seg" id="langSeg">
-              <div class="capsule-seg-pill" id="langSegPill" style="width: calc(50% - 4px);"></div>
-              <button class="capsule-seg-btn fa-font" data-lang="fa">فارسی</button>
-              <button class="capsule-seg-btn" data-lang="en">English</button>
-            </div>
-          </div>
-
-          <div class="section-title-sm" data-i18n="desktopAndTray">Desktop &amp; Tray</div>
-          <div class="m3-card settings-card">
-            <div class="setting-row" style="padding-top:0">
-              <div>
-                <div class="setting-row-title" data-i18n="minimizeToTray">Minimize to tray on close</div>
-                <div class="setting-row-desc" data-i18n="minimizeToTrayDesc">Keep ArminNg running in the Windows notification area</div>
+                <div class="setting-label-row">
+                  <span class="setting-label" data-i18n="language">Language</span>
+                </div>
+                <div class="capsule-seg" id="langSeg">
+                  <div class="capsule-seg-pill" id="langSegPill" style="width: calc(50% - 4px);"></div>
+                  <button class="capsule-seg-btn fa-font" data-lang="fa">فارسی</button>
+                  <button class="capsule-seg-btn" data-lang="en">English</button>
+                </div>
               </div>
-              <button class="m3-switch" id="swMinimizeToTray" role="switch" aria-checked="true"></button>
-            </div>
-            <div class="setting-row" style="padding-bottom:0">
-              <div>
-                <div class="setting-row-title" data-i18n="dataFolder">App data &amp; Xray folder</div>
-                <div class="setting-row-desc" data-i18n="dataFolderDesc">Open userData directory in Windows Explorer</div>
-              </div>
-              <button class="tonal-btn" id="btnOpenDataDir" style="height:34px;padding:0 12px;font-size:12px" data-i18n="open">Open</button>
-            </div>
-          </div>
 
-          <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
-          <div class="m3-card settings-card">
-            <div class="updates-title" id="updatesInstalledTitle">Installed: v1.0.0</div>
-            <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg builds.</div>
-            <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 4v12" />
-                <path d="M7 11l5 5 5-5" />
-                <path d="M5 20h14" />
-              </svg>
-              <span data-i18n="checkForUpdate">Check for update</span>
-            </button>
-            <div class="update-status" id="updateStatusText"></div>
-            <button class="update-install-btn" id="btnOpenRelease" data-i18n="downloadUpdate">Download new version</button>
-          </div>
-
-          <div class="section-title-sm" data-i18n="about">About</div>
-          <div class="m3-card settings-card">
-            <div class="setting-row" style="padding-top:0">
-              <div>
-                <div class="setting-row-title">ArminNg for Windows</div>
-                <div class="setting-row-desc mono" id="aboutRuntimeInfo">v1.0.0 · Xray-core</div>
+              <div class="section-title-sm" data-i18n="desktopAndTray">Desktop &amp; Tray</div>
+              <div class="m3-card settings-card">
+                <div class="setting-row" style="padding-top:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="minimizeToTray">Minimize to tray on close</div>
+                    <div class="setting-row-desc" data-i18n="minimizeToTrayDesc">Keep ArminNg running in the Windows notification area</div>
+                  </div>
+                  <button class="m3-switch" id="swMinimizeToTray" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="setting-row" style="padding-bottom:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="dataFolder">App data &amp; Xray folder</div>
+                    <div class="setting-row-desc" data-i18n="dataFolderDesc">Open userData directory in Windows Explorer</div>
+                  </div>
+                  <button class="tonal-btn" id="btnOpenDataDir" style="height:34px;padding:0 12px;font-size:12px" data-i18n="open">Open</button>
+                </div>
               </div>
-              <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
             </div>
-            <div class="setting-row" style="padding-bottom:0">
-              <div>
-                <div class="setting-row-title" data-i18n="xrayCore">Xray-core binary</div>
-                <div class="setting-row-desc" id="xrayBinaryStatus">Checking...</div>
+
+            <div class="settings-col">
+              <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
+              <div class="m3-card settings-card">
+                <div class="updates-title" id="updatesInstalledTitle">Installed: v1.0.0</div>
+                <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg builds.</div>
+                <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 4v12" />
+                    <path d="M7 11l5 5 5-5" />
+                    <path d="M5 20h14" />
+                  </svg>
+                  <span data-i18n="checkForUpdate">Check for update</span>
+                </button>
+                <div class="update-status" id="updateStatusText"></div>
+                <button class="update-install-btn" id="btnOpenRelease" data-i18n="downloadUpdate">Download new version</button>
               </div>
-              <button class="tonal-btn" id="btnInstallXray" style="height:34px;padding:0 12px;font-size:12px" data-i18n="installUpdate">Update</button>
+
+              <div class="section-title-sm" data-i18n="about">About</div>
+              <div class="m3-card settings-card">
+                <div class="setting-row" style="padding-top:0">
+                  <div>
+                    <div class="setting-row-title">ArminNg for Windows</div>
+                    <div class="setting-row-desc mono" id="aboutRuntimeInfo">v1.0.0 · Xray-core</div>
+                  </div>
+                  <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
+                </div>
+                <div class="setting-row" style="padding-bottom:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="xrayCore">Xray-core binary</div>
+                    <div class="setting-row-desc" id="xrayBinaryStatus">Checking...</div>
+                  </div>
+                  <button class="tonal-btn" id="btnInstallXray" style="height:34px;padding:0 12px;font-size:12px" data-i18n="installUpdate">Update</button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
 
         <!-- TAB 2: VPN -->
         <div class="settings-pane" id="stabVpn">
-          <div class="section-title-sm" style="margin-top:0" data-i18n="windowsSystemProxy">Windows System Proxy</div>
-          <div class="m3-card settings-card">
-            <div class="setting-row" style="padding-top:0">
-              <div>
-                <div class="setting-row-title" data-i18n="enableSystemProxy">Set Windows system proxy</div>
-                <div class="setting-row-desc" data-i18n="enableSystemProxyDesc">Routes Windows apps via 127.0.0.1:10809 on connect and restores on exit</div>
+          <div class="settings-grid">
+            <div class="settings-col">
+              <div class="section-title-sm" style="margin-top:0" data-i18n="windowsSystemProxy">Windows System Proxy</div>
+              <div class="m3-card settings-card">
+                <div class="setting-row" style="padding-top:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="enableSystemProxy">Set Windows system proxy</div>
+                    <div class="setting-row-desc" data-i18n="enableSystemProxyDesc">Routes Windows apps via 127.0.0.1:10809 on connect and restores on exit</div>
+                  </div>
+                  <button class="m3-switch" id="swSystemProxy" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="setting-row" style="padding-bottom:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="restoreProxy">Restore previous proxy</div>
+                    <div class="setting-row-desc" data-i18n="restoreProxyDesc">Revert Windows proxy registry state immediately</div>
+                  </div>
+                  <button class="tonal-btn" id="btnRestoreProxy" style="height:34px;padding:0 12px;font-size:12px" data-i18n="restore">Restore</button>
+                </div>
               </div>
-              <button class="m3-switch" id="swSystemProxy" role="switch" aria-checked="true"></button>
             </div>
-            <div class="setting-row" style="padding-bottom:0">
-              <div>
-                <div class="setting-row-title" data-i18n="restoreProxy">Restore previous proxy</div>
-                <div class="setting-row-desc" data-i18n="restoreProxyDesc">Revert Windows proxy registry state immediately</div>
-              </div>
-              <button class="tonal-btn" id="btnRestoreProxy" style="height:34px;padding:0 12px;font-size:12px" data-i18n="restore">Restore</button>
-            </div>
-          </div>
 
-          <div class="section-title-sm" data-i18n="xrayRouting">Xray Inbounds &amp; Routing</div>
-          <div class="m3-card settings-card">
-            <div class="setting-row" style="padding-top:0">
-              <div>
-                <div class="setting-row-title" data-i18n="bypassLan">Bypass LAN &amp; private IPs</div>
-                <div class="setting-row-desc" data-i18n="bypassLanDesc">Send local network traffic directly without tunneling</div>
+            <div class="settings-col">
+              <div class="section-title-sm" data-i18n="xrayRouting">Xray Inbounds &amp; Routing</div>
+              <div class="m3-card settings-card">
+                <div class="setting-row" style="padding-top:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="bypassLan">Bypass LAN &amp; private IPs</div>
+                    <div class="setting-row-desc" data-i18n="bypassLanDesc">Send local network traffic directly without tunneling</div>
+                  </div>
+                  <button class="m3-switch" id="swBypassLan" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-row-title" data-i18n="allowLan">Allow LAN connections</div>
+                    <div class="setting-row-desc" data-i18n="allowLanDesc">Listen on 0.0.0.0 so other devices on Wi-Fi can use this proxy</div>
+                  </div>
+                  <button class="m3-switch" id="swAllowLan" role="switch" aria-checked="false"></button>
+                </div>
+                <div class="field-grid">
+                  <div class="input-group" style="margin-top:6px">
+                    <label for="inpSocksPort">SOCKS5 Port</label>
+                    <input class="m3-input mono" id="inpSocksPort" type="number" min="1024" max="65530" />
+                  </div>
+                  <div class="input-group" style="margin-top:6px">
+                    <label for="inpHttpPort">HTTP Port</label>
+                    <input class="m3-input mono" id="inpHttpPort" type="number" min="1024" max="65530" />
+                  </div>
+                </div>
+                <div class="input-group">
+                  <label for="inpDnsServer" data-i18n="dnsServer">DNS Server</label>
+                  <input class="m3-input mono" id="inpDnsServer" type="text" placeholder="1.1.1.1" />
+                </div>
+                <button class="accent-pill-btn" id="btnSaveVpnPorts" style="width:100%;margin-top:14px;height:40px" data-i18n="saveChanges">Save changes</button>
               </div>
-              <button class="m3-switch" id="swBypassLan" role="switch" aria-checked="true"></button>
             </div>
-            <div class="setting-row">
-              <div>
-                <div class="setting-row-title" data-i18n="allowLan">Allow LAN connections</div>
-                <div class="setting-row-desc" data-i18n="allowLanDesc">Listen on 0.0.0.0 so other devices on Wi-Fi can use this proxy</div>
-              </div>
-              <button class="m3-switch" id="swAllowLan" role="switch" aria-checked="false"></button>
-            </div>
-            <div class="field-grid">
-              <div class="input-group" style="margin-top:6px">
-                <label for="inpSocksPort">SOCKS5 Port</label>
-                <input class="m3-input mono" id="inpSocksPort" type="number" min="1024" max="65530" />
-              </div>
-              <div class="input-group" style="margin-top:6px">
-                <label for="inpHttpPort">HTTP Port</label>
-                <input class="m3-input mono" id="inpHttpPort" type="number" min="1024" max="65530" />
-              </div>
-            </div>
-            <div class="input-group">
-              <label for="inpDnsServer" data-i18n="dnsServer">DNS Server</label>
-              <input class="m3-input mono" id="inpDnsServer" type="text" placeholder="1.1.1.1" />
-            </div>
-            <button class="accent-pill-btn" id="btnSaveVpnPorts" style="width:100%;margin-top:14px;height:40px" data-i18n="saveChanges">Save changes</button>
           </div>
         </div>
 
@@ -2312,47 +2777,53 @@
         <div class="settings-pane" id="stabScanner">
           <div class="section-title-sm" style="margin-top:0" data-i18n="latencySettings">Latency Testing</div>
           <div class="m3-card settings-card">
-            <div class="setting-label-row">
-              <span class="setting-label" data-i18n="testMethod">Test method</span>
-            </div>
-            <div class="capsule-seg" id="scanMethodSeg" style="margin-bottom:18px">
-              <div class="capsule-seg-pill" id="scanMethodPill" style="width: calc(50% - 4px);"></div>
-              <button class="capsule-seg-btn" data-method="https" data-i18n="httpsTunnel">HTTPS (Tunnel)</button>
-              <button class="capsule-seg-btn" data-method="tcp" data-i18n="tcpPing">TCP Ping</button>
-            </div>
+            <div class="scanner-wide-grid">
+              <div>
+                <div class="setting-label-row">
+                  <span class="setting-label" data-i18n="testMethod">Test method</span>
+                </div>
+                <div class="capsule-seg" id="scanMethodSeg" style="margin-bottom:18px">
+                  <div class="capsule-seg-pill" id="scanMethodPill" style="width: calc(50% - 4px);"></div>
+                  <button class="capsule-seg-btn" data-method="https" data-i18n="httpsTunnel">HTTPS (Tunnel)</button>
+                  <button class="capsule-seg-btn" data-method="tcp" data-i18n="tcpPing">TCP Ping</button>
+                </div>
 
-            <div class="setting-label-row">
-              <span class="setting-label" data-i18n="testMode">Measurement mode</span>
-            </div>
-            <div class="capsule-seg" id="scanModeSeg" style="margin-bottom:18px">
-              <div class="capsule-seg-pill" id="scanModePill" style="width: calc(50% - 4px);"></div>
-              <button class="capsule-seg-btn" data-scanmode="warm" data-i18n="warm">Warm</button>
-              <button class="capsule-seg-btn" data-scanmode="cold" data-i18n="cold">Cold</button>
-            </div>
+                <div class="setting-label-row">
+                  <span class="setting-label" data-i18n="testMode">Measurement mode</span>
+                </div>
+                <div class="capsule-seg" id="scanModeSeg" style="margin-bottom:18px">
+                  <div class="capsule-seg-pill" id="scanModePill" style="width: calc(50% - 4px);"></div>
+                  <button class="capsule-seg-btn" data-scanmode="warm" data-i18n="warm">Warm</button>
+                  <button class="capsule-seg-btn" data-scanmode="cold" data-i18n="cold">Cold</button>
+                </div>
+              </div>
 
-            <div class="setting-label-row" style="margin-bottom:2px">
-              <span class="setting-label" data-i18n="concurrency">Concurrency</span>
-              <span class="setting-accent-value mono" id="concurrencyValue">8</span>
-            </div>
-            <input class="m3-range" id="rngConcurrency" type="range" min="1" max="32" step="1" value="8" />
+              <div>
+                <div class="setting-label-row" style="margin-bottom:2px">
+                  <span class="setting-label" data-i18n="concurrency">Concurrency</span>
+                  <span class="setting-accent-value mono" id="concurrencyValue">8</span>
+                </div>
+                <input class="m3-range" id="rngConcurrency" type="range" min="1" max="32" step="1" value="8" />
 
-            <div class="setting-label-row" style="margin-top:16px;margin-bottom:2px">
-              <span class="setting-label" data-i18n="timeout">Timeout</span>
-              <span class="setting-accent-value mono" id="timeoutValue">5000 ms</span>
-            </div>
-            <input class="m3-range" id="rngTimeout" type="range" min="1500" max="15000" step="500" value="5000" />
+                <div class="setting-label-row" style="margin-top:16px;margin-bottom:2px">
+                  <span class="setting-label" data-i18n="timeout">Timeout</span>
+                  <span class="setting-accent-value mono" id="timeoutValue">5000 ms</span>
+                </div>
+                <input class="m3-range" id="rngTimeout" type="range" min="1500" max="15000" step="500" value="5000" />
 
-            <div class="input-group" style="margin-top:14px">
-              <label for="inpTestUrl" data-i18n="probeUrl">HTTPS Probe URL</label>
-              <input class="m3-input mono" id="inpTestUrl" type="url" placeholder="https://www.gstatic.com/generate_204" />
+                <div class="input-group" style="margin-top:14px">
+                  <label for="inpTestUrl" data-i18n="probeUrl">HTTPS Probe URL</label>
+                  <input class="m3-input mono" id="inpTestUrl" type="url" placeholder="https://www.gstatic.com/generate_204" />
+                </div>
+                <button class="accent-pill-btn" id="btnSaveScanner" style="width:100%;margin-top:14px;height:40px" data-i18n="saveChanges">Save changes</button>
+              </div>
             </div>
-            <button class="accent-pill-btn" id="btnSaveScanner" style="width:100%;margin-top:14px;height:40px" data-i18n="saveChanges">Save changes</button>
           </div>
         </div>
       </section>
     </main>
 
-    <!-- Floating Capsule Bottom Navigation Bar -->
+    <!-- Floating Capsule Bottom Navigation Bar (narrow mode <900px only) -->
     <nav class="bottom-nav-wrap" aria-label="Primary Navigation">
       <div class="bottom-nav" id="bottomNav">
         <div class="nav-active-pill" id="navActivePill"></div>
@@ -2638,6 +3109,7 @@
           configs: 'Configs',
           logs: 'Logs',
           settings: 'Settings',
+          back: 'Back',
           vpn: 'VPN',
           scanner: 'Scanner',
           notConnected: 'Not connected',
@@ -2741,6 +3213,7 @@
           configs: 'کانفیگ‌ها',
           logs: 'لاگ‌ها',
           settings: 'تنظیمات',
+          back: 'بازگشت',
           vpn: 'وی‌پی‌ان',
           scanner: 'اسکنر',
           notConnected: 'متصل نیست',
@@ -2934,12 +3407,17 @@
 
       let logsCache = [];
       let activeNav = 0;
+      let wideOverlay = null; // null | 'logs' | 'settings'
       let activeSettingsTab = 'general';
       let activeLogFilter = 'all';
       let searchQuery = '';
       let drawerContext = null; // { type: 'country'|'source', code?, sourceId?, title }
       let renameTargetSourceId = null;
       let latestReleaseDownloadUrl = null;
+
+      const wideMQ = window.matchMedia('(min-width: 900px)');
+      const isWideMode = () => wideMQ.matches;
+      const isLogsVisible = () => (isWideMode() ? wideOverlay === 'logs' : activeNav === 2);
 
       const $ = (id) => document.getElementById(id);
       const screens = [$('screenHome'), $('screenConfigs'), $('screenLogs'), $('screenSettings')];
@@ -3103,6 +3581,8 @@
           node.textContent = t(node.getAttribute('data-i18n'));
         });
         $('cfgSearchInput').placeholder = t('filterPlaceholder');
+        $('btnWideLogs').title = `${t('logs')} (Ctrl+3)`;
+        $('btnWideSettings').title = `${t('settings')} (Ctrl+4)`;
 
         positionPill($('navActivePill'), activeNav);
         positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(state.settings.theme));
@@ -3675,14 +4155,75 @@
       }
 
       // ======================================================================
-      // 9. NAVIGATION, MODALS & INTERACTIONS
+      // 9. NAVIGATION, WIDE OVERLAYS, MODALS & INTERACTIONS
       // ======================================================================
+      function setWideOverlay(panel) {
+        wideOverlay = panel === 'logs' || panel === 'settings' ? panel : null;
+        $('screenLogs').classList.toggle('overlay-open', wideOverlay === 'logs');
+        $('screenSettings').classList.toggle('overlay-open', wideOverlay === 'settings');
+        $('btnWideLogs').classList.toggle('active', wideOverlay === 'logs');
+        $('btnWideSettings').classList.toggle('active', wideOverlay === 'settings');
+
+        if (wideOverlay === 'logs') {
+          activeNav = 2;
+          renderLogs();
+        } else if (wideOverlay === 'settings') {
+          activeNav = 3;
+        } else if (activeNav >= 2) {
+          activeNav = 0;
+        }
+      }
+
+      function pulseConfigsPane() {
+        const cfgPane = $('screenConfigs');
+        cfgPane.classList.remove('pane-pulse');
+        void cfgPane.offsetWidth;
+        cfgPane.classList.add('pane-pulse');
+      }
+
       function switchNav(idx) {
+        if (isWideMode()) {
+          if (idx === 2) {
+            setWideOverlay('logs');
+          } else if (idx === 3) {
+            setWideOverlay('settings');
+          } else {
+            setWideOverlay(null);
+            activeNav = idx;
+            if (idx === 1) pulseConfigsPane();
+          }
+          // Keep narrow state synced in case user resizes back under 900px
+          screens.forEach((sc, i) => sc.classList.toggle('active', i === activeNav));
+          navButtons.forEach((btn, i) => btn.classList.toggle('active', i === activeNav));
+          positionPill($('navActivePill'), activeNav);
+          return;
+        }
+
         activeNav = idx;
+        wideOverlay = idx === 2 ? 'logs' : idx === 3 ? 'settings' : null;
         screens.forEach((sc, i) => sc.classList.toggle('active', i === idx));
         navButtons.forEach((btn, i) => btn.classList.toggle('active', i === idx));
         positionPill($('navActivePill'), idx);
         if (idx === 2) renderLogs();
+      }
+
+      function handleViewportBreakpointChange() {
+        if (isWideMode()) {
+          if (activeNav === 2) setWideOverlay('logs');
+          else if (activeNav === 3) setWideOverlay('settings');
+          else setWideOverlay(null);
+        } else {
+          const targetIdx = wideOverlay === 'logs' ? 2 : wideOverlay === 'settings' ? 3 : activeNav;
+          $('screenLogs').classList.remove('overlay-open');
+          $('screenSettings').classList.remove('overlay-open');
+          $('btnWideLogs').classList.remove('active');
+          $('btnWideSettings').classList.remove('active');
+          activeNav = targetIdx;
+          screens.forEach((sc, i) => sc.classList.toggle('active', i === activeNav));
+          navButtons.forEach((btn, i) => btn.classList.toggle('active', i === activeNav));
+          positionPill($('navActivePill'), activeNav);
+          if (activeNav === 2) renderLogs();
+        }
       }
 
       function openModal(id) {
@@ -3719,10 +4260,23 @@
       }
 
       function wireEvents() {
+        // Responsive breakpoint sync
+        wideMQ.addEventListener('change', handleViewportBreakpointChange);
+
         // Window buttons
         $('btnWinMin').addEventListener('click', () => window.armin.winMinimize());
         $('btnWinMax').addEventListener('click', () => window.armin.winMaximize());
         $('btnWinClose').addEventListener('click', () => window.armin.winClose());
+
+        // Top-left wide-mode Logs & Settings buttons + Overlay back buttons
+        $('btnWideLogs').addEventListener('click', () => {
+          setWideOverlay(wideOverlay === 'logs' ? null : 'logs');
+        });
+        $('btnWideSettings').addEventListener('click', () => {
+          setWideOverlay(wideOverlay === 'settings' ? null : 'settings');
+        });
+        $('btnLogsBack').addEventListener('click', () => setWideOverlay(null));
+        $('btnSettingsBack').addEventListener('click', () => setWideOverlay(null));
 
         // Bottom nav
         navButtons.forEach((btn) => {
@@ -3757,8 +4311,28 @@
         });
 
         $('btnErrorLogs').addEventListener('click', () => switchNav(2));
-        $('homeServerCard').addEventListener('click', () => switchNav(1));
-        $('homeScannerCard').addEventListener('click', () => switchNav(1));
+
+        $('homeServerCard').addEventListener('click', () => {
+          if (isWideMode()) {
+            const cfg = getCurrentDisplayConfig();
+            if (cfg) {
+              openNodesDrawer({ type: 'country', code: cfg.countryCode, title: cfg.countryName || cfg.countryCode });
+            } else {
+              openModal('modalAdd');
+            }
+          } else {
+            switchNav(1);
+          }
+        });
+
+        $('homeScannerCard').addEventListener('click', () => {
+          if (isWideMode()) {
+            pulseConfigsPane();
+            $('cfgSearchInput').focus();
+          } else {
+            switchNav(1);
+          }
+        });
 
         // Configs actions
         $('btnRefreshAll').addEventListener('click', async () => {
@@ -4026,12 +4600,24 @@
         // Desktop keyboard shortcuts
         window.addEventListener('keydown', (e) => {
           if (e.key === 'Escape') {
-            document.querySelectorAll('.modal-overlay.open').forEach((m) => m.classList.remove('open'));
+            const openModals = document.querySelectorAll('.modal-overlay.open');
+            if (openModals.length > 0) {
+              openModals.forEach((m) => m.classList.remove('open'));
+              return;
+            }
+            if (isWideMode() && wideOverlay) {
+              setWideOverlay(null);
+            }
             return;
           }
           if (e.ctrlKey && ['1', '2', '3', '4'].includes(e.key)) {
             e.preventDefault();
-            switchNav(parseInt(e.key, 10) - 1);
+            const idx = parseInt(e.key, 10) - 1;
+            if (isWideMode() && ((idx === 2 && wideOverlay === 'logs') || (idx === 3 && wideOverlay === 'settings'))) {
+              setWideOverlay(null);
+            } else {
+              switchNav(idx);
+            }
             return;
           }
           if (e.ctrlKey && e.key.toLowerCase() === 'k') {
@@ -4068,7 +4654,7 @@
         window.armin.onLog((entry) => {
           logsCache.push(entry);
           if (logsCache.length > 600) logsCache.shift();
-          if (activeNav === 2) renderLogs();
+          if (isLogsVisible()) renderLogs();
         });
 
         window.armin.onXrayDownload((p) => {
@@ -4105,6 +4691,7 @@
 
         renderAll();
         renderLogs();
+        handleViewportBreakpointChange();
         await refreshAppAndNetInfo();
         requestAnimationFrame(animateHero);
       }
