@@ -65,6 +65,7 @@ import app.subscanner.android.core.RoutingMode
 import app.subscanner.android.core.ScanSettings
 import app.subscanner.android.core.ScanUiState
 import app.subscanner.android.core.ThemeMode
+import app.subscanner.android.core.UpdateSource
 import app.subscanner.android.core.UpdateUiState
 import app.subscanner.android.ui.components.CopyIcon
 import app.subscanner.android.ui.components.DownloadIcon
@@ -926,7 +927,12 @@ fun SettingsScreen(
                             DownloadIcon(color = if (checkBusy) c.inkMuted else c.accent, size = 16.dp)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (updateState is UpdateUiState.Checking) s.checkingUpdate else s.checkUpdate,
+                                text = when {
+                                    updateState is UpdateUiState.Checking &&
+                                        updateState.source == UpdateSource.DRIVE -> s.checkingUpdateDrive
+                                    updateState is UpdateUiState.Checking -> s.checkingUpdate
+                                    else -> s.checkUpdate
+                                },
                                 fontFamily = VazirmatnFontFamily,
                                 color = if (checkBusy) c.inkMuted else c.inkPrimary,
                                 fontSize = 13.sp,
@@ -937,7 +943,7 @@ fun SettingsScreen(
 
                     when (updateState) {
                         UpdateUiState.Idle -> Unit
-                        UpdateUiState.Checking -> {
+                        is UpdateUiState.Checking -> {
                             CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                                 app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
                                     color = c.accent,
@@ -950,7 +956,12 @@ fun SettingsScreen(
                         }
                         is UpdateUiState.UpToDate -> {
                             Text(
-                                text = s.upToDate(updateState.versionName),
+                                text = s.upToDate(updateState.versionName) + " · " +
+                                    if (updateState.source == UpdateSource.DRIVE) {
+                                        s.updateSourceDrive
+                                    } else {
+                                        s.updateSourceGitHub
+                                    },
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.statusGreen,
                                 fontSize = 12.5.sp,
@@ -972,6 +983,16 @@ fun SettingsScreen(
                                     color = c.accent,
                                     fontSize = 13.5.sp,
                                     fontWeight = FontWeight.Bold,
+                                )
+                                Text(
+                                    text = if (updateState.source == UpdateSource.DRIVE) {
+                                        s.updateSourceDrive
+                                    } else {
+                                        s.updateSourceGitHub
+                                    },
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.inkMuted,
+                                    fontSize = 11.5.sp,
                                 )
                                 if (updateState.manifest.releaseNotes.isNotEmpty()) {
                                     Text(
@@ -1012,10 +1033,14 @@ fun SettingsScreen(
                             val pct = (updateState.progress * 100).toInt().coerceIn(0, 100)
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = if (updateState.isDelta) {
+                                    text = (if (updateState.isDelta) {
                                         "${s.downloadingUpdate(pct)} (Δ)"
                                     } else {
                                         s.downloadingUpdate(pct)
+                                    }) + " · " + if (updateState.source == UpdateSource.DRIVE) {
+                                        s.updateSourceDrive
+                                    } else {
+                                        s.updateSourceGitHub
                                     },
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.inkPrimary,
