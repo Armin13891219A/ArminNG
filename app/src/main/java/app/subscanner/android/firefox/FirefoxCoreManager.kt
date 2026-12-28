@@ -446,7 +446,11 @@ object FirefoxCoreManager {
                 val certDirs = "$sysDir:/data/misc/keychain/certs-added"
                 val rootsFile = File(dir, "extra-roots.pem")
 
-                val pb = ProcessBuilder(
+                // The WARP engine ships beside the core as libaether.so;
+                // without registering it the core has no fallback route
+                // to Mozilla when guardian answers HTTP 406.
+                val warpEngine = File(appCtx.applicationInfo.nativeLibraryDir, "libaether.so")
+                val cmd = mutableListOf(
                     bin.absolutePath,
                     "-data-dir",
                     dir.absolutePath,
@@ -455,6 +459,10 @@ object FirefoxCoreManager {
                     "-tz-offset",
                     offsetSec.toString(),
                 )
+                if (warpEngine.exists()) {
+                    cmd += listOf("-warp-engine", warpEngine.absolutePath)
+                }
+                val pb = ProcessBuilder(cmd)
                 pb.directory(dir)
                 val env = pb.environment()
                 env["SSL_CERT_DIR"] = certDirs
@@ -704,8 +712,8 @@ object FirefoxCoreManager {
         val clean = raw.trim()
         if (clean.isEmpty()) return clean
         return when (guardianHttpCode(clean)) {
-            406 -> if (fa) "سرور موزیلا موقتاً درخواست رو رد کرد (چالش امنیتی شبکه). چند لحظه صبر کن و دوباره تلاش کن؛ اگه باز هم شد، شبکه رو عوض کن (وای‌فای/دیتا) یا VPN دیگه‌ای رو خاموش کن."
-            else "Mozilla temporarily rejected the request (network security challenge). Wait a moment and retry; if it persists, switch network (Wi-Fi/mobile data) or turn off any other VPN."
+            406 -> if (fa) "سرور موزیلا درخواست رو رد کرد (چالش ضدربات) و مسیر جایگزین WARP هم جواب نداد. چند لحظه صبر کن و دوباره تلاش کن."
+            else "Mozilla rejected the request (bot challenge) and the WARP fallback route did not get through either. Wait a moment and retry."
             401, 403 -> if (fa) "نشست فایرفاکس معتبر نیست؛ یک بار خارج شو و دوباره وارد شو."
             else "Your Firefox session is no longer valid; sign out and sign in again."
             451 -> if (fa) "سرور موزیلا از این منطقه درخواست رو قبول نمی‌کنه؛ با یک شبکه یا آی‌پی دیگه تلاش کن."
