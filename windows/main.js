@@ -468,7 +468,10 @@ function compareSemver(a, b) {
 function checkGitHubUpdates() {
   return new Promise((resolve) => {
     const installedVersion = app.getVersion();
-    const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases/latest`;
+    // List releases instead of /releases/latest: Android releases
+    // (vX.Y.Z) share this repo and can hold the Latest slot, so pick the
+    // newest windows-vX.Y.Z release explicitly.
+    const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=20`;
     const req = https.get(
       url,
       {
@@ -495,9 +498,32 @@ function checkGitHubUpdates() {
             return;
           }
           try {
-            const rel = JSON.parse(body);
+            const releases = JSON.parse(body);
+            const rel = (Array.isArray(releases) ? releases : [])
+              .filter(
+                (r) =>
+                  r &&
+                  !r.draft &&
+                  !r.prerelease &&
+                  /^windows-v\d+\.\d+\.\d+$/.test(String(r.tag_name || '').trim())
+              )
+              .sort((a, b) =>
+                compareSemver(
+                  String(b.tag_name).replace(/^windows-v/i, ''),
+                  String(a.tag_name).replace(/^windows-v/i, '')
+                )
+              )[0];
+            if (!rel) {
+              resolve({
+                ok: false,
+                installedVersion,
+                error: 'No Windows release found on GitHub',
+                releasesUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
+              });
+              return;
+            }
             const latestTag = String(rel.tag_name || '').trim();
-            const latestVersion = latestTag.replace(/^v/i, '');
+            const latestVersion = latestTag.replace(/^windows-v/i, '');
             const hasUpdate = latestVersion ? compareSemver(latestVersion, installedVersion) > 0 : false;
             const winAsset = Array.isArray(rel.assets)
               ? rel.assets.find((a) => /\.exe$/i.test(a.name || ''))
@@ -506,7 +532,7 @@ function checkGitHubUpdates() {
               ok: true,
               installedVersion,
               latestVersion: latestVersion || installedVersion,
-              latestTag: latestTag || `v${installedVersion}`,
+              latestTag: latestTag || `windows-v${installedVersion}`,
               hasUpdate,
               releaseUrl: rel.html_url || `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
               downloadUrl: winAsset ? winAsset.browser_download_url : rel.html_url,
