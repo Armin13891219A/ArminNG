@@ -25,7 +25,7 @@
   "build": {
     "appId": "app.arminng.windows",
     "productName": "ArminNg",
-    "artifactName": "${productName}-${version}-win-${arch}-${target}.${ext}",
+    "artifactName": "${productName}-${version}-win-${arch}.${ext}",
     "directories": {
       "output": "dist",
       "buildResources": "build"
