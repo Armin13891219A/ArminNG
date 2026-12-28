@@ -519,15 +519,13 @@ class CoreTests {
         val globalObj = JSONObject(globalJson)
         assertEquals("AsIs", globalObj.getJSONObject("routing").getString("domainStrategy"))
         val globalRules = globalObj.getJSONObject("routing").getJSONArray("rules")
-        assertEquals(2, globalRules.length()) // dns + proxy (no LAN bypass)
+        assertEquals(5, globalRules.length()) // 1.2.7: dns-internal + dns + quic-block + v6-direct + proxy (no LAN bypass)
         assertEquals(
             "https://9.9.9.9/dns-query",
             globalObj.getJSONObject("dns").getJSONArray("servers").getString(0),
         )
-        assertEquals(
-            "9.9.9.9",
-            globalObj.getJSONObject("dns").getJSONArray("servers").getString(1),
-        )
+        // 1.2.7: DoH only, no plain-IP fallback
+        assertEquals(1, globalObj.getJSONObject("dns").getJSONArray("servers").length())
 
         val iranJson = XrayConfigBuilder.buildVpnConfig(
             details = d,
@@ -538,8 +536,8 @@ class CoreTests {
         val iranObj = JSONObject(iranJson)
         assertEquals("IPIfNonMatch", iranObj.getJSONObject("routing").getString("domainStrategy"))
         val iranRules = iranObj.getJSONObject("routing").getJSONArray("rules")
-        assertEquals(4, iranRules.length()) // dns + lan + .ir + proxy
-        val irRule = iranRules.getJSONObject(2)
+        assertEquals(7, iranRules.length()) // 1.2.7: dns-internal + dns + quic-block + v6-direct + lan + .ir + proxy
+        val irRule = iranRules.getJSONObject(5)
         assertEquals("direct", irRule.getString("outboundTag"))
         assertEquals("regexp:\\.ir$", irRule.getJSONArray("domain").getString(0))
         assertEquals(

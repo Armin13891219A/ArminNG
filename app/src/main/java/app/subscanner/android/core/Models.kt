@@ -147,8 +147,10 @@ data class ScanSettings(
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
     val customDohUrl: String = "",
     val bypassDomains: String = "",
-    val vpnMtu: Int = 1500,
-    val blockQuic: Boolean = false,
+    // 1.2.7: MTU 1400 + QUIC blocked by default — 1500/QUIC-over-TCP
+    // stalled Instagram media on some Wi-Fi paths despite good ping.
+    val vpnMtu: Int = 1400,
+    val blockQuic: Boolean = true,
     val tlsFragment: Boolean = false,
     val enableLocalProxy: Boolean = false,
     val idleDisconnectMin: Int = 0, // 0 = off

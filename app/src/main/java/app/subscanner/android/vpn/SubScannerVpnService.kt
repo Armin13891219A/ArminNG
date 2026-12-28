@@ -309,6 +309,12 @@ class SubScannerVpnService : VpnService() {
                 .setMtu(safeMtu)
                 .addAddress("10.0.85.1", 30)
                 .addRoute("0.0.0.0", 0)
+                // 1.2.7: capture IPv6 too — uncaptured IPv6 let apps
+                // (Instagram/Meta prefer it) stall on dead/filtered v6
+                // paths outside the VPN, and leaked. DNS stays UseIPv4;
+                // sniffed domains still dial by name through the proxy.
+                .addAddress("fd00:85::1", 128)
+                .addRoute("::", 0)
                 .addDnsServer(settings.dnsPreset.ip)
                 .addDnsServer(if (settings.dnsPreset.ip == "1.1.1.1") "8.8.8.8" else "1.1.1.1")
 

@@ -335,12 +335,12 @@ object XrayConfigBuilder {
     fun buildSocksBridgeVpnConfig(
         socksHost: String = "127.0.0.1",
         socksPort: Int = 10810,
-        mtu: Int = 1500,
+        mtu: Int = 1400,
         routingMode: RoutingMode = RoutingMode.BYPASS_LAN,
         dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
         customDohUrl: String = "",
         bypassDomains: String = "",
-        blockQuic: Boolean = false,
+        blockQuic: Boolean = true,
         enableLocalProxy: Boolean = false,
         speedTestPort: Int = 0,
         speedTestUser: String = "",
@@ -376,12 +376,12 @@ object XrayConfigBuilder {
 
     fun buildVpnConfig(
         details: NodeDetails,
-        mtu: Int = 1500,
+        mtu: Int = 1400,
         routingMode: RoutingMode = RoutingMode.BYPASS_LAN,
         dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
         customDohUrl: String = "",
         bypassDomains: String = "",
-        blockQuic: Boolean = false,
+        blockQuic: Boolean = true,
         tlsFragment: Boolean = false,
         enableLocalProxy: Boolean = false,
         speedTestPort: Int = 0,
@@ -445,12 +445,16 @@ object XrayConfigBuilder {
         val cleanDoh = customDohUrl.trim().takeIf {
             it.startsWith("https://") && !it.any(Char::isWhitespace)
         }
+        // 1.2.7: DoH only — the plain-IP fallback added per-hostname
+        // stalls when UDP/53 relayed poorly through the exit. The
+        // dns-internal tag + routing rule below pin resolver traffic
+        // to `proxy` explicitly instead of first-outbound fallback.
         val dnsServers = JSONArray().apply {
             if (cleanDoh != null) put(cleanDoh)
             if (cleanDoh == null || cleanDoh != dnsPreset.dohUrl) put(dnsPreset.dohUrl)
-            put(dnsPreset.ip)
         }
         val dnsConfig = JSONObject()
+            .put("tag", "dns-internal")
             .put("queryStrategy", "UseIPv4")
             .put("servers", dnsServers)
 
@@ -553,6 +557,12 @@ object XrayConfigBuilder {
             .put(
                 JSONObject()
                     .put("type", "field")
+                    .put("inboundTag", JSONArray().put("dns-internal"))
+                    .put("outboundTag", "proxy"),
+            )
+            .put(
+                JSONObject()
+                    .put("type", "field")
                     .put("inboundTag", JSONArray().put("tun-in"))
                     .put("port", "53")
                     .put("outboundTag", "dns-out"),
@@ -578,6 +588,22 @@ object XrayConfigBuilder {
                     .put("outboundTag", "block"),
             )
         }
+
+        // 1.2.7: IPv6 is captured by the TUN now; loopback/link-local/ULA
+        // must stay direct, never proxied.
+        rules.put(
+            JSONObject()
+                .put("type", "field")
+                .put("inboundTag", activeInboundTags)
+                .put(
+                    "ip",
+                    JSONArray()
+                        .put("::1/128")
+                        .put("fe80::/10")
+                        .put("fc00::/7"),
+                )
+                .put("outboundTag", "direct"),
+        )
 
         if (routingMode == RoutingMode.BYPASS_LAN || routingMode == RoutingMode.BYPASS_IRAN) {
             rules.put(

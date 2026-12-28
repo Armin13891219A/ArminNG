@@ -79,6 +79,7 @@ object ScanManager {
     private const val KEY_BYPASS_DOMAINS = "bypass_domains"
     private const val KEY_VPN_MTU = "vpn_mtu"
     private const val KEY_BLOCK_QUIC = "block_quic"
+    private const val KEY_NET_TUNING_V127 = "net_tuning_v127"
     private const val KEY_TLS_FRAGMENT = "tls_fragment"
     private const val KEY_LOCAL_PROXY = "enable_local_proxy"
     private const val KEY_IDLE_DISCONNECT = "idle_disconnect_min"
@@ -200,6 +201,27 @@ object ScanManager {
             p.getBoolean(KEY_AUTO_FAILOVER, false)
         }
 
+        // 1.2.7 one-time migration: QUIC blocking ON + MTU 1400 (only
+        // if still at the untouched 1500) — QUIC-over-TCP + MTU 1500
+        // stalled Instagram media on some Wi-Fi paths despite good
+        // ping. The user's later Settings choices stick.
+        val netTuningMigrated = p.getBoolean(KEY_NET_TUNING_V127, false)
+        val savedBlockQuic = app.subscanner.android.core.NetworkTuningPolicy.migrateBlockQuic(
+            alreadyMigrated = netTuningMigrated,
+            saved = p.getBoolean(KEY_BLOCK_QUIC, true),
+        )
+        val savedMtu = app.subscanner.android.core.NetworkTuningPolicy.migrateMtu(
+            alreadyMigrated = netTuningMigrated,
+            savedMtu = p.getInt(KEY_VPN_MTU, app.subscanner.android.core.NetworkTuningPolicy.DEFAULT_MTU),
+        )
+        if (!netTuningMigrated) {
+            p.edit()
+                .putBoolean(KEY_BLOCK_QUIC, savedBlockQuic)
+                .putInt(KEY_VPN_MTU, savedMtu)
+                .putBoolean(KEY_NET_TUNING_V127, true)
+                .apply()
+        }
+
         val settings = ScanSettings(
             concurrency = initConcurrency.coerceIn(20, 160),
             timeoutSec = initTimeout.coerceIn(2, 12),
@@ -212,8 +234,8 @@ object ScanManager {
             dnsPreset = savedDns,
             customDohUrl = p.getString(KEY_CUSTOM_DOH, "") ?: "",
             bypassDomains = p.getString(KEY_BYPASS_DOMAINS, "") ?: "",
-            vpnMtu = p.getInt(KEY_VPN_MTU, 1500).coerceIn(1280, 1500),
-            blockQuic = p.getBoolean(KEY_BLOCK_QUIC, false),
+            vpnMtu = savedMtu.coerceIn(1280, 1500),
+            blockQuic = savedBlockQuic,
             tlsFragment = p.getBoolean(KEY_TLS_FRAGMENT, false),
             enableLocalProxy = p.getBoolean(KEY_LOCAL_PROXY, false),
             idleDisconnectMin = p.getInt(KEY_IDLE_DISCONNECT, 0).coerceIn(0, 120),

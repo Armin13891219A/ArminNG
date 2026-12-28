@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Version](https://img.shields.io/badge/version-1.2.6-success)](#install)
+[![Version](https://img.shields.io/badge/version-1.2.7-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
@@ -29,7 +29,7 @@
 - ✅ **آپدیت امضاشده** — GitHub Releases + مانیفست Ed25519 + فینگرپرینت پین‌شده
 - ✅ **فارسی و انگلیسی** — رابط کامل FA/EN با وزیرمتن و Material You
 
-> 📌 نسخه فعلی **1.2.6** (versionCode 39) است. نام نمایشی **ArminNg** است؛ `applicationId` برای حفظ آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` مانده است.
+> 📌 نسخه فعلی **1.2.7** (versionCode 40) است. نام نمایشی **ArminNg** است؛ `applicationId` برای حفظ آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` مانده است.
 
 ## 🔄 چطور کار می‌کند؟
 
