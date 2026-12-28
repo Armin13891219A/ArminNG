@@ -2,27 +2,15 @@ package app.subscanner.android.ui.screens
 
 import android.annotation.SuppressLint
 import android.graphics.Bitmap
+import android.net.Uri
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -46,13 +34,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -89,6 +77,7 @@ import app.subscanner.android.firefox.FirefoxUiState
 import app.subscanner.android.scan.ScanManager
 import app.subscanner.android.ui.components.CheckIcon
 import app.subscanner.android.ui.components.CloseIcon
+import app.subscanner.android.ui.components.CountryCodeBadge
 import app.subscanner.android.ui.components.EyeIcon
 import app.subscanner.android.ui.components.EyeOffIcon
 import app.subscanner.android.ui.components.MachinedCard
@@ -96,8 +85,8 @@ import app.subscanner.android.ui.components.PrimaryPillButton
 import app.subscanner.android.ui.components.RefreshIcon
 import app.subscanner.android.ui.components.SlidingGlassSegmentedControl
 import app.subscanner.android.ui.components.TrashIcon
-import app.subscanner.android.ui.components.countryFlagEmoji
-import app.subscanner.android.ui.theme.LocalReducedMotion
+import app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator
+import app.subscanner.android.ui.components.WavyLinearProgressIndicator
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.VazirmatnFontFamily
@@ -107,6 +96,36 @@ import org.json.JSONObject
 
 enum class FirefoxSheetTab { ACCOUNTS, SERVERS }
 private enum class FirefoxLoginMode { BROWSER, DIRECT }
+
+private fun isTrustedFxaOrigin(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    val host = uri.host?.lowercase() ?: return false
+    return host == "accounts.firefox.com" || host.endsWith(".accounts.firefox.com")
+}
+
+private fun isAllowedAuthNavigationUrl(rawUrl: String?): Boolean {
+    if (rawUrl.isNullOrBlank()) return false
+    val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return false
+    if (!uri.scheme.equals("https", ignoreCase = true)) return false
+    val host = uri.host?.lowercase() ?: return false
+    return host == "accounts.firefox.com" ||
+        host.endsWith(".accounts.firefox.com") ||
+        host == "firefox.com" ||
+        host.endsWith(".firefox.com") ||
+        host == "mozilla.org" ||
+        host.endsWith(".mozilla.org") ||
+        host == "mozilla.net" ||
+        host.endsWith(".mozilla.net") ||
+        host == "challenges.cloudflare.com" ||
+        host == "www.google.com" ||
+        host == "www.gstatic.com" ||
+        host == "recaptcha.net" ||
+        host.endsWith(".recaptcha.net") ||
+        host == "hcaptcha.com" ||
+        host.endsWith(".hcaptcha.com")
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -120,20 +139,6 @@ fun FirefoxSheet(
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val reducedMotion = LocalReducedMotion.current
-    var closing by remember { mutableStateOf(false) }
-    // Route every programmatic close through sheetState.hide() so the exit
-    // animation actually runs instead of the sheet vanishing in one frame.
-    fun closeAnimated() {
-        if (closing) return
-        closing = true
-        if (reducedMotion) onDismiss()
-        else scope.launch { try { sheetState.hide() } finally { onDismiss() } }
-    }
-    fun closeAfterSelectionFeedback() {
-        if (reducedMotion) closeAnimated()
-        else scope.launch { delay(180L); closeAnimated() }
-    }
 
     val isFa = LocalLayoutDirection.current == LayoutDirection.Rtl
     var tab by remember { mutableStateOf(initialTab) }
@@ -166,7 +171,6 @@ fun FirefoxSheet(
 
     LaunchedEffect(Unit) { bootCore() }
 
-    // Poll active sign-in session (from either browser WebView or direct form).
     LaunchedEffect(signInState?.id, signInState?.isFinished) {
         val active = signInState ?: return@LaunchedEffect
         if (active.isFinished) return@LaunchedEffect
@@ -188,8 +192,8 @@ fun FirefoxSheet(
                 break
             } else if (polled.isFinished) {
                 val err = polled.error.ifBlank { polled.message }
-                statusMsg = FirefoxCoreManager.friendlyFirefoxError(err, isFa)
-                browserError = FirefoxCoreManager.friendlyFirefoxError(err, isFa)
+                statusMsg = err
+                browserError = err
                 browserStatus = ""
                 ScanManager.logExternal("Firefox sign-in ended: ${polled.step} · $err", LogLevel.ERR)
                 showBrowserDialog = false
@@ -207,16 +211,12 @@ fun FirefoxSheet(
         fxState.coreReady -> s.firefoxOfflineBadge
         else -> "ERR"
     }
-    val statusBadgeColor by animateColorAsState(
-        targetValue = when {
-            busy || (!fxState.coreReady && fxState.coreError.isEmpty()) -> c.signalAmber
-            isOnline -> c.statusGreen
-            fxState.coreReady -> c.accent
-            else -> c.statusRed
-        },
-        animationSpec = tween(260, easing = FastOutSlowInEasing),
-        label = "firefoxStatusColor",
-    )
+    val statusBadgeColor = when {
+        busy || (!fxState.coreReady && fxState.coreError.isEmpty()) -> c.signalAmber
+        isOnline -> c.statusGreen
+        fxState.coreReady -> c.accent
+        else -> c.statusRed
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -233,7 +233,6 @@ fun FirefoxSheet(
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            // Studio-grade minimal header (Fx monogram + quiet inline status + circular close)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -297,7 +296,7 @@ fun FirefoxSheet(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .clickable { closeAnimated() },
+                        .clickable(onClick = onDismiss),
                     shape = CircleShape,
                     color = c.surfaceElevated,
                 ) {
@@ -307,7 +306,6 @@ fun FirefoxSheet(
                 }
             }
 
-            // Quiet monochrome sliding capsule tab switcher
             SlidingGlassSegmentedControl(
                 options = listOf(
                     FirefoxSheetTab.ACCOUNTS to s.firefoxTabAccounts,
@@ -320,12 +318,7 @@ fun FirefoxSheet(
                 fontSize = 12.5.sp,
             )
 
-            // Startup progress or error card
-            AnimatedVisibility(
-                visible = (busy || (!fxState.coreReady && fxState.coreError.isEmpty())),
-                enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
-                exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
-            ) {
+            if (busy || (!fxState.coreReady && fxState.coreError.isEmpty())) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -344,7 +337,7 @@ fun FirefoxSheet(
                             fontWeight = FontWeight.Medium,
                         )
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
+                            WavyIndeterminateProgressIndicator(
                                 color = c.accent,
                                 trackColor = c.surfaceElevated,
                                 strokeWidth = 3.6.dp,
@@ -356,11 +349,7 @@ fun FirefoxSheet(
                 }
             }
 
-            AnimatedVisibility(
-                visible = fxState.coreError.isNotEmpty(),
-                enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
-                exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
-            ) {
+            if (fxState.coreError.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
@@ -375,7 +364,7 @@ fun FirefoxSheet(
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Text(
-                            text = FirefoxCoreManager.friendlyFirefoxError(fxState.coreError, isFa),
+                            text = fxState.coreError,
                             color = c.statusRed,
                             fontSize = 11.5.sp,
                             fontFamily = FontFamily.Monospace,
@@ -402,20 +391,7 @@ fun FirefoxSheet(
                 }
             }
 
-            AnimatedContent(
-                targetState = tab,
-                transitionSpec = {
-                    val dir = if (targetState == FirefoxSheetTab.SERVERS) 1 else -1
-                    (fadeIn(tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing)) +
-                        slideInHorizontally(tween(if (reducedMotion) 0 else 260, easing = FastOutSlowInEasing)) { dir * it / 10 }) togetherWith
-                        (fadeOut(tween(if (reducedMotion) 0 else 160)) +
-                            slideOutHorizontally(tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing)) { -dir * it / 10 }) using
-                        SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.9f, stiffness = 320f) }
-                },
-                label = "firefoxTabContent",
-            ) { currentTab ->
-              Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            if (currentTab == FirefoxSheetTab.ACCOUNTS) {
+            if (tab == FirefoxSheetTab.ACCOUNTS) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -425,38 +401,22 @@ fun FirefoxSheet(
                 ) {
                     if (fxState.accounts.isNotEmpty()) {
                         items(fxState.accounts, key = { it.id }) { acc ->
-                          Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))) {
                             FirefoxAccountCard(
                                 account = acc,
-                                // One account action at a time: while any
-                                // account is busy every card must look
-                                // disabled, otherwise delete/refresh taps
-                                // on the other cards silently did nothing.
-                                isBusy = accountBusyId != null,
-                                isThisBusy = accountBusyId == acc.id,
+                                isBusy = accountBusyId == acc.id,
                                 onActivate = {
                                     if (accountBusyId != null) return@FirefoxAccountCard
                                     scope.launch {
                                         accountBusyId = acc.id
                                         statusMsg = ""
-                                        try {
-                                            FirefoxCoreManager.activateAccount(acc.id)
-                                                .onSuccess {
-                                                    Toast.makeText(
-                                                        ctx,
-                                                        if (isFa) "حساب فعال شد" else "Account is active",
-                                                        Toast.LENGTH_SHORT,
-                                                    ).show()
-                                                }
-                                                .onFailure { err ->
-                                                    val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
-                                                    statusMsg = msg
-                                                    ScanManager.logExternal("Firefox activate failed: $msg", LogLevel.ERR)
-                                                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                                                }
-                                        } finally {
-                                            accountBusyId = null
-                                        }
+                                        FirefoxCoreManager.activateAccount(acc.id)
+                                            .onFailure { err ->
+                                                val msg = err.message ?: "error"
+                                                statusMsg = msg
+                                                ScanManager.logExternal("Firefox activate failed: $msg", LogLevel.ERR)
+                                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                                            }
+                                        accountBusyId = null
                                     }
                                 },
                                 onRefresh = {
@@ -464,35 +424,21 @@ fun FirefoxSheet(
                                     scope.launch {
                                         accountBusyId = acc.id
                                         statusMsg = ""
-                                        try {
-                                            FirefoxCoreManager.refreshAccount(acc.id)
-                                                .onSuccess {
-                                                    // Report the verified state, not
-                                                    // just "refreshed": this button
-                                                    // is the account-active test.
-                                                    val checked = FirefoxCoreManager.state.value.accounts
-                                                        .firstOrNull { it.id == acc.id }
-                                                    val msg = when {
-                                                        checked == null ->
-                                                            if (isFa) "حساب در فهرست هسته پیدا نشد" else "Account not found in core list"
-                                                        checked.active ->
-                                                            if (isFa) "حساب فعال است" else "Account is active"
-                                                        checked.status.isNotBlank() && checked.status != "ready" ->
-                                                            if (isFa) "حساب فعال نیست: ${checked.status}" else "Account not active: ${checked.status}"
-                                                        else ->
-                                                            if (isFa) "حساب آماده است ولی فعال نیست" else "Account is ready but not active"
-                                                    }
-                                                    Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
-                                                }
-                                                .onFailure { err ->
-                                                    val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
-                                                    statusMsg = msg
-                                                    ScanManager.logExternal("Firefox refresh failed: $msg", LogLevel.ERR)
-                                                    Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                                                }
-                                        } finally {
-                                            accountBusyId = null
-                                        }
+                                        FirefoxCoreManager.refreshAccount(acc.id)
+                                            .onSuccess {
+                                                Toast.makeText(
+                                                    ctx,
+                                                    if (isFa) "اطلاعات حساب به‌روز شد" else "Account refreshed",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                            .onFailure { err ->
+                                                val msg = err.message ?: "error"
+                                                statusMsg = msg
+                                                ScanManager.logExternal("Firefox refresh failed: $msg", LogLevel.ERR)
+                                                Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                                            }
+                                        accountBusyId = null
                                     }
                                 },
                                 onRemove = {
@@ -501,7 +447,6 @@ fun FirefoxSheet(
                                     }
                                 },
                             )
-                          }
                         }
                     } else {
                         item {
@@ -538,7 +483,6 @@ fun FirefoxSheet(
                         }
                     }
 
-                    // Active 2FA / Email Code prompt card
                     val pending = signInState
                     if (pending != null && pending.needsInput) {
                         item {
@@ -583,7 +527,7 @@ fun FirefoxSheet(
                                                 scope.launch {
                                                     FirefoxCoreManager.answerSignIn(pending.id, verifyCode.trim())
                                                         .onSuccess { signInState = it }
-                                                        .onFailure { statusMsg = FirefoxCoreManager.friendlyFirefoxError(it.message ?: "error", isFa) }
+                                                        .onFailure { statusMsg = it.message ?: "error" }
                                                 }
                                             },
                                             modifier = Modifier.weight(1f),
@@ -621,7 +565,6 @@ fun FirefoxSheet(
                         }
                     }
 
-                    // Clean Add Account Card
                     item {
                         MachinedCard(
                             modifier = Modifier.fillMaxWidth(),
@@ -647,17 +590,7 @@ fun FirefoxSheet(
                                     accentActiveBorder = c.accent.copy(alpha = 0.50f),
                                 )
 
-                                AnimatedContent(
-                                    targetState = loginMode,
-                                    transitionSpec = {
-                                        (fadeIn(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) togetherWith
-                                            fadeOut(tween(if (reducedMotion) 0 else 150))) using
-                                            SizeTransform(clip = false) { _, _ -> spring(dampingRatio = 0.9f, stiffness = 340f) }
-                                    },
-                                    label = "firefoxLoginMode",
-                                ) { currentMode ->
-                                  Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                                if (currentMode == FirefoxLoginMode.BROWSER) {
+                                if (loginMode == FirefoxLoginMode.BROWSER) {
                                     Text(
                                         text = s.firefoxBrowserHint,
                                         fontFamily = VazirmatnFontFamily,
@@ -715,20 +648,14 @@ fun FirefoxSheet(
                                             scope.launch {
                                                 FirefoxCoreManager.startDirectSignIn(email.trim(), password)
                                                     .onSuccess { signInState = it }
-                                                    .onFailure { statusMsg = FirefoxCoreManager.friendlyFirefoxError(it.message ?: "error", isFa) }
+                                                    .onFailure { statusMsg = it.message ?: "error" }
                                             }
                                         },
                                         modifier = Modifier.fillMaxWidth(),
                                     )
                                 }
-                                  }
-                                }
 
-                                AnimatedVisibility(
-                                    visible = statusMsg.isNotEmpty(),
-                                    enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
-                                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
-                                ) {
+                                if (statusMsg.isNotEmpty()) {
                                     Surface(
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(10.dp),
@@ -761,7 +688,6 @@ fun FirefoxSheet(
                     }
                 }
             } else {
-                // Servers tab
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -776,7 +702,7 @@ fun FirefoxSheet(
                             .clickable(enabled = fxState.coreReady) {
                                 scope.launch {
                                     FirefoxCoreManager.setLocation("")
-                                    closeAfterSelectionFeedback()
+                                    onDismiss()
                                 }
                             },
                         shape = RoundedCornerShape(12.dp),
@@ -802,7 +728,7 @@ fun FirefoxSheet(
                             .clickable(enabled = fxState.coreReady) {
                                 scope.launch {
                                     FirefoxCoreManager.setLocation("fastest")
-                                    closeAfterSelectionFeedback()
+                                    onDismiss()
                                 }
                             },
                         shape = RoundedCornerShape(12.dp),
@@ -852,7 +778,7 @@ fun FirefoxSheet(
                                             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
                                         }
                                         .onFailure { err ->
-                                            val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
+                                            val msg = err.message ?: "error"
                                             pingErrorMsg = msg
                                             ScanManager.logExternal("Firefox ping failed: $msg", LogLevel.ERR)
                                             Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
@@ -883,13 +809,9 @@ fun FirefoxSheet(
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = fxState.isPinging,
-                    enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
-                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
-                ) {
+                if (fxState.isPinging) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
+                        WavyIndeterminateProgressIndicator(
                             color = c.accent,
                             trackColor = c.surfaceElevated,
                             strokeWidth = 3.4.dp,
@@ -899,11 +821,7 @@ fun FirefoxSheet(
                     }
                 }
 
-                AnimatedVisibility(
-                    visible = pingErrorMsg.isNotEmpty(),
-                    enter = expandVertically(tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing)) + fadeIn(tween(if (reducedMotion) 0 else 200)),
-                    exit = shrinkVertically(tween(if (reducedMotion) 0 else 200, easing = FastOutSlowInEasing)) + fadeOut(tween(if (reducedMotion) 0 else 150)),
-                ) {
+                if (pingErrorMsg.isNotEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp),
@@ -946,23 +864,19 @@ fun FirefoxSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         items(fxState.locations, key = { it.code }) { loc ->
-                          Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))) {
                             FirefoxLocationRow(
                                 loc = loc,
                                 selected = fxState.selection.equals(loc.code, ignoreCase = true),
                                 onClick = {
                                     scope.launch {
                                         FirefoxCoreManager.setLocation(loc.code)
-                                        closeAfterSelectionFeedback()
+                                        onDismiss()
                                     }
                                 },
                             )
-                          }
                         }
                     }
                 }
-            }
-              }
             }
         }
     }
@@ -1001,7 +915,7 @@ fun FirefoxSheet(
                             ScanManager.logExternal("Firefox browser sign-in started (id=${started.id.take(6)})", LogLevel.INFO)
                         }
                         .onFailure { err ->
-                            val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
+                            val msg = err.message ?: "error"
                             browserError = msg
                             statusMsg = msg
                             browserStatus = ""
@@ -1048,41 +962,30 @@ fun FirefoxSheet(
                             scope.launch {
                                 accountBusyId = pendingRemove.id
                                 statusMsg = ""
-                                try {
-                                    FirefoxCoreManager.removeAccount(pendingRemove.id)
-                                        .onSuccess {
-                                            ScanManager.logExternal("Firefox account removed", LogLevel.OK)
-                                            Toast.makeText(
-                                                ctx,
-                                                if (isFa) "حساب فایرفاکس حذف شد" else "Account removed",
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                            accountToRemove = null
-                                        }
-                                        .onFailure { err ->
-                                            // Keep the dialog open so the user
-                                            // can retry; closing it on failure
-                                            // made a transient error look like
-                                            // the account simply cannot be deleted.
-                                            val msg = FirefoxCoreManager.friendlyFirefoxError(err.message ?: "error", isFa)
-                                            statusMsg = msg
-                                            ScanManager.logExternal("Firefox remove failed: $msg", LogLevel.ERR)
-                                            Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
-                                        }
-                                } finally {
-                                    accountBusyId = null
-                                }
+                                FirefoxCoreManager.removeAccount(pendingRemove.id)
+                                    .onSuccess {
+                                        ScanManager.logExternal("Firefox account removed", LogLevel.OK)
+                                        Toast.makeText(
+                                            ctx,
+                                            if (isFa) "حساب فایرفاکس حذف شد" else "Account removed",
+                                            Toast.LENGTH_SHORT,
+                                        ).show()
+                                    }
+                                    .onFailure { err ->
+                                        val msg = err.message ?: "error"
+                                        statusMsg = msg
+                                        ScanManager.logExternal("Firefox remove failed: $msg", LogLevel.ERR)
+                                        Toast.makeText(ctx, msg, Toast.LENGTH_LONG).show()
+                                    }
+                                accountBusyId = null
+                                accountToRemove = null
                             }
                         },
                     shape = RoundedCornerShape(10.dp),
                     color = c.statusRed,
                 ) {
                     Text(
-                        text = when {
-                            accountBusyId != null -> if (isFa) "در حال حذف…" else "Removing…"
-                            isFa -> "حذف"
-                            else -> "Remove"
-                        },
+                        text = if (isFa) "حذف" else "Remove",
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
                         fontFamily = VazirmatnFontFamily,
                         color = Color.White,
@@ -1117,7 +1020,6 @@ fun FirefoxSheet(
 private fun FirefoxAccountCard(
     account: FirefoxAccount,
     isBusy: Boolean,
-    isThisBusy: Boolean,
     onActivate: () -> Unit,
     onRefresh: () -> Unit,
     onRemove: () -> Unit,
@@ -1132,7 +1034,7 @@ private fun FirefoxAccountCard(
     MachinedCard(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = !isBusy, onClick = onActivate),
+            .clickable(onClick = onActivate),
         cornerRadius = 16.dp,
         backgroundColor = if (account.active) c.surfaceElevated else c.surface,
         borderColor = if (account.active) c.statusGreen.copy(alpha = 0.55f) else c.hairline,
@@ -1252,9 +1154,9 @@ private fun FirefoxAccountCard(
                 }
             }
 
-            if (isThisBusy) {
+            if (isBusy) {
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator(
+                    WavyIndeterminateProgressIndicator(
                         color = c.accent,
                         trackColor = c.surfaceElevated,
                         strokeWidth = 3.2.dp,
@@ -1264,22 +1166,10 @@ private fun FirefoxAccountCard(
                 }
             }
 
-            if ((account.status.isNotBlank() && account.status != "ready") || account.reason.isNotBlank()) {
-                Text(
-                    text = listOf(account.status, account.reason)
-                        .filter { it.isNotBlank() }
-                        .joinToString(" · "),
-                    fontFamily = VazirmatnFontFamily,
-                    color = c.statusRed,
-                    fontSize = 11.sp,
-                    lineHeight = 16.sp,
-                )
-            }
-
             if (!account.unlimited && account.limitBytes > 0L) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                        app.subscanner.android.ui.components.WavyLinearProgressIndicator(
+                        WavyLinearProgressIndicator(
                             progress = pct,
                             color = if (pct > 0.85f) c.statusRed else c.statusGreen,
                             trackColor = c.surfaceElevated,
@@ -1315,16 +1205,11 @@ private fun FirefoxLocationRow(
         else -> c.inkMuted
     }
 
-    val rowBg by animateColorAsState(
-        targetValue = if (selected) c.surfaceElevated else Color.Transparent,
-        animationSpec = tween(220, easing = FastOutSlowInEasing),
-        label = "firefoxLocationBg",
-    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(14.dp))
-            .background(rowBg)
+            .background(if (selected) c.surfaceElevated else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1335,7 +1220,7 @@ private fun FirefoxLocationRow(
             horizontalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f),
         ) {
-            app.subscanner.android.ui.components.CountryCodeBadge(
+            CountryCodeBadge(
                 code = loc.code,
                 size = 38.dp,
                 highlighted = selected,
@@ -1347,7 +1232,7 @@ private fun FirefoxLocationRow(
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
                     fontSize = 14.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -1411,23 +1296,24 @@ private fun FxInputBox(
     onValueChange: (String) -> Unit,
 ) {
     val c = LocalSubColors.current
+    val outerDir = LocalLayoutDirection.current
     var showPassword by remember { mutableStateOf(false) }
 
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Surface(
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(12.dp),
-            color = c.consoleBg,
-            border = BorderStroke(1.dp, c.hairline),
+    Surface(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        color = c.consoleBg,
+        border = BorderStroke(1.dp, c.hairline),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 13.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(modifier = Modifier.weight(1f)) {
-                    if (value.isEmpty()) {
+            Box(modifier = Modifier.weight(1f)) {
+                if (value.isEmpty()) {
+                    CompositionLocalProvider(LocalLayoutDirection provides outerDir) {
                         Text(
                             text = hint,
                             color = c.inkMuted,
@@ -1435,8 +1321,11 @@ private fun FxInputBox(
                             fontFamily = VazirmatnFontFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
                         )
                     }
+                }
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     BasicTextField(
                         value = value,
                         onValueChange = onValueChange,
@@ -1456,19 +1345,19 @@ private fun FxInputBox(
                         modifier = Modifier.fillMaxWidth(),
                     )
                 }
-                if (isPassword) {
-                    Spacer(Modifier.width(8.dp))
-                    Box(
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .clickable { showPassword = !showPassword }
-                            .padding(4.dp),
-                    ) {
-                        if (showPassword) {
-                            EyeOffIcon(color = c.inkMuted, size = 16.dp)
-                        } else {
-                            EyeIcon(color = c.accent, size = 16.dp)
-                        }
+            }
+            if (isPassword) {
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showPassword = !showPassword }
+                        .padding(4.dp),
+                ) {
+                    if (showPassword) {
+                        EyeOffIcon(color = c.inkMuted, size = 16.dp)
+                    } else {
+                        EyeIcon(color = c.accent, size = 16.dp)
                     }
                 }
             }
@@ -1489,6 +1378,30 @@ private fun FirefoxBrowserSignInDialog(
     val s = LocalStrings.current
     val hookJs = remember { FirefoxCoreManager.buildWebChannelHookJs() }
     var loadProgress by remember { mutableIntStateOf(0) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+
+    // Cleanly destroy WebView and wipe Mozilla auth cookies/cache on dismiss
+    DisposableEffect(Unit) {
+        onDispose {
+            val wv = webViewRef
+            webViewRef = null
+            runCatching {
+                val cm = CookieManager.getInstance()
+                cm.removeAllCookies(null)
+                cm.flush()
+            }
+            if (wv != null) {
+                runCatching {
+                    wv.removeJavascriptInterface("ArmanFxa")
+                    wv.stopLoading()
+                    wv.loadUrl("about:blank")
+                    wv.clearHistory()
+                    wv.clearCache(true)
+                    wv.destroy()
+                }
+            }
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1554,7 +1467,7 @@ private fun FirefoxBrowserSignInDialog(
                     }
                     if (loadProgress in 1..99) {
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                            app.subscanner.android.ui.components.WavyLinearProgressIndicator(
+                            WavyLinearProgressIndicator(
                                 progress = loadProgress / 100f,
                                 color = c.accent,
                                 trackColor = c.surfaceElevated,
@@ -1568,7 +1481,6 @@ private fun FirefoxBrowserSignInDialog(
                 }
             }
 
-            // Live session status / error banner so user knows verification is running
             if (errorText.isNotEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -1616,6 +1528,7 @@ private fun FirefoxBrowserSignInDialog(
                 modifier = Modifier.fillMaxSize(),
                 factory = { context ->
                     WebView(context).apply {
+                        webViewRef = this
                         val cm = CookieManager.getInstance()
                         cm.setAcceptCookie(true)
                         cm.setAcceptThirdPartyCookies(this, true)
@@ -1624,61 +1537,71 @@ private fun FirefoxBrowserSignInDialog(
                             javaScriptEnabled = true
                             domStorageEnabled = true
                             databaseEnabled = true
-                            javaScriptCanOpenWindowsAutomatically = true
+                            javaScriptCanOpenWindowsAutomatically = false
                             setSupportMultipleWindows(false)
+                            allowFileAccess = false
+                            allowContentAccess = false
                             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
                             userAgentString = FirefoxCoreManager.FIREFOX_USER_AGENT
                         }
 
                         var lastToken = ""
+                        val webViewInstance = this
                         addJavascriptInterface(
                             object {
                                 @JavascriptInterface
                                 fun postMessage(raw: String) {
-                                    val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return
-                                    if (obj.optString("kind") != "webchannel") return
-                                    val detail = obj.optJSONObject("detail") ?: return
-                                    val id = detail.optString("id")
-                                    val msg = detail.optJSONObject("message") ?: return
-                                    val cmd = msg.optString("command")
-                                    val msgId = if (msg.has("messageId")) msg.get("messageId") else JSONObject.NULL
-                                    if (cmd.startsWith("fxaccounts:")) {
-                                        ScanManager.logExternal("FxA WebChannel ← $cmd", LogLevel.INFO)
-                                    }
-                                    when (cmd) {
-                                        "fxaccounts:fxa_status" -> {
-                                            val data = JSONObject()
-                                                .put("capabilities", JSONObject())
-                                                .put("signedInUser", JSONObject.NULL)
-                                            val js = FirefoxCoreManager.buildWebChannelReplyJs(
-                                                id = id,
-                                                messageId = msgId,
-                                                command = cmd,
-                                                dataJson = data.toString(),
-                                            )
-                                            post { evaluateJavascript(js, null) }
+                                    // Verify message origin on main thread before processing
+                                    webViewInstance.post {
+                                        if (!isTrustedFxaOrigin(webViewInstance.url)) {
+                                            ScanManager.logExternal("Blocked ArmanFxa message from untrusted origin", LogLevel.WARN)
+                                            return@post
                                         }
-                                        "fxaccounts:can_link_account" -> {
-                                            val js = FirefoxCoreManager.buildWebChannelReplyJs(
-                                                id = id,
-                                                messageId = msgId,
-                                                command = cmd,
-                                                dataJson = "{\"ok\":true}",
-                                            )
-                                            post { evaluateJavascript(js, null) }
+                                        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return@post
+                                        if (obj.optString("kind") != "webchannel") return@post
+                                        val detail = obj.optJSONObject("detail") ?: return@post
+                                        val id = detail.optString("id")
+                                        val msg = detail.optJSONObject("message") ?: return@post
+                                        val cmd = msg.optString("command")
+                                        val msgId = if (msg.has("messageId")) msg.get("messageId") else JSONObject.NULL
+                                        if (cmd.startsWith("fxaccounts:")) {
+                                            ScanManager.logExternal("FxA WebChannel ← $cmd", LogLevel.INFO)
                                         }
-                                        "fxaccounts:login", "fxaccounts:oauth_login" -> {
-                                            val data = msg.optJSONObject("data") ?: return
-                                            val rawTok = data.optString("sessionToken").ifBlank { data.optString("token") }
-                                            val tok = FirefoxCoreManager.normalizeSessionToken(rawTok)
-                                            if (!FirefoxCoreManager.isValidSessionToken(tok)) {
-                                                ScanManager.logExternal("FxA $cmd ignored: invalid session token format", LogLevel.WARN)
-                                                return
+                                        when (cmd) {
+                                            "fxaccounts:fxa_status" -> {
+                                                val data = JSONObject()
+                                                    .put("capabilities", JSONObject())
+                                                    .put("signedInUser", JSONObject.NULL)
+                                                val js = FirefoxCoreManager.buildWebChannelReplyJs(
+                                                    id = id,
+                                                    messageId = msgId,
+                                                    command = cmd,
+                                                    dataJson = data.toString(),
+                                                )
+                                                webViewInstance.evaluateJavascript(js, null)
                                             }
-                                            if (tok == lastToken) return
-                                            lastToken = tok
-                                            val em = data.optString("email")
-                                            post { onCapturedSession(em, tok) }
+                                            "fxaccounts:can_link_account" -> {
+                                                val js = FirefoxCoreManager.buildWebChannelReplyJs(
+                                                    id = id,
+                                                    messageId = msgId,
+                                                    command = cmd,
+                                                    dataJson = "{\"ok\":true}",
+                                                )
+                                                webViewInstance.evaluateJavascript(js, null)
+                                            }
+                                            "fxaccounts:login", "fxaccounts:oauth_login" -> {
+                                                val data = msg.optJSONObject("data") ?: return@post
+                                                val rawTok = data.optString("sessionToken").ifBlank { data.optString("token") }
+                                                val tok = FirefoxCoreManager.normalizeSessionToken(rawTok)
+                                                if (!FirefoxCoreManager.isValidSessionToken(tok)) {
+                                                    ScanManager.logExternal("FxA $cmd ignored: invalid session token format", LogLevel.WARN)
+                                                    return@post
+                                                }
+                                                if (tok == lastToken) return@post
+                                                lastToken = tok
+                                                val em = data.optString("email")
+                                                onCapturedSession(em, tok)
+                                            }
                                         }
                                     }
                                 }
@@ -1693,14 +1616,25 @@ private fun FirefoxBrowserSignInDialog(
                         }
 
                         webViewClient = object : WebViewClient() {
+                            override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                                val target = request?.url?.toString()
+                                if (!isAllowedAuthNavigationUrl(target)) {
+                                    ScanManager.logExternal("Blocked navigation outside Mozilla sign-in domains", LogLevel.WARN)
+                                    return true
+                                }
+                                return false
+                            }
+
                             override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                                view?.evaluateJavascript(hookJs, null)
+                                if (isTrustedFxaOrigin(url)) view?.evaluateJavascript(hookJs, null)
                             }
+
                             override fun onPageCommitVisible(view: WebView?, url: String?) {
-                                view?.evaluateJavascript(hookJs, null)
+                                if (isTrustedFxaOrigin(url)) view?.evaluateJavascript(hookJs, null)
                             }
+
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                view?.evaluateJavascript(hookJs, null)
+                                if (isTrustedFxaOrigin(url)) view?.evaluateJavascript(hookJs, null)
                             }
                         }
 

@@ -1,21 +1,13 @@
 package app.subscanner.android.core
 
-import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URI
 import java.net.URLDecoder
-import java.util.Base64
 
 object SubParser {
-
-    /** Hard cap on configs extracted/deduplicated from one source. */
-    const val MAX_EXTRACTED_CONFIGS = 20_000
-
-    /** Result of [extractConfigLinesDetailed]: capped lines + truncation flag. */
-    data class ExtractionResult(
-        val lines: List<String>,
-        val truncated: Boolean = false,
-    )
 
     val SUPPORTED_SCHEMES = listOf(
         "vless://",
@@ -32,24 +24,21 @@ object SubParser {
     private val WHITESPACE_REGEX = Regex("\\s+")
     private val URL_ENCODED_SCHEME_REGEX = Regex("(?:vless|vmess|trojan|ss|hy2|hysteria2)%3A%2F%2F", RegexOption.IGNORE_CASE)
     private val HTTP_URL_REGEX = Regex("https?://[^\\s<>\"'`\\)\\]]+", RegexOption.IGNORE_CASE)
+    private val HY2_PORT_HOP_REGEX = Regex(
+        "^((?:hy2|hysteria2)://(?:[^@/?#]+@)?(?:\\[[^\\]]+\\]|[^:/?#]+)):(\\d+-\\d+(?:,\\d+(?:-\\d+)?)*)([/?#]|$)",
+        RegexOption.IGNORE_CASE,
+    )
 
     fun safeBase64Decode(raw: String): String {
         val cleaned = raw
             .replace(ZERO_WIDTH_REGEX, "")
             .replace(WHITESPACE_REGEX, "")
-            .replace("-", "+")
-            .replace("_", "/")
             .trim()
         if (cleaned.isEmpty()) return ""
-        // Strip stray trailing '=' padding before re-padding to a multiple of 4.
-        val body = cleaned.trimEnd('=')
-        if (body.isEmpty()) return ""
-        val pad = body.length % 4
-        val padded = if (pad != 0) body + "=".repeat(4 - pad) else body
         return runCatching {
-            String(Base64.getDecoder().decode(padded), Charsets.UTF_8)
+            String(Base64Compat.decode(cleaned), Charsets.UTF_8)
         }.recoverCatching {
-            String(Base64.getMimeDecoder().decode(cleaned), Charsets.UTF_8)
+            String(Base64Compat.decodeLenient(cleaned), Charsets.UTF_8)
         }.getOrDefault("")
     }
 
@@ -65,47 +54,11 @@ object SubParser {
     private fun hasSupportedScheme(text: String): Boolean =
         SUPPORTED_SCHEMES.any { text.contains(it, ignoreCase = true) }
 
-    /** Accumulates extracted configs up to [MAX_EXTRACTED_CONFIGS]. */
-    private class ConfigCollector {
-        val lines = LinkedHashSet<String>()
-        var truncated = false
-            private set
-        val isFull: Boolean get() = lines.size >= MAX_EXTRACTED_CONFIGS
-
-        fun add(line: String) {
-            if (line in lines) return
-            if (isFull) {
-                truncated = true
-                return
-            }
-            lines.add(line)
-        }
-
-        fun markTruncated() {
-            truncated = true
-        }
-
-        fun addAll(items: Iterable<String>) {
-            for (item in items) {
-                add(item)
-                if (truncated) return
-            }
-        }
-    }
-
-    private fun extractLinesFromPlain(text: String, out: ConfigCollector) {
-        for (rawLine in text.lineSequence()) {
-            if (out.isFull) {
-                // Cap reached: flag truncation if any further config line
-                // follows (cheap scheme scan, no regex work).
-                if (hasSupportedScheme(rawLine)) {
-                    out.markTruncated()
-                    break
-                }
-                continue
-            }
+    private fun extractLinesFromPlain(text: String): List<String> {
+        val out = LinkedHashSet<String>()
+        text.lineSequence().forEach { rawLine ->
             val line = rawLine.replace(ZERO_WIDTH_REGEX, "").trim()
-            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) return@forEach
             val matches = INLINE_CONFIG_REGEX.findAll(line).toList()
             when {
                 matches.size >= 2 -> {
@@ -123,220 +76,126 @@ object SubParser {
                 }
             }
         }
+        return out.toList()
     }
 
-    /** Extracts HTTP(S) subscription URLs from raw clipboard text (supports multi-line paste). */
+    /** Extracts safe public HTTP(S) subscription URLs from raw clipboard text (supports multi-line paste). */
     fun extractSubscriptionUrls(rawText: String): List<String> {
         val cleaned = rawText.replace(ZERO_WIDTH_REGEX, "").trim()
         if (cleaned.isEmpty()) return emptyList()
         val out = LinkedHashSet<String>()
         HTTP_URL_REGEX.findAll(cleaned).forEach { m ->
             val u = m.value.trimEnd('.', ',', ';')
-            // Never surface a private/loopback subscription URL: QR/file/
-            // paste imports auto-fetch these, so a LAN URL here is an SSRF
-            // vector into the user's network. SubFetcher re-validates on
-            // the initial request and on every redirect hop.
-            if (u.length > 10 && !isBlockedSubscriptionUrl(u)) {
+            if (u.length > 10 && SubFetcher.isSafePublicHttpUrl(u)) {
                 out.add(u)
             }
         }
         return out.toList()
     }
 
-    fun extractConfigLines(rawContent: String): List<String> =
-        extractConfigLinesDetailed(rawContent).lines
+    fun extractConfigLines(rawContent: String): List<String> {
+        val trimmed = rawContent.replace(ZERO_WIDTH_REGEX, "").trim()
+        if (trimmed.isEmpty()) return emptyList()
 
-    /**
-     * Extracts share links from any supported subscription body, merging
-     * every format present instead of returning the first one that matches:
-     * plain links, URL-encoded links, whole-body/per-line Base64 (decoded
-     * recursively, depth-limited, so Base64-wrapped Clash/SIP008/JSON is
-     * found), Xray/sing-box JSON, SIP008 and Clash YAML. A mixed body
-     * (e.g. plain links + a Clash section) yields the union, deduplicated
-     * and capped at [MAX_EXTRACTED_CONFIGS].
-     */
-    fun extractConfigLinesDetailed(rawContent: String): ExtractionResult {
-        val collector = ConfigCollector()
-        try {
-            collectConfigs(rawContent.replace(ZERO_WIDTH_REGEX, ""), depth = 0, out = collector)
-        } catch (_: StackOverflowError) {
-            // Deeply nested JSON/Base64 in a hostile body: keep whatever was
-            // collected before the stack blew instead of crashing the import.
-        } catch (_: Throwable) {
-            // Parse boundary: malformed bodies yield what we have, never throw.
-        }
-        return ExtractionResult(collector.lines.toList(), collector.truncated)
-    }
-
-    private const val MAX_EXTRACT_DEPTH = 3
-    private val BASE64_BODY_REGEX = Regex("^[A-Za-z0-9+/=_-]+$")
-
-    private fun collectConfigs(rawText: String, depth: Int, out: ConfigCollector) {
-        if (depth > MAX_EXTRACT_DEPTH || out.isFull) return
-        val text = rawText.trim()
-        if (text.isEmpty()) return
-
-        // 1. Plain share links anywhere in the body.
-        if (hasSupportedScheme(text)) {
-            extractLinesFromPlain(text, out)
+        // 1. Direct plain share links
+        if (hasSupportedScheme(trimmed)) {
+            val direct = extractLinesFromPlain(trimmed)
+            if (direct.isNotEmpty()) return direct
         }
 
-        // 2. Structured bodies (merged with any plain links above).
-        val structuredStart = text.indexOfFirst { !it.isWhitespace() }
-        val firstChar = if (structuredStart >= 0) text[structuredStart] else ' '
-        if (firstChar == '{' || firstChar == '[') {
-            extractFromSip008(text, out)
-            extractFromJsonConfig(text, out)
-        }
-        if (text.contains("proxies:", ignoreCase = true)) {
-            extractFromClashYaml(text, out)
-        }
-        if (out.isFull) return
-
-        // 3. URL-encoded share links (vless%3A%2F%2F...).
-        if (URL_ENCODED_SCHEME_REGEX.containsMatchIn(text)) {
-            val decoded = urlDecode(text)
-            if (decoded != text) collectConfigs(decoded, depth + 1, out)
-            if (out.isFull) return
+        // 2. URL-encoded share links
+        if (URL_ENCODED_SCHEME_REGEX.containsMatchIn(trimmed)) {
+            val decodedUrl = urlDecode(trimmed)
+            if (hasSupportedScheme(decodedUrl)) {
+                val res = extractLinesFromPlain(decodedUrl)
+                if (res.isNotEmpty()) return res
+            }
         }
 
-        // Non-comment lines: comment-prefixed Base64 bundles
-        // ("#profile-title: ..." header + Base64 body) join into one blob.
-        val nonCommentLines = text.lineSequence()
+        // 3. Whole-body Base64 (up to 2 passes for double-encoded subscriptions)
+        var candidate = trimmed
+        repeat(2) {
+            val decoded = safeBase64Decode(candidate).replace(ZERO_WIDTH_REGEX, "").trim()
+            if (decoded.isEmpty() || decoded == candidate) return@repeat
+            if (hasSupportedScheme(decoded)) {
+                val res = extractLinesFromPlain(decoded)
+                if (res.isNotEmpty()) return res
+            }
+            if (URL_ENCODED_SCHEME_REGEX.containsMatchIn(decoded)) {
+                val urlDec = urlDecode(decoded)
+                val res = extractLinesFromPlain(urlDec)
+                if (res.isNotEmpty()) return res
+            }
+            candidate = decoded
+        }
+
+        // 4. Comment-prefixed Base64
+        val nonCommentLines = trimmed.lineSequence()
             .map { it.trim() }
-            .filter {
-                it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") &&
-                    !it.startsWith("REM ", ignoreCase = true)
-            }
+            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") && !it.startsWith("REM ", ignoreCase = true) }
             .toList()
-
-        // 4. Whole-body Base64 (single or double encoded; recursion handles
-        //    the second layer and any structured format inside).
-        val joined = nonCommentLines.joinToString("")
-        if (joined.length >= 24 && BASE64_BODY_REGEX.matches(joined)) {
+        if (nonCommentLines.isNotEmpty() && nonCommentLines.size < trimmed.lines().size) {
+            val joined = nonCommentLines.joinToString("")
             val decoded = safeBase64Decode(joined).replace(ZERO_WIDTH_REGEX, "").trim()
-            if (decoded.isNotEmpty() && decoded != text && looksLikeConfigBody(decoded)) {
-                collectConfigs(decoded, depth + 1, out)
-                if (out.isFull) return
+            if (hasSupportedScheme(decoded)) {
+                val res = extractLinesFromPlain(decoded)
+                if (res.isNotEmpty()) return res
+            }
+            if (decoded.startsWith("{") || decoded.startsWith("[")) {
+                val jsonRes = extractFromJsonConfig(decoded)
+                if (jsonRes.isNotEmpty()) return jsonRes
             }
         }
 
-        // 5. Individual Base64 lines inside a mixed body (plain links next
-        //    to Base64 lines / a Base64 Clash or SIP008 blob).
-        for (line in nonCommentLines) {
-            if (out.isFull) return
-            if (line.length < 40 || line.contains("://")) continue
-            if (!BASE64_BODY_REGEX.matches(line)) continue
-            val decoded = safeBase64Decode(line).replace(ZERO_WIDTH_REGEX, "").trim()
-            if (decoded.isNotEmpty() && decoded != line && looksLikeConfigBody(decoded)) {
-                collectConfigs(decoded, depth + 1, out)
+        // 5. Individual Base64-encoded lines inside a mixed subscription
+        val perLineOut = LinkedHashSet<String>()
+        nonCommentLines.forEach { line ->
+            if (line.length >= 40 && !line.contains("://") && !line.contains(' ') && !line.contains(':')) {
+                val dec = safeBase64Decode(line).replace(ZERO_WIDTH_REGEX, "").trim()
+                if (hasSupportedScheme(dec)) {
+                    perLineOut.addAll(extractLinesFromPlain(dec))
+                }
             }
         }
-    }
+        if (perLineOut.isNotEmpty()) return perLineOut.toList()
 
-    /** Cheap gate so Base64-looking garbage is not recursed into. */
-    private fun looksLikeConfigBody(text: String): Boolean {
-        if (hasSupportedScheme(text)) return true
-        val t = text.trimStart()
-        if (t.startsWith("{") || t.startsWith("[") ||
-            text.contains("proxies:", ignoreCase = true) ||
-            URL_ENCODED_SCHEME_REGEX.containsMatchIn(text)
-        ) return true
-        // Double-Base64 subscriptions: the first decoded layer is itself a
-        // Base64 blob with no visible scheme. Recursing is depth-capped
-        // (MAX_EXTRACT_DEPTH) and only real configs are ever collected, so
-        // Base64-shaped garbage costs at most a couple of wasted decodes.
-        val compact = text.filterNot { it.isWhitespace() }
-        return compact.length >= 24 && BASE64_BODY_REGEX.matches(compact)
-    }
-
-    /**
-     * SIP008 Shadowsocks JSON (`{"version":1,"servers":[{...}]}`) as ss://
-     * share links. Returns true when the body is SIP008-shaped (used by
-     * ImportDetector for classification), regardless of usable servers.
-     */
-    fun extractSip008Lines(raw: String): List<String> {
-        val collector = ConfigCollector()
-        val shaped = extractFromSip008(raw.trim(), collector)
-        return if (shaped) collector.lines.toList() else emptyList()
-    }
-
-    fun isSip008Body(raw: String): Boolean =
-        extractFromSip008(raw.trim(), ConfigCollector())
-
-    private fun extractFromSip008(text: String, out: ConfigCollector): Boolean {
-        val root = try {
-            JSONObject(text)
-        } catch (_: Throwable) {
-            return false
+        // 6. Xray / Sing-box JSON subscription bodies
+        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+            val jsonRes = extractFromJsonConfig(trimmed)
+            if (jsonRes.isNotEmpty()) return jsonRes
         }
-        val servers = root.optJSONArray("servers") ?: return false
-        if (servers.length() == 0) return false
-        var sawSip008Shape = false
-        for (i in 0 until servers.length()) {
-            if (out.isFull) break
-            val srv = servers.optJSONObject(i) ?: continue
-            val host = srv.optString("server", "").trim()
-            val port = srv.optInt("server_port", 0)
-            val method = srv.optString("method", "").trim()
-            val password = srv.optString("password", "")
-            if (host.isEmpty() || port !in 1..65535 || method.isEmpty() || password.isEmpty()) continue
-            sawSip008Shape = true
-            val userB64 = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("$method:$password".toByteArray(Charsets.UTF_8))
-            val formattedHost = if (":" in host && !host.startsWith("[")) "[$host]" else host
-            val plugin = srv.optString("plugin", "").trim()
-            val pluginOpts = srv.optString("plugin_opts", "").trim()
-            val query = if (plugin.isNotEmpty()) {
-                val value = if (pluginOpts.isNotEmpty()) "$plugin;$pluginOpts" else plugin
-                "?plugin=${urlEncode(value)}"
-            } else {
-                ""
-            }
-            val remark = srv.optString("remarks", "").trim()
-                .ifBlank { srv.optString("name", "").trim() }
-            val frag = if (remark.isNotEmpty()) "#${urlEncode(remark)}" else ""
-            out.add("ss://$userB64@$formattedHost:$port$query$frag")
+
+        // 7. Clash / Mihomo YAML subscription bodies
+        if (trimmed.contains("proxies:", ignoreCase = true)) {
+            val yamlRes = extractFromClashYaml(trimmed)
+            if (yamlRes.isNotEmpty()) return yamlRes
         }
-        return sawSip008Shape
+
+        return emptyList()
     }
 
     private fun urlEncode(value: String): String = runCatching {
         java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
     }.getOrDefault(value)
 
-    private fun extractFromJsonConfig(raw: String, out: ConfigCollector) {
-        try {
+    private fun extractFromJsonConfig(raw: String): List<String> {
+        val out = LinkedHashSet<String>()
+        runCatching {
             val objects = ArrayList<JSONObject>()
             val trimmed = raw.trim()
             if (trimmed.startsWith("[")) {
                 val arr = org.json.JSONArray(trimmed)
                 for (i in 0 until arr.length()) {
-                    if (out.isFull) break
-                    val obj = arr.optJSONObject(i)
-                    if (obj != null) {
-                        objects.add(obj)
-                    } else {
-                        // JSON array of bare share-link strings.
-                        val str = arr.optString(i, "").trim()
-                        if (SUPPORTED_SCHEMES.any { str.startsWith(it, ignoreCase = true) }) {
-                            out.add(str)
-                        }
-                    }
+                    arr.optJSONObject(i)?.let(objects::add)
                 }
             } else {
                 objects.add(JSONObject(trimmed))
             }
             for (root in objects) {
-                if (out.isFull) break
-                val defaultRemark = root.optString("remarks", "")
-                    .ifBlank { root.optString("ps", "") }
-                    .ifBlank { root.optString("name", "") }
-                    .trim()
+                val defaultRemark = root.optString("remarks", root.optString("ps", "")).trim()
                 val outbounds = root.optJSONArray("outbounds")
                 if (outbounds != null) {
                     for (i in 0 until outbounds.length()) {
-                        if (out.isFull) break
                         val ob = outbounds.optJSONObject(i) ?: continue
                         jsonOutboundToUri(ob, defaultRemark)?.let(out::add)
                     }
@@ -344,48 +203,23 @@ object SubParser {
                     jsonOutboundToUri(root, defaultRemark)?.let(out::add)
                 }
             }
-        } catch (_: Throwable) {
-            // Includes StackOverflowError from deeply nested JSON.
         }
+        return out.toList()
     }
-
-    // Outbound tags that are routing labels, not config names. Full Xray JSON
-    // configs (v2rayNG/Hiddify style) put the real name in the root "remarks"
-    // field and tag every proxy outbound literally "proxy"; using that tag as
-    // the remark made every manually-added config show up named "proxy".
-    private val GENERIC_OUTBOUND_TAGS = setOf(
-        "proxy", "direct", "block", "blocked", "dns-out", "dns", "freedom",
-        "blackhole", "selector", "urltest", "out", "outbound",
-    )
 
     private fun jsonOutboundToUri(ob: JSONObject, fallbackRemark: String): String? {
         val proto = ob.optString("protocol", ob.optString("type", "")).trim().lowercase()
-        val tag = ob.optString("tag", "").trim()
-        val remark = listOf(
-            ob.optString("remarks", ""),
-            ob.optString("ps", ""),
-            ob.optString("name", ""),
-            tag.takeUnless { it.lowercase() in GENERIC_OUTBOUND_TAGS }.orEmpty(),
-            fallbackRemark,
-        ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+        val remark = ob.optString("tag", fallbackRemark).trim().ifEmpty { fallbackRemark }
         val frag = if (remark.isNotEmpty()) "#${urlEncode(remark)}" else ""
 
         // Sing-box flat format has server/server_port on root object.
-        // Hysteria2 commonly omits the port, meaning 443.
-        if (ob.has("server") && (ob.has("server_port") || proto == "hysteria2" || proto == "hy2")) {
+        if (ob.has("server") && ob.has("server_port")) {
             val host = ob.optString("server", "").trim()
-            val port = ob.optInt("server_port", 0).takeIf { it in 1..65535 }
-                ?: if (proto == "hysteria2" || proto == "hy2") 443 else 0
+            val port = ob.optInt("server_port", 0)
             if (host.isEmpty() || port !in 1..65535) return null
             val formattedHost = if (":" in host && !host.startsWith("[")) "[$host]" else host
             val tlsObj = ob.optJSONObject("tls")
-            // Trojan is TLS by definition: no tls object means implicit TLS,
-            // only an explicit "enabled": false turns it off.
-            val tlsEnabled = if (proto == "trojan") {
-                tlsObj?.optBoolean("enabled", true) ?: true
-            } else {
-                tlsObj?.optBoolean("enabled", false) == true
-            }
+            val tlsEnabled = tlsObj?.optBoolean("enabled", false) == true
             val sni = tlsObj?.optString("server_name", "")?.trim().orEmpty()
             val reality = tlsObj?.optJSONObject("reality")
             val pbk = reality?.optString("public_key", "")?.trim().orEmpty()
@@ -439,7 +273,7 @@ object SubParser {
                         .put("tls", if (tlsEnabled) "tls" else "")
                         .put("sni", sni)
                         .put("fp", utlsFp)
-                    "vmess://${Base64.getEncoder().encodeToString(j.toString().toByteArray(Charsets.UTF_8))}"
+                    "vmess://${Base64Compat.encode(j.toString().toByteArray(Charsets.UTF_8))}"
                 }
                 "trojan" -> {
                     val pw = ob.optString("password", "").trim()
@@ -459,14 +293,22 @@ object SubParser {
                     val method = ob.optString("method", "").trim()
                     val pw = ob.optString("password", "").trim()
                     if (method.isEmpty() || pw.isEmpty()) return null
-                    val userB64 = Base64.getUrlEncoder().withoutPadding().encodeToString("$method:$pw".toByteArray(Charsets.UTF_8))
+                    val userB64 = Base64Compat.encodeUrlNoPad("$method:$pw".toByteArray(Charsets.UTF_8))
                     "ss://$userB64@$formattedHost:$port$frag"
                 }
                 "hysteria2", "hy2" -> {
                     val pw = ob.optString("password", "").trim()
-                    if (pw.isEmpty()) return null
-                    val qp = if (sni.isNotEmpty()) "?sni=${urlEncode(sni)}" else ""
-                    "hy2://${urlEncode(pw)}@$formattedHost:$port$qp$frag"
+                    val obfsObj = ob.optJSONObject("obfs")
+                    val obfsType = obfsObj?.optString("type", "")?.trim().orEmpty()
+                    val obfsPw = obfsObj?.optString("password", "")?.trim().orEmpty()
+                    val qp = buildList {
+                        if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
+                        if (obfsType.isNotEmpty()) add("obfs=${urlEncode(obfsType)}")
+                        if (obfsPw.isNotEmpty()) add("obfs-password=${urlEncode(obfsPw)}")
+                    }.joinToString("&")
+                    val qStr = if (qp.isNotEmpty()) "?$qp" else ""
+                    val auth = if (pw.isNotEmpty()) "${urlEncode(pw)}@" else ""
+                    "hy2://$auth$formattedHost:$port$qStr$frag"
                 }
                 else -> null
             }
@@ -476,9 +318,7 @@ object SubParser {
         val settings = ob.optJSONObject("settings") ?: return null
         val stream = ob.optJSONObject("streamSettings")
         val net = stream?.optString("network", "tcp")?.trim()?.lowercase()?.let { if (it == "raw") "tcp" else it } ?: "tcp"
-        val secRaw = stream?.optString("security", "")?.trim()?.lowercase().orEmpty()
-        // Trojan without an explicit security field is implicit TLS.
-        val sec = secRaw.ifEmpty { if (proto == "trojan") "tls" else "none" }
+        val sec = stream?.optString("security", "none")?.trim()?.lowercase() ?: "none"
         val tls = stream?.optJSONObject("tlsSettings")
         val reality = stream?.optJSONObject("realitySettings")
         val sni = reality?.optString("serverName", "")?.takeIf { it.isNotEmpty() }
@@ -487,6 +327,7 @@ object SubParser {
             ?: tls?.optString("fingerprint", "")?.takeIf { it.isNotEmpty() } ?: ""
         val pbk = reality?.optString("publicKey", "") ?: ""
         val sid = reality?.optString("shortId", "") ?: ""
+        val spx = reality?.optString("spiderX", "") ?: ""
         val ws = stream?.optJSONObject("wsSettings")
         val xhttp = stream?.optJSONObject("xhttpSettings")
         val hu = stream?.optJSONObject("httpupgradeSettings")
@@ -498,6 +339,7 @@ object SubParser {
             ?: xhttp?.optString("path", "/")
             ?: hu?.optString("path", "/") ?: "/"
         val serviceName = grpc?.optString("serviceName", "") ?: ""
+        val grpcMode = if (grpc?.optBoolean("multiMode", false) == true) "multi" else ""
 
         return when (proto) {
             "vless" -> {
@@ -517,10 +359,12 @@ object SubParser {
                     if (fp.isNotEmpty()) add("fp=${urlEncode(fp)}")
                     if (pbk.isNotEmpty()) add("pbk=${urlEncode(pbk)}")
                     if (sid.isNotEmpty()) add("sid=${urlEncode(sid)}")
+                    if (spx.isNotEmpty()) add("spx=${urlEncode(spx)}")
                     if (flow.isNotEmpty()) add("flow=${urlEncode(flow)}")
                     if (wsHost.isNotEmpty()) add("host=${urlEncode(wsHost)}")
                     if (net in setOf("ws", "xhttp", "httpupgrade")) add("path=${urlEncode(path)}")
                     if (net == "grpc" && serviceName.isNotEmpty()) add("serviceName=${urlEncode(serviceName)}")
+                    if (grpcMode.isNotEmpty()) add("mode=$grpcMode")
                 }.joinToString("&")
                 "vless://$uuid@$fh:$port?$qp$frag"
             }
@@ -545,7 +389,7 @@ object SubParser {
                     .put("tls", if (sec == "tls") "tls" else "")
                     .put("sni", sni)
                     .put("fp", fp)
-                "vmess://${Base64.getEncoder().encodeToString(j.toString().toByteArray(Charsets.UTF_8))}"
+                "vmess://${Base64Compat.encode(j.toString().toByteArray(Charsets.UTF_8))}"
             }
             "trojan" -> {
                 val srv = settings.optJSONArray("servers")?.optJSONObject(0)
@@ -559,9 +403,13 @@ object SubParser {
                     add("security=$sec")
                     if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
                     if (fp.isNotEmpty()) add("fp=${urlEncode(fp)}")
+                    if (pbk.isNotEmpty()) add("pbk=${urlEncode(pbk)}")
+                    if (sid.isNotEmpty()) add("sid=${urlEncode(sid)}")
+                    if (spx.isNotEmpty()) add("spx=${urlEncode(spx)}")
                     if (wsHost.isNotEmpty()) add("host=${urlEncode(wsHost)}")
                     if (net in setOf("ws", "xhttp", "httpupgrade")) add("path=${urlEncode(path)}")
                     if (net == "grpc" && serviceName.isNotEmpty()) add("serviceName=${urlEncode(serviceName)}")
+                    if (grpcMode.isNotEmpty()) add("mode=$grpcMode")
                 }.joinToString("&")
                 "trojan://${urlEncode(pw)}@$fh:$port?$qp$frag"
             }
@@ -573,104 +421,273 @@ object SubParser {
                 val pw = srv?.optString("password", "")?.ifEmpty { settings.optString("password", "") } ?: settings.optString("password", "")
                 if (host.isEmpty() || method.isEmpty() || pw.isEmpty() || port !in 1..65535) return null
                 val fh = if (":" in host && !host.startsWith("[")) "[$host]" else host
-                val userB64 = Base64.getUrlEncoder().withoutPadding().encodeToString("$method:$pw".toByteArray(Charsets.UTF_8))
+                val userB64 = Base64Compat.encodeUrlNoPad("$method:$pw".toByteArray(Charsets.UTF_8))
                 "ss://$userB64@$fh:$port$frag"
             }
             else -> null
         }
     }
 
-    private fun extractFromClashYaml(yaml: String, out: ConfigCollector) {
-        var inProxies = false
-        var current = LinkedHashMap<String, String>()
+    // ========================================================================
+    // CLASH YAML PARSER (NESTED FLOW MAPS/ARRAYS + ARBITRARY BLOCK INDENTATION)
+    // ========================================================================
+    private fun parseInlineYamlArray(str: String): List<Any> {
+        val inner = str.trim().removePrefix("[").removeSuffix("]")
+        val items = ArrayList<Any>()
+        val cur = StringBuilder()
+        var quote: Char? = null
+        var depth = 0
+        for (i in inner.indices) {
+            val ch = inner[i]
+            if (quote != null) {
+                if (ch == quote && (i == 0 || inner[i - 1] != '\\')) quote = null
+                cur.append(ch)
+                continue
+            }
+            if (ch == '"' || ch == '\'') {
+                quote = ch
+                cur.append(ch)
+                continue
+            }
+            if (ch == '{' || ch == '[') depth++
+            if (ch == '}' || ch == ']') depth = (depth - 1).coerceAtLeast(0)
+            if (depth == 0 && ch == ',') {
+                if (cur.isNotBlank()) items.add(cleanYamlValue(cur.toString()))
+                cur.clear()
+                continue
+            }
+            cur.append(ch)
+        }
+        if (cur.isNotBlank()) items.add(cleanYamlValue(cur.toString()))
+        return items
+    }
 
-        fun unquote(v: String): String = v.trim().trim('"', '\'')
+    private fun parseInlineYamlObject(str: String): MutableMap<String, Any> {
+        val inner = str.trim().removePrefix("{").removeSuffix("}")
+        val obj = LinkedHashMap<String, Any>()
+        val key = StringBuilder()
+        val valBuf = StringBuilder()
+        var inKey = true
+        var quote: Char? = null
+        var depth = 0
+
+        fun commit() {
+            val k = key.toString().trim().trim('"', '\'').lowercase()
+            if (k.isNotEmpty()) {
+                obj[k] = cleanYamlValue(valBuf.toString())
+            }
+            key.clear()
+            valBuf.clear()
+            inKey = true
+        }
+
+        for (i in inner.indices) {
+            val ch = inner[i]
+            if (quote != null) {
+                if (ch == quote && (i == 0 || inner[i - 1] != '\\')) quote = null
+                if (inKey) key.append(ch) else valBuf.append(ch)
+                continue
+            }
+            if (ch == '"' || ch == '\'') {
+                quote = ch
+                if (inKey) key.append(ch) else valBuf.append(ch)
+                continue
+            }
+            if (ch == '{' || ch == '[') depth++
+            if (ch == '}' || ch == ']') depth = (depth - 1).coerceAtLeast(0)
+            if (depth == 0 && ch == ':' && inKey) {
+                inKey = false
+                continue
+            }
+            if (depth == 0 && ch == ',') {
+                commit()
+                continue
+            }
+            if (inKey) key.append(ch) else valBuf.append(ch)
+        }
+        commit()
+        return obj
+    }
+
+    private fun cleanYamlValue(raw: String): Any {
+        var v = raw.trim()
+        if (v.isEmpty()) return ""
+        if (v.startsWith("{") && v.endsWith("}")) return parseInlineYamlObject(v)
+        if (v.startsWith("[") && v.endsWith("]")) return parseInlineYamlArray(v)
+        if ((v.startsWith("\"") && v.endsWith("\"")) || (v.startsWith("'") && v.endsWith("'"))) {
+            return v.substring(1, v.length - 1)
+        }
+        val commentIdx = v.indexOf(" #")
+        if (commentIdx >= 0) v = v.substring(0, commentIdx).trim()
+        return v
+    }
+
+    private data class YamlFrame(
+        val indent: Int,
+        val map: MutableMap<String, Any>,
+        var lastKey: String? = null,
+    )
+
+    private fun extractFromClashYaml(yaml: String): List<String> {
+        val out = LinkedHashSet<String>()
+        var inProxies = false
+        var itemIndent = -1
+        var current: MutableMap<String, Any>? = null
+        val stack = ArrayList<YamlFrame>()
 
         fun flushCurrent() {
-            if (current.isEmpty()) return
-            clashMapToUri(current)?.let(out::add)
-            current = LinkedHashMap()
+            val cur = current ?: return
+            clashAnyMapToUri(cur)?.let(out::add)
+            current = null
+            stack.clear()
         }
 
         for (rawLine in yaml.lineSequence()) {
-            if (out.isFull) break
-            val line = rawLine.trimEnd()
-            val trimmed = line.trim()
+            val trimmed = rawLine.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
             if (!inProxies) {
-                if (trimmed.startsWith("proxies:", ignoreCase = true)) inProxies = true
+                if (trimmed.startsWith("proxies:", ignoreCase = true)) {
+                    inProxies = true
+                    itemIndent = -1
+                }
                 continue
             }
-            // Leaving top-level proxies section
-            if (!line.startsWith(" ") && !line.startsWith("\t") && !trimmed.startsWith("-")) {
+            val indent = rawLine.indexOfFirst { !it.isWhitespace() }.coerceAtLeast(0)
+            if (indent == 0 && !trimmed.startsWith("-")) {
                 flushCurrent()
                 break
             }
-            // Inline flow map: - {name: foo, type: vless, server: ..., port: 443, ...}
-            if (trimmed.startsWith("- {") && trimmed.endsWith("}")) {
+            if (trimmed.startsWith("-") && trimmed.removePrefix("-").trim().startsWith("{") && trimmed.endsWith("}")) {
                 flushCurrent()
-                val body = trimmed.removePrefix("- {").removeSuffix("}")
-                val map = LinkedHashMap<String, String>()
-                body.split(",").forEach { pair ->
-                    val idx = pair.indexOf(":")
-                    if (idx > 0) {
-                        val k = pair.substring(0, idx).trim().lowercase()
-                        val v = unquote(pair.substring(idx + 1))
-                        if (k.isNotEmpty() && v.isNotEmpty()) map[k] = v
-                    }
-                }
-                clashMapToUri(map)?.let(out::add)
+                val body = trimmed.substring(trimmed.indexOf('{'))
+                clashAnyMapToUri(parseInlineYamlObject(body))?.let(out::add)
                 continue
             }
             if (trimmed.startsWith("- ")) {
-                flushCurrent()
-                val rest = trimmed.removePrefix("- ").trim()
-                val idx = rest.indexOf(":")
-                if (idx > 0) {
-                    current[rest.substring(0, idx).trim().lowercase()] = unquote(rest.substring(idx + 1))
+                val isNewProxy = itemIndent == -1 || indent <= itemIndent
+                if (isNewProxy) {
+                    flushCurrent()
+                    itemIndent = indent
+                    val map = LinkedHashMap<String, Any>()
+                    current = map
+                    val frame = YamlFrame(indent = indent + 2, map = map)
+                    stack.add(frame)
+                    val rest = trimmed.removePrefix("- ").trim()
+                    val idx = rest.indexOf(":")
+                    if (idx > 0) {
+                        val k = rest.substring(0, idx).trim().trim('"', '\'').lowercase()
+                        val vRaw = rest.substring(idx + 1).trim()
+                        if (vRaw.isEmpty()) {
+                            map[k] = LinkedHashMap<String, Any>()
+                        } else {
+                            map[k] = cleanYamlValue(vRaw)
+                        }
+                        frame.lastKey = k
+                    }
+                    continue
+                }
+                if (current != null && stack.isNotEmpty()) {
+                    while (stack.size > 1 && indent < stack.last().indent) stack.removeAt(stack.lastIndex)
+                    val top = stack.last()
+                    val lk = top.lastKey
+                    if (lk != null) {
+                        @Suppress("UNCHECKED_CAST")
+                        val list = (top.map[lk] as? MutableList<Any>) ?: ArrayList<Any>().also { top.map[lk] = it }
+                        list.add(cleanYamlValue(trimmed.removePrefix("- ").trim()))
+                    }
                 }
                 continue
             }
-            val idx = trimmed.indexOf(":")
-            if (idx > 0) {
-                val k = trimmed.substring(0, idx).trim().lowercase()
-                val v = unquote(trimmed.substring(idx + 1))
-                if (k.isNotEmpty() && v.isNotEmpty() && k != "ws-opts" && k != "reality-opts" && k != "grpc-opts" && k != "headers") {
-                    current.putIfAbsent(k, v)
+            if (current != null && stack.isNotEmpty()) {
+                val idx = trimmed.indexOf(":")
+                if (idx <= 0) continue
+                val k = trimmed.substring(0, idx).trim().trim('"', '\'').lowercase()
+                val vRaw = trimmed.substring(idx + 1).trim()
+
+                while (stack.size > 1 && indent < stack.last().indent) stack.removeAt(stack.lastIndex)
+                var target = stack.last()
+                val lk = target.lastKey
+                @Suppress("UNCHECKED_CAST")
+                if (indent > target.indent && lk != null && target.map[lk] is MutableMap<*, *>) {
+                    val nested = YamlFrame(indent = indent, map = target.map[lk] as MutableMap<String, Any>)
+                    stack.add(nested)
+                    target = nested
                 }
+                if (vRaw.isEmpty()) {
+                    target.map[k] = LinkedHashMap<String, Any>()
+                } else {
+                    target.map[k] = cleanYamlValue(vRaw)
+                }
+                target.lastKey = k
             }
         }
         flushCurrent()
+        return out.toList()
     }
 
-    private fun clashMapToUri(m: Map<String, String>): String? {
-        val type = m["type"]?.lowercase() ?: return null
-        val host = m["server"] ?: return null
-        // Hysteria2 commonly omits the port, meaning 443.
-        val port = m["port"]?.toIntOrNull()?.takeIf { it in 1..65535 }
-            ?: if (type == "hysteria2" || type == "hy2") 443 else return null
-        val name = m["name"].orEmpty()
+    @Suppress("UNCHECKED_CAST")
+    private fun clashAnyMapToUri(m: Map<String, Any>): String? {
+        fun str(map: Map<String, Any>?, vararg keys: String): String {
+            if (map == null) return ""
+            for (k in keys) {
+                val v = map[k]
+                if (v is String && v.isNotBlank()) return v.trim()
+                if (v is Number || v is Boolean) return v.toString()
+            }
+            return ""
+        }
+        fun subMap(map: Map<String, Any>?, key: String): Map<String, Any>? = map?.get(key) as? Map<String, Any>
+        fun strList(map: Map<String, Any>?, key: String): List<String> {
+            val v = map?.get(key) ?: return emptyList()
+            return when (v) {
+                is List<*> -> v.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+                is String -> v.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                else -> emptyList()
+            }
+        }
+
+        val type = str(m, "type").lowercase()
+        val host = str(m, "server")
+        val port = str(m, "port").toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        if (type.isEmpty() || host.isEmpty()) return null
+        val name = str(m, "name")
         val frag = if (name.isNotEmpty()) "#${urlEncode(name)}" else ""
         val fh = if (":" in host && !host.startsWith("[")) "[$host]" else host
-        val net = (m["network"] ?: "tcp").lowercase()
-        // Trojan is TLS by definition: only an explicit tls: false disables
-        // it; a missing tls field must not downgrade the node to plaintext.
-        val tls = when {
-            m["tls"].equals("true", ignoreCase = true) -> true
-            m["tls"].equals("false", ignoreCase = true) -> false
-            else -> type == "trojan"
-        }
-        val sni = m["servername"] ?: m["sni"].orEmpty()
-        val fp = m["client-fingerprint"].orEmpty()
-        val wsHost = m["host"].orEmpty()
-        val path = m["path"] ?: "/"
-        val pbk = m["public-key"].orEmpty()
-        val sid = m["short-id"].orEmpty()
-        val serviceName = m["grpc-service-name"].orEmpty()
+        val net = str(m, "network").lowercase().ifEmpty { "tcp" }
+        val tls = str(m, "tls").equals("true", ignoreCase = true)
+        val sni = str(m, "servername", "sni")
+        val fp = str(m, "client-fingerprint", "fp")
+        val alpn = strList(m, "alpn").joinToString(",")
+        val pcs = str(m, "fingerprint")
+
+        val wsOpts = subMap(m, "ws-opts")
+        val wsHeaders = subMap(wsOpts, "headers")
+        val grpcOpts = subMap(m, "grpc-opts")
+        val realityOpts = subMap(m, "reality-opts")
+        val h2Opts = subMap(m, "h2-opts")
+        val httpOpts = subMap(m, "http-opts")
+        val httpHeaders = subMap(httpOpts, "headers")
+
+        val wsHost = str(wsHeaders, "host").ifEmpty {
+            strList(h2Opts, "host").firstOrNull().orEmpty()
+        }.ifEmpty {
+            strList(httpHeaders, "host").firstOrNull().orEmpty()
+        }.ifEmpty { str(m, "host") }
+        val path = str(wsOpts, "path").ifEmpty {
+            str(h2Opts, "path")
+        }.ifEmpty {
+            strList(httpOpts, "path").firstOrNull().orEmpty()
+        }.ifEmpty { str(m, "path").ifEmpty { "/" } }
+
+        val pbk = str(realityOpts, "public-key").ifEmpty { str(m, "public-key") }
+        val sid = str(realityOpts, "short-id").ifEmpty { str(m, "short-id") }
+        val spx = str(realityOpts, "spider-x").ifEmpty { str(m, "spider-x") }
+        val serviceName = str(grpcOpts, "grpc-service-name").ifEmpty { str(m, "grpc-service-name") }
+        val mode = str(m, "mode")
 
         return when (type) {
             "vless" -> {
-                val uuid = m["uuid"] ?: return null
+                val uuid = str(m, "uuid").ifEmpty { return null }
                 val sec = if (pbk.isNotEmpty()) "reality" else if (tls) "tls" else "none"
                 val qp = buildList {
                     add("encryption=none")
@@ -678,56 +695,77 @@ object SubParser {
                     add("security=$sec")
                     if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
                     if (fp.isNotEmpty()) add("fp=${urlEncode(fp)}")
+                    if (alpn.isNotEmpty()) add("alpn=${urlEncode(alpn)}")
                     if (pbk.isNotEmpty()) add("pbk=${urlEncode(pbk)}")
                     if (sid.isNotEmpty()) add("sid=${urlEncode(sid)}")
-                    m["flow"]?.takeIf { it.isNotEmpty() }?.let { add("flow=${urlEncode(it)}") }
+                    if (spx.isNotEmpty()) add("spx=${urlEncode(spx)}")
+                    str(m, "flow").takeIf { it.isNotEmpty() }?.let { add("flow=${urlEncode(it)}") }
                     if (wsHost.isNotEmpty()) add("host=${urlEncode(wsHost)}")
-                    if (net == "ws") add("path=${urlEncode(path)}")
+                    if (net in setOf("ws", "xhttp", "httpupgrade")) add("path=${urlEncode(path)}")
                     if (net == "grpc" && serviceName.isNotEmpty()) add("serviceName=${urlEncode(serviceName)}")
+                    if (mode.isNotEmpty()) add("mode=${urlEncode(mode)}")
                 }.joinToString("&")
                 "vless://$uuid@$fh:$port?$qp$frag"
             }
             "vmess" -> {
-                val uuid = m["uuid"] ?: return null
+                val uuid = str(m, "uuid").ifEmpty { return null }
                 val j = JSONObject()
                     .put("v", "2")
                     .put("ps", name)
                     .put("add", host)
                     .put("port", port.toString())
                     .put("id", uuid)
-                    .put("aid", m["alterid"] ?: "0")
-                    .put("scy", m["cipher"] ?: "auto")
+                    .put("aid", str(m, "alterid").ifEmpty { "0" })
+                    .put("scy", str(m, "cipher").ifEmpty { "auto" })
                     .put("net", net)
                     .put("host", wsHost)
                     .put("path", if (net == "grpc") serviceName else path)
                     .put("tls", if (tls) "tls" else "")
                     .put("sni", sni)
                     .put("fp", fp)
-                "vmess://${Base64.getEncoder().encodeToString(j.toString().toByteArray(Charsets.UTF_8))}"
+                    .put("alpn", alpn)
+                "vmess://${Base64Compat.encode(j.toString().toByteArray(Charsets.UTF_8))}"
             }
             "trojan" -> {
-                val pw = m["password"] ?: return null
+                val pw = str(m, "password").ifEmpty { return null }
+                val sec = if (pbk.isNotEmpty()) "reality" else if (tls || str(m, "tls").isEmpty()) "tls" else "none"
                 val qp = buildList {
                     add("type=${urlEncode(net)}")
-                    add("security=${if (tls) "tls" else "none"}")
+                    add("security=$sec")
                     if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
                     if (fp.isNotEmpty()) add("fp=${urlEncode(fp)}")
+                    if (alpn.isNotEmpty()) add("alpn=${urlEncode(alpn)}")
+                    if (pbk.isNotEmpty()) add("pbk=${urlEncode(pbk)}")
+                    if (sid.isNotEmpty()) add("sid=${urlEncode(sid)}")
+                    if (spx.isNotEmpty()) add("spx=${urlEncode(spx)}")
                     if (wsHost.isNotEmpty()) add("host=${urlEncode(wsHost)}")
-                    if (net == "ws") add("path=${urlEncode(path)}")
+                    if (net in setOf("ws", "xhttp", "httpupgrade")) add("path=${urlEncode(path)}")
                     if (net == "grpc" && serviceName.isNotEmpty()) add("serviceName=${urlEncode(serviceName)}")
+                    if (mode.isNotEmpty()) add("mode=${urlEncode(mode)}")
                 }.joinToString("&")
                 "trojan://${urlEncode(pw)}@$fh:$port?$qp$frag"
             }
             "ss" -> {
-                val method = m["cipher"] ?: return null
-                val pw = m["password"] ?: return null
-                val userB64 = Base64.getUrlEncoder().withoutPadding().encodeToString("$method:$pw".toByteArray(Charsets.UTF_8))
+                val method = str(m, "cipher").ifEmpty { return null }
+                val pw = str(m, "password").ifEmpty { return null }
+                val userB64 = Base64Compat.encodeUrlNoPad("$method:$pw".toByteArray(Charsets.UTF_8))
                 "ss://$userB64@$fh:$port$frag"
             }
             "hysteria2", "hy2" -> {
-                val pw = m["password"] ?: return null
-                val qp = if (sni.isNotEmpty()) "?sni=${urlEncode(sni)}" else ""
-                "hy2://${urlEncode(pw)}@$fh:$port$qp$frag"
+                val pw = str(m, "password")
+                val obfs = str(m, "obfs")
+                val obfsPw = str(m, "obfs-password")
+                val ports = str(m, "ports")
+                val qp = buildList {
+                    if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
+                    if (obfs.isNotEmpty()) add("obfs=${urlEncode(obfs)}")
+                    if (obfsPw.isNotEmpty()) add("obfs-password=${urlEncode(obfsPw)}")
+                    if (ports.isNotEmpty()) add("mport=${urlEncode(ports)}")
+                    if (pcs.isNotEmpty()) add("pinSHA256=${urlEncode(pcs)}")
+                }.joinToString("&")
+                val qStr = if (qp.isNotEmpty()) "?$qp" else ""
+                val auth = if (pw.isNotEmpty()) "${urlEncode(pw)}@" else ""
+                "hy2://$auth$fh:$port$qStr$frag"
             }
             else -> null
         }
@@ -750,7 +788,7 @@ object SubParser {
 
     fun parseConfig(rawConfig: String): NodeDetails? {
         val config = rawConfig.trim()
-        return try {
+        return runCatching {
             when {
                 config.startsWith("vmess://", ignoreCase = true) -> parseVmess(config)
                 config.startsWith("ss://", ignoreCase = true) -> parseShadowsocks(config)
@@ -760,10 +798,7 @@ object SubParser {
                     config.startsWith("hysteria2://", ignoreCase = true) -> parseUriScheme(config)
                 else -> null
             }
-        } catch (_: Throwable) {
-            // Parse boundary (incl. StackOverflowError from nested JSON).
-            null
-        }
+        }.getOrNull()
     }
 
     private fun parseVmess(config: String): NodeDetails? {
@@ -785,6 +820,7 @@ object SubParser {
         val cipher = if (cipherRaw in VALID_VMESS_CIPHERS) cipherRaw else "auto"
         val hostHeader = json.optString("host", "").trim()
         val sni = json.optString("sni", "").trim().ifEmpty { hostHeader.ifEmpty { host } }
+        val pathVal = json.optString("path", "/").trim().ifEmpty { "/" }
 
         return NodeDetails(
             protocol = "vmess",
@@ -798,9 +834,11 @@ object SubParser {
             security = security,
             sni = sni,
             hostHeader = hostHeader,
-            path = json.optString("path", "/").trim().ifEmpty { "/" },
+            path = pathVal,
             fp = json.optString("fp", "chrome").trim().ifEmpty { "chrome" },
             alpn = json.optString("alpn", "").trim(),
+            mode = json.optString("type", "").trim().lowercase(),
+            serviceName = if (net == "grpc") pathVal else "",
         )
     }
 
@@ -810,15 +848,15 @@ object SubParser {
         val hostPort: String
         if ("@" in body) {
             val splitIdx = body.lastIndexOf("@")
-            val rawUser = body.substring(0, splitIdx)
-            hostPort = body.substring(splitIdx + 1)
+            val rawUser = urlDecode(body.substring(0, splitIdx))
+            hostPort = body.substring(splitIdx + 1).trimEnd('/')
             userPart = if (":" in rawUser) rawUser else safeBase64Decode(rawUser)
         } else {
-            val decoded = safeBase64Decode(body)
+            val decoded = safeBase64Decode(urlDecode(body))
             val splitIdx = decoded.lastIndexOf("@")
             if (splitIdx <= 0) return null
             userPart = decoded.substring(0, splitIdx)
-            hostPort = decoded.substring(splitIdx + 1)
+            hostPort = decoded.substring(splitIdx + 1).trimEnd('/')
         }
         val colonIdx = userPart.indexOf(":")
         if (colonIdx <= 0) return null
@@ -847,59 +885,75 @@ object SubParser {
         val schemeEnd = config.indexOf("://")
         if (schemeEnd <= 0) return null
         val scheme = config.substring(0, schemeEnd).lowercase()
-        val withoutFragment = config.substringBefore("#")
+        val isHy2 = scheme == "hy2" || scheme == "hysteria2"
+        var withoutFragment = config.substringBefore("#")
+        var portHopping = ""
+
+        if (isHy2) {
+            val hop = HY2_PORT_HOP_REGEX.find(withoutFragment)
+            if (hop != null) {
+                portHopping = hop.groupValues[2]
+                val firstPort = portHopping.split('-', ',').firstOrNull().orEmpty()
+                if (firstPort.isNotEmpty()) {
+                    withoutFragment = "${hop.groupValues[1]}:$firstPort${hop.groupValues[3]}${withoutFragment.substring(hop.range.last + 1)}"
+                }
+            }
+        }
+
         val uri = parseRobustUri(withoutFragment) ?: return null
         val host = uri.host?.trim()?.trim('[', ']') ?: return null
-        // Hysteria2 share links commonly omit the port, meaning 443.
-        val port = if (uri.port == -1 && (scheme == "hy2" || scheme == "hysteria2")) {
-            443
-        } else {
-            uri.port
-        }
+        val rawPort = uri.port
+        val port = if (rawPort == -1) 443 else rawPort
         if (host.isEmpty() || port !in 1..65535) return null
         val secret = urlDecode(uri.rawUserInfo ?: "").trim()
-        if (secret.isEmpty() || secret.any { it.isWhitespace() }) return null
+        if ((!isHy2 && secret.isEmpty()) || secret.any { it.isWhitespace() }) return null
 
+        // parseQueryParams already decodes keys & values once (avoid double URL-decoding!)
         val params = parseQueryParams(uri.rawQuery)
         fun q(key: String, default: String = ""): String = params[key]?.trim().orEmpty().ifEmpty { default }
+
+        if (isHy2 && portHopping.isEmpty()) {
+            portHopping = q("mport")
+        }
 
         val defaultSec = if (scheme in setOf("trojan", "hy2", "hysteria2")) "tls" else "none"
         val netRaw = q("type", "tcp").lowercase()
         val net = if (netRaw == "raw") "tcp" else netRaw
-        val path = urlDecode(q("path", "/")).ifEmpty { "/" }
+        val path = q("path", "/").ifEmpty { "/" }
 
         return NodeDetails(
-            protocol = if (scheme == "hy2" || scheme == "hysteria2") "hysteria2" else scheme,
+            protocol = if (isHy2) "hysteria2" else scheme,
             host = host,
             port = port,
             secret = secret,
             net = net,
             headerType = q("headerType", "none").lowercase(),
             security = q("security", defaultSec).lowercase(),
-            sni = q("sni").ifEmpty { host },
+            sni = q("sni").ifEmpty { q("peer").ifEmpty { host } },
             hostHeader = q("host"),
             path = path,
             fp = q("fp", "chrome"),
-            alpn = urlDecode(q("alpn", "")),
+            alpn = q("alpn", ""),
             pbk = q("pbk", ""),
             sid = q("sid", ""),
-            spx = urlDecode(q("spx", "")),
+            spx = q("spx", ""),
             flow = q("flow", ""),
             encryption = q("encryption", "none"),
             mode = q("mode", ""),
-            serviceName = urlDecode(q("serviceName").ifEmpty { q("path", "") }),
-            pcs = q("pcs", ""),
+            serviceName = q("serviceName").ifEmpty { q("path", "") },
+            pcs = q("pcs").ifEmpty { q("pinSHA256", "") },
             vcn = q("vcn", ""),
+            obfs = q("obfs", ""),
+            obfsPassword = q("obfs-password", ""),
+            portHopping = portHopping,
         )
     }
 
     private fun parseRobustUri(raw: String): URI? {
         return runCatching { URI(raw) }.getOrNull() ?: runCatching {
-            // Some share links include unencoded brackets/spaces inside query values.
             val qIdx = raw.indexOf("?")
-            if (qIdx == -1) return null
-            val base = raw.substring(0, qIdx)
-            val query = raw.substring(qIdx + 1)
+            val base = if (qIdx == -1) raw else raw.substring(0, qIdx)
+            val query = if (qIdx == -1) "" else raw.substring(qIdx + 1)
                 .replace("|", "%7C")
                 .replace("^", "%5E")
                 .replace(" ", "%20")
@@ -910,17 +964,10 @@ object SubParser {
                 .replace(">", "%3E")
                 .replace("`", "%60")
                 .replace("\\", "%5C")
-            URI("$base?$query")
+            val safeBase = base.replace(" ", "%20")
+            URI(if (qIdx == -1) safeBase else "$safeBase?$query")
         }.getOrNull()
     }
-
-    // Share-link query keys are case-insensitive in the wild (SNI=, Type=,
-    // ServiceName=...). Keys are canonicalized to the spelling parseUriScheme
-    // looks up; values are never case-folded (paths/passwords stay exact).
-    private val CANONICAL_QUERY_KEYS = mapOf(
-        "servicename" to "serviceName",
-        "headertype" to "headerType",
-    )
 
     fun parseQueryParams(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
@@ -928,12 +975,14 @@ object SubParser {
         for (pair in rawQuery.split("&")) {
             if (pair.isEmpty()) continue
             val idx = pair.indexOf("=")
-            val rawKey = if (idx == -1) pair else pair.substring(0, idx)
-            val lower = urlDecode(rawKey).trim().lowercase()
-            if (lower.isEmpty()) continue
-            val k = CANONICAL_QUERY_KEYS[lower] ?: lower
-            val v = if (idx == -1) "" else urlDecode(pair.substring(idx + 1))
-            out.putIfAbsent(k, v)
+            if (idx == -1) {
+                val k = urlDecode(pair)
+                if (k.isNotEmpty()) out.putIfAbsent(k, "")
+            } else {
+                val k = urlDecode(pair.substring(0, idx))
+                val v = pair.substring(idx + 1)
+                if (k.isNotEmpty()) out.putIfAbsent(k, urlDecode(v))
+            }
         }
         return out
     }
@@ -945,256 +994,110 @@ object SubParser {
     }
 
     fun extractRemark(rawConfig: String): String {
-        val remark = if (rawConfig.startsWith("vmess://", ignoreCase = true)) {
+        if (rawConfig.startsWith("vmess://", ignoreCase = true)) {
             val payload = rawConfig.substring(8).substringBefore("#").trim()
             val decoded = safeBase64Decode(payload)
-            try {
-                JSONObject(decoded).optString("ps", "").trim()
-            } catch (_: Throwable) {
-                ""
-            }
-        } else {
-            val frag = rawConfig.substringAfter("#", "")
-            if (frag.isEmpty()) "" else urlDecode(frag).trim()
+            return runCatching { JSONObject(decoded).optString("ps", "").trim() }.getOrDefault("")
         }
-        // Configs cached before the JSON remark fix carry the outbound tag
-        // ("proxy") as their fragment/ps; treat it as unnamed so callers fall
-        // back to host/exit IP instead of showing "proxy" for every node.
-        return if (remark.lowercase() in GENERIC_OUTBOUND_TAGS) "" else remark
+        val frag = rawConfig.substringAfter("#", "")
+        return if (frag.isEmpty()) "" else urlDecode(frag).trim()
     }
 
-    /**
-     * True for loopback/private/link-local/reserved literal hosts and local
-     * names, including the encodings resolvers accept but naive dotted-quad
-     * checks miss: trailing-dot localhost, decimal/octal/hex IPv4 forms
-     * (2130706433, 0177.0.0.1, 0x7f000001, 127.1), IPv4-mapped/compatible
-     * IPv6 (::ffff:127.0.0.1), NAT64/6to4-embedded IPv4, fe80::/10,
-     * fc00::/7. Numeric-looking but unparseable hosts fail closed.
-     * Hostnames that merely *resolve* to private addresses are not covered
-     * here (no DNS lookup); see SubFetcher for the fetch-time checks.
-     */
+    private fun isPrivateIpv4Bytes(b0: Int, b1: Int, b2: Int): Boolean {
+        return b0 == 0 ||
+            b0 == 10 ||
+            b0 == 127 ||
+            (b0 == 100 && b1 in 64..127) ||
+            (b0 == 169 && b1 == 254) ||
+            (b0 == 172 && b1 in 16..31) ||
+            (b0 == 192 && b1 == 168) ||
+            (b0 == 192 && b1 == 0 && b2 == 0) ||
+            (b0 == 198 && (b1 == 18 || b1 == 19)) ||
+            b0 >= 224
+    }
+
+    fun isPrivateOrLoopbackInetAddress(addr: InetAddress): Boolean {
+        if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+            addr.isSiteLocalAddress || addr.isMulticastAddress
+        ) {
+            return true
+        }
+        val bytes = addr.address
+        if (addr is Inet4Address && bytes.size == 4) {
+            return isPrivateIpv4Bytes(bytes[0].toInt() and 0xFF, bytes[1].toInt() and 0xFF, bytes[2].toInt() and 0xFF)
+        }
+        if (addr is Inet6Address && bytes.size == 16) {
+            val first = bytes[0].toInt() and 0xFF
+            // Unique local fc00::/7
+            if ((first and 0xFE) == 0xFC) return true
+            // IPv4-mapped IPv6 ::ffff:a.b.c.d
+            val isV4Mapped = (0..9).all { bytes[it] == 0.toByte() } &&
+                bytes[10] == 0xFF.toByte() && bytes[11] == 0xFF.toByte()
+            if (isV4Mapped) {
+                return isPrivateIpv4Bytes(bytes[12].toInt() and 0xFF, bytes[13].toInt() and 0xFF, bytes[14].toInt() and 0xFF)
+            }
+            // NAT64 64:ff9b::/96
+            if (bytes[0] == 0x00.toByte() && bytes[1] == 0x64.toByte() &&
+                bytes[2] == 0xFF.toByte() && bytes[3] == 0x9B.toByte()
+            ) {
+                return true
+            }
+        }
+        return false
+    }
+
     fun isPrivateOrLoopbackHost(host: String): Boolean {
-        var h = host.trim().lowercase().trim('[', ']')
-        h = h.substringBefore("%25").substringBefore('%') // zone id
-        h = h.trimEnd('.')
-        if (h.isEmpty()) return true
-        if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") ||
-            h.endsWith(".internal") || h.endsWith(".home.arpa") || h.endsWith(".lan")
-        ) {
+        val h = host.trim().lowercase().trim('[', ']').substringBefore('%')
+        if (h.isEmpty() || h == "localhost" || h.endsWith(".local") || h.endsWith(".localhost") || h.endsWith(".internal")) {
             return true
         }
-        if (':' in h) return isBlockedIpv6(h)
-        parseInetAtonIpv4(h)?.let { return isBlockedIpv4(it) }
-        // All-numeric host that inet_aton parsing rejected (overflow, bad
-        // octal, too many parts): a resolver might still interpret it, so
-        // fail closed instead of treating it as a public hostname.
-        if (h.split('.').all { part -> NUMERIC_HOST_PART_REGEX.matches(part) }) return true
-        return false
-    }
-
-    private val NUMERIC_HOST_PART_REGEX = Regex("0[xX][0-9a-fA-F]+|[0-9]+")
-
-    /**
-     * True when [url] must never be fetched as a subscription: non-http(s)
-     * scheme, missing host, or a private/loopback/link-local literal host
-     * (see [isPrivateOrLoopbackHost]). Used for the initial URL and every
-     * redirect hop; public subscription URLs pass unchanged.
-     */
-    fun isBlockedSubscriptionUrl(url: String): Boolean {
-        val u = url.trim()
-        val schemeEnd = u.indexOf("://")
-        if (schemeEnd <= 0) return true
-        val scheme = u.substring(0, schemeEnd).lowercase()
-        if (scheme != "http" && scheme != "https") return true
-        val authority = u.substring(schemeEnd + 3)
-            .substringBefore('/').substringBefore('?').substringBefore('#')
-        val hostPort = authority.substringAfterLast('@')
-        val rawHost = if (hostPort.startsWith("[")) {
-            hostPort.substringBefore(']').removePrefix("[")
-        } else {
-            hostPort.substringBefore(':')
+        val parts = h.split(".")
+        if (parts.size == 4 && parts.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
+            return isPrivateIpv4Bytes(parts[0].toInt(), parts[1].toInt(), parts[2].toInt())
         }
-        if (rawHost.isEmpty()) return true
-        // Percent-encoded host bytes (%31%32%37.0.0.1): decode before the
-        // check; anything still encoded afterwards fails closed.
-        val host = if ('%' in rawHost && ':' !in rawHost) {
-            urlDecode(rawHost)
-        } else {
-            rawHost
-        }
-        if ('%' in host && ':' !in host) return true
-        return isPrivateOrLoopbackHost(host)
-    }
-
-    /** inet_aton() semantics: 1-4 decimal/octal/hex parts -> 32-bit value. */
-    private fun parseInetAtonIpv4(host: String): Long? {
-        val parts = host.split('.')
-        if (parts.size > 4) return null
-        val values = LongArray(parts.size)
-        for ((i, part) in parts.withIndex()) {
-            if (part.isEmpty()) return null
-            values[i] = when {
-                part.startsWith("0x", ignoreCase = true) ->
-                    part.substring(2).takeIf { it.isNotEmpty() }?.toLongOrNull(16) ?: return null
-                part.length > 1 && part.startsWith("0") ->
-                    // Leading zero means octal in inet_aton; 8/9 make it invalid.
-                    if (part.all { it in '0'..'7' }) part.toLongOrNull(8) ?: return null else return null
-                part.all { it.isDigit() } -> part.toLongOrNull() ?: return null
-                else -> return null
-            }
-            if (values[i] < 0L) return null
-        }
-        val n = parts.size
-        for (i in 0 until n - 1) {
-            if (values[i] > 255L) return null
-        }
-        val lastLimit = 1L shl (8 * (5 - n))
-        if (values[n - 1] >= lastLimit) return null
-        var result = values[n - 1]
-        for (i in 0 until n - 1) {
-            result = result or (values[i] shl (24 - 8 * i))
-        }
-        return result
-    }
-
-    private fun isBlockedIpv4(value: Long): Boolean {
-        val a = ((value shr 24) and 0xFF).toInt()
-        val b = ((value shr 16) and 0xFF).toInt()
-        val c = ((value shr 8) and 0xFF).toInt()
-        return a == 0 || // "this host" / unspecified block
-            a == 10 || // RFC1918
-            a == 127 || // loopback
-            (a == 100 && b in 64..127) || // CGNAT shared address space
-            (a == 169 && b == 254) || // link-local (incl. cloud metadata)
-            (a == 172 && b in 16..31) || // RFC1918
-            (a == 192 && b == 168) || // RFC1918
-            (a == 192 && b == 0 && c == 0) || // IETF special registry
-            (a == 198 && (b == 18 || b == 19)) || // benchmarking / fake-IP
-            a >= 224 // multicast + reserved + broadcast
-    }
-
-    private fun isBlockedIpv6(host: String): Boolean {
-        val bytes = parseIpv6Bytes(host) ?: return true // fail closed
-        fun byteAt(i: Int): Int = bytes[i].toInt() and 0xFF
-        if (bytes.all { it.toInt() == 0 }) return true // :: unspecified
-        if ((0 until 15).all { byteAt(it) == 0 } && byteAt(15) == 1) return true // ::1
-        if (byteAt(0) == 0xFF) return true // multicast
-        if (byteAt(0) and 0xFE == 0xFC) return true // fc00::/7 unique-local
-        if (byteAt(0) == 0xFE && byteAt(1) and 0xC0 == 0x80) return true // fe80::/10 link-local
-        if (byteAt(0) == 0xFE && byteAt(1) and 0xC0 == 0xC0) return true // fec0::/10 site-local
-        fun embeddedIpv4(offset: Int): Long =
-            (byteAt(offset).toLong() shl 24) or (byteAt(offset + 1).toLong() shl 16) or
-                (byteAt(offset + 2).toLong() shl 8) or byteAt(offset + 3).toLong()
-        // IPv4-mapped ::ffff:a.b.c.d and IPv4-compatible ::a.b.c.d
-        if ((0 until 10).all { byteAt(it) == 0 } &&
-            ((byteAt(10) == 0xFF && byteAt(11) == 0xFF) || (byteAt(10) == 0 && byteAt(11) == 0))
-        ) {
-            return isBlockedIpv4(embeddedIpv4(12))
-        }
-        // NAT64 well-known 64:ff9b::/96 embeds the IPv4 target.
-        if (byteAt(0) == 0x00 && byteAt(1) == 0x64 && byteAt(2) == 0xFF && byteAt(3) == 0x9B &&
-            (4 until 12).all { byteAt(it) == 0 }
-        ) {
-            return isBlockedIpv4(embeddedIpv4(12))
-        }
-        // NAT64 local-use 64:ff9b:1::/48.
-        if (byteAt(0) == 0x00 && byteAt(1) == 0x64 && byteAt(2) == 0xFF && byteAt(3) == 0x9B &&
-            byteAt(4) == 0x00 && byteAt(5) == 0x01
-        ) {
+        if (h == "::" || h == "::1" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd") || h.startsWith("ff") || h.startsWith("64:ff9b:")) {
             return true
         }
-        // 6to4 2002::/16 embeds the IPv4 relay/target in bytes 2..5.
-        if (byteAt(0) == 0x20 && byteAt(1) == 0x02) {
-            return isBlockedIpv4(embeddedIpv4(2))
-        }
-        // Teredo 2001:0000::/32 embeds the server IPv4 in bytes 4..7.
-        if (byteAt(0) == 0x20 && byteAt(1) == 0x01 && byteAt(2) == 0 && byteAt(3) == 0) {
-            return isBlockedIpv4(embeddedIpv4(4))
-        }
-        return false
-    }
-
-    /** Parses an IPv6 literal (with optional embedded IPv4 tail) to 16 bytes. */
-    private fun parseIpv6Bytes(host: String): ByteArray? {
-        fun parseSide(side: String): List<Int>? {
-            if (side.isEmpty()) return emptyList()
-            val groups = ArrayList<Int>()
-            val parts = side.split(':')
-            for ((index, part) in parts.withIndex()) {
-                if (part.isEmpty()) return null
-                if ('.' in part) {
-                    if (index != parts.lastIndex) return null
-                    val v4 = parseInetAtonIpv4(part) ?: return null
-                    groups.add(((v4 shr 16) and 0xFFFF).toInt())
-                    groups.add((v4 and 0xFFFF).toInt())
-                } else {
-                    if (part.length > 4 || !part.all { it in '0'..'9' || it in 'a'..'f' }) return null
-                    groups.add(part.toInt(16))
+        // IPv4-mapped IPv6 literal forms: ::ffff:127.0.0.1 or ::ffff:7f00:1
+        if (h.startsWith("::ffff:")) {
+            val tail = h.removePrefix("::ffff:")
+            if (tail.contains('.')) {
+                val p = tail.split('.')
+                if (p.size == 4 && p.all { it.toIntOrNull()?.let { n -> n in 0..255 } == true }) {
+                    return isPrivateIpv4Bytes(p[0].toInt(), p[1].toInt(), p[2].toInt())
+                }
+            } else {
+                val hex = tail.split(':')
+                if (hex.size == 2) {
+                    val hi = hex[0].toIntOrNull(16)
+                    val lo = hex[1].toIntOrNull(16)
+                    if (hi != null && lo != null) {
+                        return isPrivateIpv4Bytes((hi ushr 8) and 0xFF, hi and 0xFF, (lo ushr 8) and 0xFF)
+                    }
                 }
             }
-            return groups
+            return true
         }
-        val halves = host.split("::")
-        if (halves.size > 2) return null
-        val groups: List<Int> = if (halves.size == 1) {
-            val parsed = parseSide(halves[0]) ?: return null
-            if (parsed.size != 8) return null
-            parsed
-        } else {
-            val left = parseSide(halves[0]) ?: return null
-            val right = parseSide(halves[1]) ?: return null
-            if (left.size + right.size > 7) return null
-            left + List(8 - left.size - right.size) { 0 } + right
-        }
-        val bytes = ByteArray(16)
-        for ((i, group) in groups.withIndex()) {
-            bytes[i * 2] = (group shr 8).toByte()
-            bytes[i * 2 + 1] = group.toByte()
-        }
-        return bytes
+        return false
     }
 
-    /**
-     * Parses + deduplicates [rawConfigs], capped at [MAX_EXTRACTED_CONFIGS]
-     * results ([onTruncated] fires when the cap cuts input off).
-     * [isCancelled] is polled periodically (ensureActive equivalent for this
-     * non-suspend API) and aborts with [CancellationException]. A key is
-     * marked seen only after its outbound builds successfully, so a later
-     * working variant of a broken first occurrence is not suppressed.
-     */
     fun deduplicate(
         rawConfigs: List<String>,
         skipPrivateHosts: Boolean = true,
         onProgress: ((done: Int, total: Int) -> Unit)? = null,
-        isCancelled: () -> Boolean = { false },
-        onTruncated: (() -> Unit)? = null,
     ): List<ParsedNode> {
-        val seen = HashSet<String>()
+        val seen = HashSet<String>(rawConfigs.size)
         val result = ArrayList<ParsedNode>()
         val total = rawConfigs.size
         for (i in rawConfigs.indices) {
-            if (i % 250 == 0 && isCancelled()) throw CancellationException("deduplicate cancelled")
-            if (result.size >= MAX_EXTRACTED_CONFIGS) {
-                onTruncated?.invoke()
-                break
-            }
             val raw = rawConfigs[i]
             val details = parseConfig(raw)
             if (details != null &&
-                (!skipPrivateHosts || !isPrivateOrLoopbackHost(details.host))
+                (!skipPrivateHosts || !isPrivateOrLoopbackHost(details.host)) &&
+                seen.add(details.dedupKey()) &&
+                XrayConfigBuilder.buildOutbound(details, "chk", allowInsecure = false) != null
             ) {
-                val key = details.dedupKey()
-                if (key !in seen) {
-                    val built = try {
-                        XrayConfigBuilder.buildOutbound(details, "chk", allowInsecure = false)
-                    } catch (_: Throwable) {
-                        null
-                    }
-                    if (built != null) {
-                        seen.add(key)
-                        result.add(ParsedNode(rawConfig = raw, details = details))
-                    }
-                }
+                result.add(ParsedNode(rawConfig = raw, details = details))
             }
             val done = i + 1
             if (onProgress != null && (done % 250 == 0 || done == total)) {

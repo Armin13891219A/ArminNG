@@ -61,7 +61,7 @@ object Ed25519Verifier {
             ByteArray(32) { i -> cleanHex.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
         }.getOrNull() ?: return false
         val sigBytes = runCatching {
-            java.util.Base64.getDecoder().decode(sigBase64.trim())
+            Base64Compat.decode(sigBase64.trim())
         }.getOrNull() ?: return false
         return verify(pubBytes, message, sigBytes)
     }

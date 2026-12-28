@@ -7,9 +7,16 @@ import android.content.Intent
 import androidx.core.content.FileProvider
 import app.subscanner.android.core.CountryGroup
 import app.subscanner.android.core.ResultsExporter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 object ExportHelper {
+
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     fun copyText(context: Context, label: String, text: String) {
         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return
@@ -24,23 +31,43 @@ object ExportHelper {
     }
 
     fun shareTxtFile(context: Context, fileName: String, content: String, chooserTitle: String) {
-        val exportsDir = File(context.filesDir, "exports").apply { mkdirs() }
-        val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-        val target = File(exportsDir, safeName)
-        target.writeText(content, Charsets.UTF_8)
+        val appCtx = context.applicationContext
+        ioScope.launch {
+            val uri = runCatching {
+                val exportsDir = File(appCtx.filesDir, "exports").apply { mkdirs() }
+                val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                val target = File(exportsDir, safeName)
+                val tmp = File(exportsDir, "$safeName.tmp")
+                tmp.writeText(content, Charsets.UTF_8)
+                if (!tmp.renameTo(target)) {
+                    target.writeText(content, Charsets.UTF_8)
+                    tmp.delete()
+                }
+                FileProvider.getUriForFile(
+                    appCtx,
+                    "${appCtx.packageName}.fileprovider",
+                    target,
+                )
+            }.getOrNull() ?: return@launch
 
-        val uri = FileProvider.getUriForFile(
-            context,
-            "${context.packageName}.fileprovider",
-            target,
-        )
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_STREAM, uri)
-            putExtra(Intent.EXTRA_TITLE, safeName)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            withContext(Dispatchers.Main) {
+                runCatching {
+                    val safeName = fileName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_TITLE, safeName)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    val chooser = Intent.createChooser(intent, chooserTitle).apply {
+                        if (context !is android.app.Activity) {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    }
+                    context.startActivity(chooser)
+                }
+            }
         }
-        context.startActivity(Intent.createChooser(intent, chooserTitle))
     }
 
     fun formatAll(groups: List<CountryGroup>): String = ResultsExporter.formatCombined(groups)

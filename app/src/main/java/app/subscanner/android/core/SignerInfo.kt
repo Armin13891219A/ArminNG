@@ -22,7 +22,7 @@ object SignerInfo {
                 PackageManager.GET_SIGNATURES
             }
             val info = pm.getPackageInfo(pkg, flags)
-            extractFirstCertSha256(info)
+            extractCurrentCertSha256(info)
         }.getOrNull()
     }
 
@@ -36,15 +36,20 @@ object SignerInfo {
                 PackageManager.GET_SIGNATURES
             }
             val info = pm.getPackageArchiveInfo(apkFile.absolutePath, flags) ?: return null
-            extractFirstCertSha256(info)
+            extractCurrentCertSha256(info)
         }.getOrNull()
     }
 
-    private fun extractFirstCertSha256(info: android.content.pm.PackageInfo): String? {
+    private fun extractCurrentCertSha256(info: android.content.pm.PackageInfo): String? {
         val sigBytes = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             val si = info.signingInfo ?: return null
-            val sigs = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
-            sigs?.firstOrNull()?.toByteArray()
+            if (si.hasMultipleSigners()) {
+                si.apkContentsSigners?.firstOrNull()?.toByteArray()
+            } else {
+                // signingCertificateHistory is ordered oldest -> newest; lastOrNull() is the active rotated cert
+                si.signingCertificateHistory?.lastOrNull()?.toByteArray()
+                    ?: si.apkContentsSigners?.firstOrNull()?.toByteArray()
+            }
         } else {
             @Suppress("DEPRECATION")
             info.signatures?.firstOrNull()?.toByteArray()
@@ -53,20 +58,13 @@ object SignerInfo {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
-    /** True only for exactly 64 hex chars (a SHA-256 digest in hex form). */
-    fun isValidSha256Hex(value: String?): Boolean {
-        val clean = value?.trim() ?: return false
-        return clean.length == 64 && clean.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
-    }
-
     fun formatColonFingerprint(sha256Hex: String?): String {
-        val clean = sha256Hex?.trim()?.lowercase()?.takeIf { isValidSha256Hex(it) } ?: return "—"
+        val clean = sha256Hex?.trim()?.lowercase()?.takeIf { it.length == 64 } ?: return "—"
         return clean.chunked(2).joinToString(":") { it.uppercase() }
     }
 
     fun shortFingerprint(sha256Hex: String?): String {
-        val clean = sha256Hex?.trim()?.uppercase()
-            ?.takeIf { it.length >= 16 && it.all { c -> c in '0'..'9' || c in 'A'..'F' } } ?: return "—"
+        val clean = sha256Hex?.trim()?.uppercase()?.takeIf { it.length >= 16 } ?: return "—"
         return "${clean.take(8)}…${clean.takeLast(8)}"
     }
 }

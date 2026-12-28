@@ -10,30 +10,23 @@ import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLParameters
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
 data class GeoResult(
-    /**
-     * Warm HTTPS time-to-first-byte through the tunnel to the GeoIP endpoint
-     * (median of up to two HEAD requests on the already-established TLS
-     * connection). This is not an ICMP ping and not a TCP-connect time to
-     * the VPN server itself, so the UI should label it as tunnel HTTPS TTFB.
-     */
     val pingMs: Int,
     val exitIp: String,
     val country: String,
     val countryCode: String,
-    /** Best (minimum) warm sample; used only to rank/select nodes. */
-    val bestSampleMs: Int = pingMs,
 )
 
 internal sealed class ProbeOutcome {
     data class Success(val result: GeoResult) : ProbeOutcome()
     data class TunnelFailed(val reason: String) : ProbeOutcome()
-    data class ApiFailed(val reason: String) : ProbeOutcome()
+    data class ApiFailed(val reason: String, val rateLimited: Boolean = false) : ProbeOutcome()
 }
 
 internal data class GeoEndpoint(
@@ -42,31 +35,20 @@ internal data class GeoEndpoint(
     val parse: (Int, JSONObject) -> GeoResult?,
 )
 
+private class DirectByteArrayOutputStream(initialCapacity: Int) : ByteArrayOutputStream(initialCapacity) {
+    fun rawBuffer(): ByteArray = buf
+    fun rawLength(): Int = count
+}
+
 object GeoProbe {
-
-    /**
-     * At most two warm HEAD samples. Three sequential samples added two
-     * extra tunnel round trips to every probe (the pre-1.1.3 code took one),
-     * which measurably delayed scan batches and connecting; two samples
-     * still give a median for display and a best sample for ranking.
-     */
-    internal const val MAX_WARM_SAMPLES = 2
-
-    /** First sample at or below this is excellent; skip further samples. */
-    internal const val EXCELLENT_SAMPLE_MS = 150
-
-    /** Per-sample cap; a warm HEAD slower than this is a bad exit anyway. */
-    internal const val WARM_SAMPLE_TIMEOUT_MS = 900
-
-    /** Total budget for warm samples after the pass point. */
-    internal const val WARM_BUDGET_MS = 1200
-
-    /** Extra time to finish reading a body whose headers already arrived. */
-    internal const val BODY_GRACE_MS = 1000
 
     private val SSL_FACTORY: SSLSocketFactory = SSLSocketFactory.getDefault() as SSLSocketFactory
     private val CODE_REGEX = Regex("^[A-Za-z]{2}$")
     private val STATUS_200_REGEX = Regex("^HTTP/1\\.[01]\\s+200\\b", RegexOption.IGNORE_CASE)
+    private val STATUS_429_REGEX = Regex("^HTTP/1\\.[01]\\s+429\\b", RegexOption.IGNORE_CASE)
+    private const val RATE_LIMIT_COOLDOWN_MS = 45_000L
+
+    private val rateLimitedUntil = ConcurrentHashMap<String, Long>()
 
     internal val ENDPOINTS: List<GeoEndpoint> = listOf(
         GeoEndpoint("ipwho.is", "/") { pingMs, json ->
@@ -93,7 +75,11 @@ object GeoProbe {
     internal fun orderedEndpoints(startIndex: Int): List<GeoEndpoint> {
         val n = ENDPOINTS.size
         val offset = ((startIndex % n) + n) % n
-        return List(n) { i -> ENDPOINTS[(offset + i) % n] }
+        val rotated = List(n) { i -> ENDPOINTS[(offset + i) % n] }
+        val now = System.currentTimeMillis()
+        val healthy = rotated.filter { (rateLimitedUntil[it.host] ?: 0L) <= now }
+        val cooled = rotated.filter { (rateLimitedUntil[it.host] ?: 0L) > now }
+        return if (healthy.isNotEmpty()) healthy + cooled else rotated
     }
 
     internal fun remainingTimeoutMs(deadlineNs: Long, nowNs: Long = System.nanoTime()): Int {
@@ -101,72 +87,30 @@ object GeoProbe {
         return if (remMs <= 0L) 0 else remMs.toInt()
     }
 
-    /** Elapsed whole milliseconds, rounded to nearest instead of truncated. */
-    internal fun elapsedMsRounded(startNs: Long, endNs: Long): Int {
-        val elapsedNs = (endNs - startNs).coerceAtLeast(0L)
-        return ((elapsedNs + 500_000L) / 1_000_000L).toInt().coerceAtLeast(1)
-    }
-
-    /**
-     * Median of the warm TTFB samples. The median is reported instead of the
-     * minimum so one unusually fast (or slow) sample cannot present itself
-     * as the node's typical delay.
-     */
-    internal fun medianPingMs(samples: List<Int>): Int? {
-        if (samples.isEmpty()) return null
-        val sorted = samples.sorted()
-        val mid = sorted.size / 2
-        return if (sorted.size % 2 == 1) {
-            sorted[mid]
-        } else {
-            ((sorted[mid - 1].toLong() + sorted[mid].toLong() + 1L) / 2L).toInt()
-        }
-    }
-
-    /**
-     * Picks the reported delay (and the ranking sample) for [mode].
-     * WARM: median warm sample for display, best warm sample for ranking,
-     * falling back to the cold first-request TTFB when no warm sample could
-     * be taken. COLD: the first request's TTFB for both — no warm samples
-     * are taken at all in that mode.
-     */
-    internal fun selectDelayMs(
-        mode: DelayTestMode,
-        coldMs: Int,
-        warmSamplesMs: List<Int>,
-    ): Pair<Int, Int> = when (mode) {
-        DelayTestMode.COLD -> coldMs to coldMs
-        DelayTestMode.WARM ->
-            (medianPingMs(warmSamplesMs) ?: coldMs) to (warmSamplesMs.minOrNull() ?: coldMs)
-    }
-
     /**
      * Fast HTTPS GeoIP probe:
-     * - Rotates the starting API endpoint across nodes to avoid burst HTTP 429 limits.
-     * - Fails fast immediately on tunnel/SOCKS5/TLS/timeout failures (never wastes time trying 3 APIs on dead nodes).
+     * - Rotates the starting API endpoint across nodes and cools down HTTP 429 endpoints.
+     * - Fails fast immediately on tunnel/SOCKS5/TLS/timeout failures.
      * - Falls back to the next API only when the tunnel succeeded and the API itself errored/rate-limited.
      */
     suspend fun probeViaSocks5(
         socksPort: Int,
         timeoutMs: Int,
         startIndex: Int = 0,
-        delayMode: DelayTestMode = DelayTestMode.WARM,
         onError: ((String) -> Unit)? = null,
     ): GeoResult? = withContext(Dispatchers.IO) {
         val safeTimeout = timeoutMs.coerceIn(1500, 12000)
-        // Retries across GeoIP endpoints share a 2x budget so a flaky node
-        // gets a second chance without tripling batch time.
-        val retryDeadlineNs = System.nanoTime() + safeTimeout * 2L * 1_000_000L
         for (ep in orderedEndpoints(startIndex)) {
-            val remainingMs = remainingTimeoutMs(retryDeadlineNs)
-            if (remainingMs < 800) break
-            when (val outcome = socks5HttpsGetGeo(socksPort, ep, minOf(safeTimeout, remainingMs), delayMode)) {
+            when (val outcome = socks5HttpsGetGeo(socksPort, ep, safeTimeout)) {
                 is ProbeOutcome.Success -> return@withContext outcome.result
                 is ProbeOutcome.TunnelFailed -> {
                     onError?.invoke(outcome.reason)
                     return@withContext null
                 }
                 is ProbeOutcome.ApiFailed -> {
+                    if (outcome.rateLimited) {
+                        rateLimitedUntil[ep.host] = System.currentTimeMillis() + RATE_LIMIT_COOLDOWN_MS
+                    }
                     onError?.invoke(outcome.reason)
                 }
             }
@@ -208,16 +152,36 @@ object GeoProbe {
         return if (out.isNotEmpty()) out.toString() else rawBody
     }
 
+    private fun findHeaderEnd(buf: ByteArray, len: Int): Int {
+        for (i in 0 until len - 3) {
+            if (buf[i] == 13.toByte() && buf[i + 1] == 10.toByte() &&
+                buf[i + 2] == 13.toByte() && buf[i + 3] == 10.toByte()
+            ) {
+                return i + 4
+            }
+        }
+        return -1
+    }
+
+    private fun endsWithChunkedTerminator(buf: ByteArray, bodyStart: Int, len: Int): Boolean {
+        val bodyLen = len - bodyStart
+        if (bodyLen < 5) return false
+        return buf[len - 5] == '0'.code.toByte() &&
+            buf[len - 4] == 13.toByte() &&
+            buf[len - 3] == 10.toByte() &&
+            buf[len - 2] == 13.toByte() &&
+            buf[len - 1] == 10.toByte()
+    }
+
     /**
      * Opens a SOCKS5 tunnel using ATYP=0x03 (domain name) so DNS resolves remotely inside Xray,
-     * enforces a strict single wall-clock deadline across SOCKS5 + TLS + HTTP read,
+     * enforces a strict single wall-clock deadline across SOCKS5 + TLS + HTTP + warm probe,
      * and upgrades to TLS with full standard CA + hostname verification (`HTTPS` endpoint ID).
      */
     private fun socks5HttpsGetGeo(
         socksPort: Int,
         endpoint: GeoEndpoint,
         timeoutMs: Int,
-        delayMode: DelayTestMode = DelayTestMode.WARM,
     ): ProbeOutcome {
         val host = endpoint.host
         val port = 443
@@ -225,7 +189,6 @@ object GeoProbe {
         val rawSocket = Socket()
         var tlsSocket: SSLSocket? = null
         var tunnelEstablished = false
-        var socksEstablished = false
 
         fun requireRemaining(): Int {
             val rem = remainingTimeoutMs(deadlineNs)
@@ -280,8 +243,6 @@ object GeoProbe {
                 else -> return ProbeOutcome.TunnelFailed("$host: bad socks5 atyp")
             }
 
-            socksEstablished = true
-
             // Upgrade socket to verified TLS with SNI and HTTPS hostname verification.
             tlsSocket = (SSL_FACTORY.createSocket(rawSocket, host, port, true) as SSLSocket).apply {
                 soTimeout = requireRemaining()
@@ -297,7 +258,7 @@ object GeoProbe {
             val httpReq = buildString {
                 append("GET ").append(endpoint.path).append(" HTTP/1.1\r\n")
                 append("Host: ").append(host).append("\r\n")
-                append("User-Agent: SubScannerAndroid/1.0\r\n")
+                append("User-Agent: ArminNg/1.3.3\r\n")
                 append("Accept: application/json\r\n")
                 append("Connection: keep-alive\r\n\r\n")
             }.toByteArray(Charsets.US_ASCII)
@@ -305,7 +266,6 @@ object GeoProbe {
             val tIn = tlsSocket.inputStream
             val tOut = tlsSocket.outputStream
 
-            // Measure first HTTP TTFB *after* TLS handshake (excludes cold TLS 1.2/1.3 & cert verify)
             val firstReqStartNs = System.nanoTime()
             tlsSocket.soTimeout = requireRemaining()
             tOut.write(httpReq)
@@ -315,9 +275,9 @@ object GeoProbe {
             if (firstByte == -1) {
                 return ProbeOutcome.TunnelFailed("$host: empty HTTP reply")
             }
-            val coldPostTlsTtfbMs = elapsedMsRounded(firstReqStartNs, System.nanoTime())
+            val coldPostTlsTtfbMs = ((System.nanoTime() - firstReqStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
 
-            val collector = ByteArrayOutputStream(4096)
+            val collector = DirectByteArrayOutputStream(4096)
             collector.write(firstByte)
             val buf = ByteArray(4096)
             var headerEnd = -1
@@ -325,13 +285,14 @@ object GeoProbe {
             var isChunked = false
             var connectionClose = false
 
-            fun checkHeadersAndBodyComplete(bytes: ByteArray): Boolean {
+            fun isResponseComplete(): Boolean {
+                val rawBuf = collector.rawBuffer()
+                val rawLen = collector.rawLength()
                 if (headerEnd == -1) {
-                    val text = bytes.toString(Charsets.ISO_8859_1)
-                    val idx = text.indexOf("\r\n\r\n")
-                    if (idx == -1) return false
-                    headerEnd = idx + 4
-                    val hdrText = text.substring(0, idx)
+                    val foundEnd = findHeaderEnd(rawBuf, rawLen)
+                    if (foundEnd == -1) return false
+                    headerEnd = foundEnd
+                    val hdrText = String(rawBuf, 0, headerEnd - 4, Charsets.ISO_8859_1)
                     hdrText.lineSequence().forEach { line ->
                         val low = line.lowercase(Locale.US)
                         if (low.startsWith("content-length:")) {
@@ -343,33 +304,17 @@ object GeoProbe {
                         }
                     }
                 }
-                val bodyLen = bytes.size - headerEnd
+                val bodyLen = rawLen - headerEnd
                 return when {
                     expectedContentLen >= 0 -> bodyLen >= expectedContentLen
-                    isChunked -> {
-                        val bodyStr = String(bytes, headerEnd, bodyLen, Charsets.ISO_8859_1)
-                        bodyStr.endsWith("0\r\n\r\n") || bodyStr.contains("\r\n0\r\n\r\n")
-                    }
+                    isChunked -> endsWithChunkedTerminator(rawBuf, headerEnd, rawLen)
                     else -> false
                 }
             }
 
-            var responseComplete = false
-            while (collector.size() < 32768) {
-                if (checkHeadersAndBodyComplete(collector.toByteArray())) {
-                    responseComplete = true
-                    break
-                }
-                // Pass criteria: tunnel + one successful response. If the
-                // headers already arrived, give the body a short grace
-                // period past the deadline instead of failing a working
-                // config on a truncated JSON body.
-                val effectiveDeadlineNs = if (headerEnd != -1) {
-                    deadlineNs + BODY_GRACE_MS * 1_000_000L
-                } else {
-                    deadlineNs
-                }
-                val rem = remainingTimeoutMs(effectiveDeadlineNs)
+            while (collector.rawLength() < 32768) {
+                if (isResponseComplete()) break
+                val rem = remainingTimeoutMs(deadlineNs)
                 if (rem <= 0) break
                 tlsSocket.soTimeout = rem
                 val read = try {
@@ -381,7 +326,7 @@ object GeoProbe {
                 collector.write(buf, 0, read)
             }
 
-            val rawResponse = collector.toString(Charsets.UTF_8.name())
+            val rawResponse = String(collector.rawBuffer(), 0, collector.rawLength(), Charsets.UTF_8)
             val splitIdx = rawResponse.indexOf("\r\n\r\n")
             if (splitIdx == -1) {
                 return ProbeOutcome.TunnelFailed("$host: empty HTTP reply")
@@ -389,7 +334,7 @@ object GeoProbe {
             val headers = rawResponse.substring(0, splitIdx)
             val statusLine = headers.substringBefore("\r\n")
             if (!STATUS_200_REGEX.containsMatchIn(statusLine)) {
-                return ProbeOutcome.ApiFailed("$host: $statusLine")
+                return ProbeOutcome.ApiFailed("$host: $statusLine", rateLimited = STATUS_429_REGEX.containsMatchIn(statusLine))
             }
             val body = decodeChunkedIfNeeded(headers, rawResponse.substring(splitIdx + 4))
             val jStart = body.indexOf('{')
@@ -399,106 +344,35 @@ object GeoProbe {
             }
             val json = JSONObject(body.substring(jStart, jEnd + 1))
 
-            // PASS POINT: tunnel works and the GeoIP response is valid.
-            // Everything below only refines the displayed delay and must
-            // never turn this pass into a fail.
-            val geoBase = endpoint.parse(coldPostTlsTtfbMs, json)
-                ?: return ProbeOutcome.ApiFailed("$host: invalid geo payload")
-
-            // Reported delay = median warm HTTPS TTFB through the tunnel.
-            // The first GET is deliberately not mixed into the samples: it
-            // includes GeoIP lookup/JSON generation on the API server, so
-            // taking min(cold GET, warm HEAD) understated the typical delay
-            // and compared two different operations. Warm HEAD requests on
-            // the same TLS connection measure the same thing every time.
-            // Only reuse the connection when the first response was consumed
-            // exactly; otherwise the stream is not aligned to a new response.
-            val warmSamplesMs = mutableListOf<Int>()
-            // Warm samples get their own small budget after the pass point
-            // (pre-1.1.3 the warm sample effectively had a fresh 1500 ms);
-            // squeezing them into the overall deadline made slow-but-working
-            // configs look worse and delayed batches.
-            val warmDeadlineNs = System.nanoTime() + WARM_BUDGET_MS * 1_000_000L
-            // COLD mode reports the first request's TTFB and takes no warm
-            // samples at all (faster probe, higher/cold-load-like number).
-            if (delayMode == DelayTestMode.WARM &&
-                responseComplete && !connectionClose && (expectedContentLen >= 0 || isChunked)
-            ) {
-                for (sampleIndex in 0 until MAX_WARM_SAMPLES) {
-                    val remainingMs = remainingTimeoutMs(warmDeadlineNs)
-                    if (remainingMs <= 0) break
-                    val sampleMs = runCatching {
-                        val lastSample = sampleIndex == MAX_WARM_SAMPLES - 1
-                        val warmReq = buildString {
-                            append("HEAD ").append(endpoint.path).append(" HTTP/1.1\r\n")
-                            append("Host: ").append(host).append("\r\n")
-                            append("User-Agent: SubScannerAndroid/1.0\r\n")
-                            append(if (lastSample) "Connection: close\r\n" else "Connection: keep-alive\r\n")
-                            append("\r\n")
-                        }.toByteArray(Charsets.US_ASCII)
-                        // Stay inside the probe's overall deadline instead
-                        // of granting every warm sample a fresh 1500 ms.
-                        tlsSocket.soTimeout = minOf(WARM_SAMPLE_TIMEOUT_MS, remainingMs)
-                        val warmStartNs = System.nanoTime()
-                        tOut.write(warmReq)
-                        tOut.flush()
-                        val first = tIn.read()
-                        if (first == -1) return@runCatching null
-                        val sample = elapsedMsRounded(warmStartNs, System.nanoTime())
-                        // Consume the HEAD response headers (a HEAD response
-                        // has no body) so the next sample starts aligned.
-                        // Any HTTP status still proves a full HTTP round
-                        // trip; only a non-HTTP reply invalidates the sample.
-                        val headerBytes = ByteArrayOutputStream(1024)
-                        headerBytes.write(first)
-                        val headerBuf = ByteArray(4096)
-                        while (headerBytes.size() < 16384) {
-                            val text = headerBytes.toString(Charsets.ISO_8859_1.name())
-                            if (text.contains("\r\n\r\n")) break
-                            // soTimeout applies per read, so re-arm it from
-                            // the overall deadline before every chunk;
-                            // otherwise several slow reads could each wait
-                            // the full timeout and overrun the probe deadline.
-                            val headerRemainingMs = remainingTimeoutMs(warmDeadlineNs)
-                            if (headerRemainingMs <= 0) break
-                            tlsSocket.soTimeout = minOf(WARM_SAMPLE_TIMEOUT_MS, headerRemainingMs)
-                            // Safe to read in chunks: the server sends
-                            // nothing after HEAD headers until we ask again.
-                            val read = tIn.read(headerBuf)
-                            if (read <= 0) break
-                            headerBytes.write(headerBuf, 0, read)
-                        }
-                        val headerText = headerBytes.toString(Charsets.ISO_8859_1.name())
-                        if (headerText.startsWith("HTTP/") && headerText.contains("\r\n\r\n")) sample else null
-                    }.getOrNull() ?: break
-                    warmSamplesMs += sampleMs
-                    // Early exit: an excellent first sample already proves a
-                    // fast exit; extra sequential HEAD round trips only delay
-                    // scan completion and connecting. The single real sample
-                    // is reported as-is (no fabricated number).
-                    if (sampleMs <= EXCELLENT_SAMPLE_MS) break
+            // Warm proxy RTT ping strictly bounded by the remaining wall-clock deadline
+            var measuredPingMs = coldPostTlsTtfbMs
+            val warmBudget = remainingTimeoutMs(deadlineNs)
+            if (!connectionClose && (expectedContentLen >= 0 || isChunked) && warmBudget >= 250) {
+                runCatching {
+                    val warmReq = buildString {
+                        append("HEAD ").append(endpoint.path).append(" HTTP/1.1\r\n")
+                        append("Host: ").append(host).append("\r\n")
+                        append("User-Agent: ArminNg/1.3.3\r\n")
+                        append("Connection: close\r\n\r\n")
+                    }.toByteArray(Charsets.US_ASCII)
+                    tlsSocket.soTimeout = minOf(1500, warmBudget)
+                    val warmStartNs = System.nanoTime()
+                    tOut.write(warmReq)
+                    tOut.flush()
+                    val b = tIn.read()
+                    if (b == 'H'.code) {
+                        val warmMs = ((System.nanoTime() - warmStartNs) / 1_000_000L).toInt().coerceAtLeast(1)
+                        measuredPingMs = minOf(warmMs, coldPostTlsTtfbMs)
+                    }
                 }
             }
-            // Fall back to the cold post-TLS GET TTFB only when no warm
-            // sample could be taken (server closed the connection, the
-            // first body was not fully consumed, or the deadline ran out).
-            // In COLD mode the first-request TTFB is the reported delay.
-            val (measuredPingMs, bestSampleMs) =
-                selectDelayMs(delayMode, coldPostTlsTtfbMs, warmSamplesMs)
 
-            ProbeOutcome.Success(
-                geoBase.copy(pingMs = measuredPingMs, bestSampleMs = bestSampleMs),
-            )
+            val geo = endpoint.parse(measuredPingMs, json)
+                ?: return ProbeOutcome.ApiFailed("$host: invalid geo payload")
+            ProbeOutcome.Success(geo)
         } catch (e: Exception) {
             val msg = "$host: ${e.javaClass.simpleName}: ${e.message ?: ""}".trim()
-            when {
-                tunnelEstablished -> ProbeOutcome.ApiFailed(msg)
-                // SOCKS through the tunnel worked but TLS timed out: the exit
-                // may just be slow to this endpoint; retry the next GeoIP
-                // endpoint instead of failing the config outright.
-                socksEstablished && e is SocketTimeoutException -> ProbeOutcome.ApiFailed(msg)
-                else -> ProbeOutcome.TunnelFailed(msg)
-            }
+            if (tunnelEstablished) ProbeOutcome.ApiFailed(msg) else ProbeOutcome.TunnelFailed(msg)
         } finally {
             runCatching { tlsSocket?.close() }
             runCatching { rawSocket.close() }
