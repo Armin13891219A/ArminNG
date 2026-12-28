@@ -201,9 +201,6 @@ object BackupManager {
             .put("skipPrivateHosts", s.skipPrivateHosts)
             .put("autoFailover", s.autoFailover)
             .put("vpnEngine", s.vpnEngine.name)
-            .put("torTransport", s.torTransport.name)
-            .put("torCustomBridges", s.torCustomBridges)
-            .put("psiphonRegion", s.psiphonRegion)
             .put("routingMode", s.routingMode.name)
             .put("dnsPreset", s.dnsPreset.name)
             .put("customDohUrl", s.customDohUrl)
@@ -294,9 +291,6 @@ object BackupManager {
             skipPrivateHosts = sObj.optBoolean("skipPrivateHosts", true),
             autoFailover = sObj.optBoolean("autoFailover", false),
             vpnEngine = enumOrDefault(sObj.optString("vpnEngine"), VpnEngine.XRAY),
-            torTransport = enumOrDefault(sObj.optString("torTransport"), TorTransport.AUTO),
-            torCustomBridges = sObj.optString("torCustomBridges", ""),
-            psiphonRegion = sObj.optString("psiphonRegion", ""),
             routingMode = enumOrDefault(sObj.optString("routingMode"), RoutingMode.BYPASS_LAN),
             dnsPreset = enumOrDefault(sObj.optString("dnsPreset"), DnsPreset.CLOUDFLARE),
             customDohUrl = sObj.optString("customDohUrl", ""),

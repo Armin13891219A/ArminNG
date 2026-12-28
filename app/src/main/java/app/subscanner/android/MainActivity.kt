@@ -358,16 +358,6 @@ private fun SubScannerRoot(
                                     vpnState.status == VpnStatus.RECONNECTING
                                 if (isActive) {
                                     VpnManager.stopVpn(context)
-                                } else if (app.subscanner.android.core.FreeEngineMode
-                                        .fromEngine(state.settings.vpnEngine) != null
-                                ) {
-                                    // Free engines need no config/account: connect directly.
-                                    requestConnectVpn(
-                                        VpnManager.freeEnginePlaceholderNode(
-                                            app.subscanner.android.core.FreeEngineMode
-                                                .fromEngine(state.settings.vpnEngine)!!,
-                                        ),
-                                    )
                                 } else if (state.settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX) {
                                     if (!fxState.hasAccount) {
                                         firefoxSheetTab = FirefoxSheetTab.ACCOUNTS

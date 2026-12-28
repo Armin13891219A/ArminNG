@@ -264,7 +264,6 @@ fun HomeScreen(
                     onSpeedTest = onSpeedTest,
                     onCopyExitIp = onCopyExitIp,
                     onOpenCountries = onOpenCountries,
-                    onUpdateSettings = onUpdateSettings,
                     onSwitchToScanner = { mode = HomeMode.SCANNER },
                 )
                 HomeMode.SCANNER -> ScannerCockpitView(
@@ -296,7 +295,6 @@ private fun VpnCockpitView(
     onSpeedTest: () -> Unit,
     onCopyExitIp: (String) -> Unit,
     onOpenCountries: () -> Unit,
-    onUpdateSettings: ((app.subscanner.android.core.ScanSettings) -> app.subscanner.android.core.ScanSettings) -> Unit,
     onSwitchToScanner: () -> Unit,
 ) {
     val c = LocalSubColors.current
@@ -306,13 +304,11 @@ private fun VpnCockpitView(
 
 
     val isFirefox = state.settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX
-    val freeMode = app.subscanner.android.core.FreeEngineMode.fromEngine(state.settings.vpnEngine)
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isBusy = vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING
     val isError = vpnState.status == VpnStatus.ERROR
-    val canConnect = if (isFirefox || freeMode != null) {
-        // Firefox tap opens login if no account; free engines need nothing.
-        true
+    val canConnect = if (isFirefox) {
+        isConnected || isBusy || fxState.hasAccount || true // tapping opens login if no account
     } else {
         isConnected || isBusy || state.countries.isNotEmpty() || state.pinnedNodes.isNotEmpty()
     }
@@ -377,66 +373,16 @@ private fun VpnCockpitView(
                     accentActiveBorder = (if (isFirefox) c.signalAmber else c.accent).copy(alpha = 0.55f),
                 )
 
-                Spacer(Modifier.height(8.dp))
-
-                // Free, no-config engines (WARP / Psiphon / Tor via Aether).
-                app.subscanner.android.ui.components.SlidingGlassSegmentedControl(
-                    options = listOf(
-                        app.subscanner.android.core.VpnEngine.WARP to s.engineWarp,
-                        app.subscanner.android.core.VpnEngine.PSIPHON to s.enginePsiphon,
-                        app.subscanner.android.core.VpnEngine.TOR to s.engineTor,
-                    ),
-                    selected = cfg.vpnEngine,
-                    onSelect = onSwitchEngine,
-                    modifier = Modifier.width(272.dp),
-                    height = 38.dp,
-                    fontSize = 11.5.sp,
-                    useLiveBackdrop = true,
-                    accentActiveBorder = c.statusGreen.copy(alpha = 0.55f),
-                )
-
-                if (freeMode != null) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = s.freeEnginesHint,
-                        color = c.inkMuted,
-                        fontSize = 11.sp,
-                        fontFamily = VazirmatnFontFamily,
-                    )
-                }
-
-                if (freeMode == app.subscanner.android.core.FreeEngineMode.TOR) {
-                    Spacer(Modifier.height(8.dp))
-                    app.subscanner.android.ui.components.SlidingGlassSegmentedControl(
-                        options = listOf(
-                            app.subscanner.android.core.TorTransport.AUTO to s.torTransportAuto,
-                            app.subscanner.android.core.TorTransport.OBFS4 to "obfs4",
-                            app.subscanner.android.core.TorTransport.WEBTUNNEL to "WebTunnel",
-                            app.subscanner.android.core.TorTransport.SNOWFLAKE to "Snowflake",
-                            app.subscanner.android.core.TorTransport.DIRECT to s.torTransportDirect,
-                        ),
-                        selected = cfg.torTransport,
-                        onSelect = { transport ->
-                            onUpdateSettings { it.copy(torTransport = transport) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        height = 34.dp,
-                        fontSize = 10.5.sp,
-                        useLiveBackdrop = true,
-                    )
-                }
-
                 Spacer(Modifier.height(10.dp))
 
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     val tags = buildList {
                         if (isFirefox) add("MASQUE")
-                        if (freeMode != null) add(freeMode.protocol.uppercase())
                         add(routeShort)
                         add(if (cfg.customDohUrl.isNotBlank()) "DoH" else cfg.dnsPreset.label)
                         add("MTU ${cfg.vpnMtu}")
                         if (cfg.blockQuic) add("noQUIC")
-                        if (cfg.tlsFragment && !isFirefox && freeMode == null) add("FRAG")
+                        if (cfg.tlsFragment && !isFirefox) add("FRAG")
                     }.joinToString("  ·  ")
                     Text(
                         text = tags,
@@ -581,7 +527,7 @@ private fun VpnCockpitView(
                 MachinedCard(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = freeMode == null) {
+                        .clickable {
                             if (isFirefox) {
                                 onOpenFirefoxSheet(if (fxState.hasAccount) FirefoxSheetTab.SERVERS else FirefoxSheetTab.ACCOUNTS)
                             } else {
@@ -607,13 +553,7 @@ private fun VpnCockpitView(
                             .padding(horizontal = 14.dp, vertical = 13.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        val badgeCode = if (freeMode != null) {
-                            when (freeMode) {
-                                app.subscanner.android.core.FreeEngineMode.WARP -> "WA"
-                                app.subscanner.android.core.FreeEngineMode.PSIPHON -> "PS"
-                                app.subscanner.android.core.FreeEngineMode.TOR -> "TO"
-                            }
-                        } else if (isFirefox) {
+                        val badgeCode = if (isFirefox) {
                             when {
                                 fxState.selection.length == 2 -> fxState.selection.uppercase()
                                 fxState.exitCountryCode.length == 2 -> fxState.exitCountryCode.uppercase()
@@ -630,13 +570,7 @@ private fun VpnCockpitView(
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (freeMode != null) {
-                                    when (freeMode) {
-                                        app.subscanner.android.core.FreeEngineMode.WARP -> s.engineWarp
-                                        app.subscanner.android.core.FreeEngineMode.PSIPHON -> s.enginePsiphon
-                                        app.subscanner.android.core.FreeEngineMode.TOR -> s.engineTor
-                                    }
-                                } else if (isFirefox) {
+                                text = if (isFirefox) {
                                     when {
                                         !fxState.hasAccount -> s.firefoxLoginBtn
                                         fxState.selection == "fastest" -> "Firefox · ${s.firefoxFastest}"
@@ -656,32 +590,7 @@ private fun VpnCockpitView(
                                 overflow = TextOverflow.Ellipsis,
                             )
                             Spacer(Modifier.height(2.dp))
-                            if (freeMode != null) {
-                                Text(
-                                    text = when (freeMode) {
-                                        app.subscanner.android.core.FreeEngineMode.TOR ->
-                                            "${s.torTransportLabel}: " + when (cfg.torTransport) {
-                                                app.subscanner.android.core.TorTransport.AUTO -> s.torTransportAuto
-                                                app.subscanner.android.core.TorTransport.OBFS4 -> "obfs4"
-                                                app.subscanner.android.core.TorTransport.WEBTUNNEL -> "WebTunnel"
-                                                app.subscanner.android.core.TorTransport.SNOWFLAKE -> "Snowflake"
-                                                app.subscanner.android.core.TorTransport.DIRECT -> s.torTransportDirect
-                                            }
-                                        app.subscanner.android.core.FreeEngineMode.PSIPHON ->
-                                            if (cfg.psiphonRegion.isNotBlank()) {
-                                                "${s.psiphonRegionLabel}: ${cfg.psiphonRegion.uppercase()}"
-                                            } else {
-                                                s.freeEnginesHint
-                                            }
-                                        app.subscanner.android.core.FreeEngineMode.WARP -> s.freeEnginesHint
-                                    },
-                                    color = c.inkMuted,
-                                    fontSize = 11.sp,
-                                    fontFamily = VazirmatnFontFamily,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            } else if (isFirefox) {
+                            if (isFirefox) {
                                 val subText = if (fxAcc != null) {
                                     val rem = if (!fxAcc.unlimited && fxAcc.limitBytes > 0L) {
                                         val gb = "%.1f GB".format(fxAcc.remainingBytes / (1024f * 1024f * 1024f))
@@ -719,22 +628,7 @@ private fun VpnCockpitView(
                             }
                         }
                         Spacer(Modifier.width(8.dp))
-                        if (freeMode != null) {
-                            // No config list behind this card; show state only.
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        when {
-                                            isConnected -> c.statusGreen
-                                            isBusy -> c.signalAmber
-                                            isError -> c.statusRed
-                                            else -> c.inkMuted
-                                        },
-                                    ),
-                            )
-                        } else if (!isFirefox && previewNode != null) {
+                        if (!isFirefox && previewNode != null) {
                             val pingVal = if (isConnected && vpnState.pingMs > 0) vpnState.pingMs else previewNode.pingMs
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,

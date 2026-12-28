@@ -106,9 +106,6 @@ object ScanManager {
     private const val KEY_DELAY_TEST_MODE = "delay_test_mode"
     private const val KEY_DELAY_TEST_TYPE = "delay_test_type"
     private const val KEY_BATCH_TEST_CONCURRENCY = "batch_test_concurrency"
-    private const val KEY_TOR_TRANSPORT = "tor_transport"
-    private const val KEY_TOR_CUSTOM_BRIDGES = "tor_custom_bridges"
-    private const val KEY_PSIPHON_REGION = "psiphon_region"
     private const val MAX_LOGS = 260
     private const val MAX_IMPORT_BYTES = 6 * 1024 * 1024
     private const val TCP_TIMEOUT_MS = 950
@@ -265,14 +262,6 @@ object ScanManager {
             tlsFragment = p.getBoolean(KEY_TLS_FRAGMENT, false),
             enableLocalProxy = p.getBoolean(KEY_LOCAL_PROXY, false),
             idleDisconnectMin = p.getInt(KEY_IDLE_DISCONNECT, 0).coerceIn(0, 120),
-            torTransport = runCatching {
-                app.subscanner.android.core.TorTransport.valueOf(
-                    p.getString(KEY_TOR_TRANSPORT, app.subscanner.android.core.TorTransport.AUTO.name)
-                        ?: app.subscanner.android.core.TorTransport.AUTO.name,
-                )
-            }.getOrDefault(app.subscanner.android.core.TorTransport.AUTO),
-            torCustomBridges = p.getString(KEY_TOR_CUSTOM_BRIDGES, "") ?: "",
-            psiphonRegion = p.getString(KEY_PSIPHON_REGION, "") ?: "",
             splitTunnelMode = savedSplitMode,
             splitTunnelPackages = savedSplit,
             themeMode = runCatching { ThemeMode.valueOf(p.getString(KEY_THEME, ThemeMode.DARK.name) ?: ThemeMode.DARK.name) }
@@ -1225,9 +1214,6 @@ object ScanManager {
             ?.putBoolean(KEY_TLS_FRAGMENT, next.tlsFragment)
             ?.putBoolean(KEY_LOCAL_PROXY, next.enableLocalProxy)
             ?.putInt(KEY_IDLE_DISCONNECT, next.idleDisconnectMin)
-            ?.putString(KEY_TOR_TRANSPORT, next.torTransport.name)
-            ?.putString(KEY_TOR_CUSTOM_BRIDGES, next.torCustomBridges)
-            ?.putString(KEY_PSIPHON_REGION, next.psiphonRegion)
             ?.putString(KEY_SPLIT_MODE, next.splitTunnelMode.name)
             ?.putStringSet(KEY_SPLIT_PACKAGES, next.splitTunnelPackages)
             ?.putString(KEY_THEME, next.themeMode.name)
