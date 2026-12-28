@@ -52,7 +52,8 @@
           ]
         }
       ],
-      "requestedExecutionLevel": "asInvoker"
+      "requestedExecutionLevel": "asInvoker",
+      "icon": "build/icon.png"
     },
     "nsis": {
       "oneClick": false,
