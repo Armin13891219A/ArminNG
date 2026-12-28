@@ -8,6 +8,11 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.os.Build
+import android.text.Layout
+import android.text.StaticLayout
+import android.text.TextPaint
+import androidx.core.content.res.ResourcesCompat
+import app.subscanner.android.R
 import app.subscanner.android.core.VpnStatus
 import kotlin.math.PI
 import kotlin.math.cos
@@ -143,6 +148,46 @@ object WidgetArt {
         canvas.drawArc(RectF(cx - r, cy - r * 0.82f, cx + r, cy + r * 1.18f), -55f, 290f, false, glyph)
         canvas.drawLine(cx, cy - r * 1.25f, cx, cy - r * 0.15f, glyph)
         return bmp
+    }
+
+    /**
+     * Text rendered to a bitmap with the bundled Vazirmatn font.
+     * Glance/RemoteViews Text uses the launcher/system font, which broke
+     * Persian shaping/look on device (Armin, 1.2.0) — bitmap text with
+     * StaticLayout keeps correct Vazirmatn glyphs + bidi shaping.
+     * Returns bitmap + its size in dp (rendered at 3x for sharpness).
+     */
+    fun textBitmap(
+        context: Context,
+        text: String,
+        color: Int,
+        sizeSp: Float,
+        bold: Boolean = false,
+    ): Pair<Bitmap, Pair<Float, Float>> {
+        val scale = 3f
+        val density = context.resources.displayMetrics.density
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            textSize = sizeSp * density * scale
+            typeface = ResourcesCompat.getFont(
+                context,
+                if (bold) R.font.vazirmatn_bold else R.font.vazirmatn_medium,
+            )
+        }
+        val widthPx = kotlin.math.ceil(
+            Layout.getDesiredWidth(text, paint).toDouble(),
+        ).toInt().coerceAtLeast(1) + (4 * scale).toInt()
+        val layout = StaticLayout.Builder
+            .obtain(text, 0, text.length, paint, widthPx)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setIncludePad(false)
+            .setMaxLines(1)
+            .setEllipsize(android.text.TextUtils.TruncateAt.END)
+            .build()
+        val heightPx = layout.height.coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        layout.draw(Canvas(bmp))
+        return bmp to (widthPx / (density * scale) to heightPx / (density * scale))
     }
 
     /** Signature wavy bar: sine stroke, filled part in state color, rest muted. */

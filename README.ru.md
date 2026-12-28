@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Version](https://img.shields.io/badge/version-1.2.0-success)](#install)
+[![Version](https://img.shields.io/badge/version-1.2.1-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
@@ -24,11 +24,11 @@
 
 - ✅ **Verified exit IP & country** probed from inside the tunnel 🌍
 - ✅ **Honest delay** — median warm HTTPS TTFB, no fake 1 ms ping 📶
-- 🚀 **Новое в 1.2.0** — реальный тест скорости внутри туннеля, автоматический выбор лучшей конфигурации и виджет Material You
+- 🚀 **Новое в 1.2.0** — реальный тест скорости внутри туннеля и виджет Material You
 - ✅ **Two engines** — Xray-core + Firefox VPN / Fastly MASQUE, auto-failover 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 Version **1.2.0** (versionCode 33). `applicationId` remains `app.subscanner.android` for update/backup compatibility.
+> 📌 Version **1.2.1** (versionCode 34). `applicationId` remains `app.subscanner.android` for update/backup compatibility.
 
 <a id="features"></a>
 ## 💡 Возможности

@@ -302,7 +302,6 @@ private fun VpnCockpitView(
     val reducedMotion = LocalReducedMotion.current
     val opticalBg = app.subscanner.android.ui.components.LocalOpticalBgBackdrop.current
 
-    val autoBestState by app.subscanner.android.vpn.AutoBestManager.state.collectAsStateWithLifecycle()
 
     val isFirefox = state.settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX
     val isConnected = vpnState.status == VpnStatus.CONNECTED
@@ -661,110 +660,6 @@ private fun VpnCockpitView(
         }
 
 
-        // 2b. One-tap auto best-config: scan -> fastest verified -> connect
-        if (!isFirefox) {
-            item {
-                val autoRunning = autoBestState.isRunning
-                MachinedCard(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable {
-                            if (autoRunning) onCancelAutoBest() else onAutoBest()
-                        },
-                    cornerRadius = 20.dp,
-                    backgroundColor = c.accentContainer,
-                    borderColor = c.accent.copy(alpha = 0.35f),
-                    borderWidth = 1.dp,
-                    useLiveBackdrop = true,
-                    refractDp = 9.dp,
-                    bezelDp = 18.dp,
-                    dispersion = 0.08f,
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                app.subscanner.android.ui.components.MorphingExpressiveBadge(
-                                    size = 20.dp,
-                                    fillColor = c.accent,
-                                    cycleDurationMs = if (autoRunning) 1600 else 5000,
-                                )
-                                Column {
-                                    Text(
-                                        text = when (autoBestState.phase) {
-                                            app.subscanner.android.core.AutoBestPhase.SCANNING ->
-                                                s.autoBestScanning
-                                            app.subscanner.android.core.AutoBestPhase.WAITING_PERMISSION ->
-                                                s.connectingVpn
-                                            app.subscanner.android.core.AutoBestPhase.CONNECTING ->
-                                                s.autoBestConnecting(
-                                                    autoBestState.selectedCountryCode,
-                                                    autoBestState.selectedPingMs,
-                                                )
-                                            app.subscanner.android.core.AutoBestPhase.DONE ->
-                                                s.autoBestDone(
-                                                    autoBestState.selectedCountryCode,
-                                                    autoBestState.selectedPingMs,
-                                                )
-                                            app.subscanner.android.core.AutoBestPhase.ERROR ->
-                                                s.autoBestFailed
-                                            else -> s.autoBestBtn
-                                        },
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.accentOnContainer,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (autoRunning) {
-                                        Text(
-                                            text = s.autoBestCancel,
-                                            fontFamily = VazirmatnFontFamily,
-                                            color = c.accentOnContainer.copy(alpha = 0.75f),
-                                            fontSize = 11.sp,
-                                        )
-                                    }
-                                }
-                            }
-                            if (state.isRunning && autoRunning) {
-                                Text(
-                                    text = "${(state.progress * 100f).roundToInt().coerceIn(0, 100)}%",
-                                    color = c.accentOnContainer,
-                                    fontSize = 12.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                )
-                            }
-                        }
-                        if (autoRunning) {
-                            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                                app.subscanner.android.ui.components.WavyLinearProgressIndicator(
-                                    progress = state.progress.coerceIn(0f, 1f),
-                                    color = c.accent,
-                                    trackColor = c.surfaceElevated,
-                                    strokeWidth = 3.8.dp,
-                                    wavelength = 26.dp,
-                                    amplitude = 2.8.dp,
-                                    animated = true,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
         // 3. Unified Live Telemetry & Controls Card (live AGSL Liquid Glass!)
         item {
             AnimatedVisibility(
@@ -892,8 +787,13 @@ private fun VpnCockpitView(
                                     )
                                 }
                             }
+                        }
 
-                        // Real through-tunnel speed test, beside ping
+                        // Real through-tunnel speed test, beside ping.
+                        // NOTE: this Row must stay a sibling of the
+                        // retest/next-node Row above, not a child of it —
+                        // nesting it squeezed the speed row and exploded
+                        // the telemetry card height (1.2.0 device bug).
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -963,7 +863,6 @@ private fun VpnCockpitView(
                             color = c.inkMuted,
                             fontSize = 10.5.sp,
                         )
-                        }
                     }
                 }
             }

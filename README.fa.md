@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Version](https://img.shields.io/badge/version-1.2.0-success)](#install)
+[![Version](https://img.shields.io/badge/version-1.2.1-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
@@ -24,12 +24,12 @@
 
 - ✅ **تأییدشده، نه حدسی** — IP خروجی و کشور از داخل تانل پروب می‌شوند
 - ✅ **تأخیر صادقانه** — میانه warm HTTPS TTFB از داخل تانل، بدون پینگ جعلی 1ms
-- 🚀 **تازه در 1.2.0** — تست سرعت واقعی داخل تانل، انتخاب خودکار بهترین کانفیگ و ویجت Material You
+- 🚀 **تازه در 1.2.0** — تست سرعت واقعی داخل تانل و ویجت Material You
 - ✅ **دو موتور** — Xray-core + ‏Firefox VPN / Fastly MASQUE با Auto-Failover
 - ✅ **آپدیت امضاشده** — GitHub Releases + مانیفست Ed25519 + فینگرپرینت پین‌شده
 - ✅ **فارسی و انگلیسی** — رابط کامل FA/EN با وزیرمتن و Material You
 
-> 📌 نسخه فعلی **1.2.0** (versionCode 33) است. نام نمایشی **ArminNg** است؛ `applicationId` برای حفظ آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` مانده است.
+> 📌 نسخه فعلی **1.2.1** (versionCode 34) است. نام نمایشی **ArminNg** است؛ `applicationId` برای حفظ آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` مانده است.
 
 ## 🔄 چطور کار می‌کند؟
 

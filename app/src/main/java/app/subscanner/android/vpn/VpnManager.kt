@@ -73,6 +73,9 @@ object VpnManager {
             action = SubScannerVpnService.ACTION_START
         }
         ContextCompat.startForegroundService(context.applicationContext, intent)
+        // Widget must show «در حال اتصال…» immediately (1.2.0 bug: the
+        // CONNECTING transition never refreshed the widget).
+        refreshWidget()
     }
 
     fun startFirefoxVpn(context: Context) {
@@ -119,6 +122,7 @@ object VpnManager {
             action = SubScannerVpnService.ACTION_SWITCH
         }
         context.applicationContext.startService(intent)
+        refreshWidget()
     }
 
     fun stopVpn(context: Context) {
@@ -128,6 +132,7 @@ object VpnManager {
             action = SubScannerVpnService.ACTION_STOP
         }
         context.applicationContext.startService(intent)
+        refreshWidget()
     }
 
     fun retestPing(context: Context) {
