@@ -22,7 +22,7 @@ jobs:
       - name: Fetch libv2ray.aar
         run: |
           mkdir -p app/libs
-          curl -L -o app/libs/libv2ray.aar https://github.com/Armin13891219A/ArminNG/releases/download/v1.1.4/libv2ray.aar
+          curl -L -o app/libs/libv2ray.aar https://github.com/ArminDevA/ArminNG/releases/download/v1.1.4/libv2ray.aar
           chmod +x gradlew
       - name: Run unit tests
         run: ./gradlew testDebugUnitTest --no-daemon
