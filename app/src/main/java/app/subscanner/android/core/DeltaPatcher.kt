@@ -63,6 +63,23 @@ object DeltaPatcher {
         expectedBaseSha256: String? = null,
         expectedTargetSha256: String? = null,
     ): DeltaHeader {
+        return try {
+            applyPatchInternal(baseFile, patchFile, outputFile, expectedBaseSha256, expectedTargetSha256)
+        } catch (e: Exception) {
+            // Never leave a partial/corrupt reconstruction behind for a
+            // later step to mistake for a verified APK.
+            runCatching { outputFile.delete() }
+            throw e
+        }
+    }
+
+    private fun applyPatchInternal(
+        baseFile: File,
+        patchFile: File,
+        outputFile: File,
+        expectedBaseSha256: String? = null,
+        expectedTargetSha256: String? = null,
+    ): DeltaHeader {
         if (!baseFile.exists() || !baseFile.isFile) {
             throw IOException("Base APK is missing or unreadable")
         }
@@ -116,10 +133,13 @@ object DeltaPatcher {
                                 OP_COPY -> {
                                     val offset = ops.readLong()
                                     val len = ops.readInt()
-                                    if (offset < 0L || len <= 0 || len > MAX_OP_BYTES || offset + len > baseLen) {
+                                    // Overflow-safe bounds: offset+len can wrap past
+                                    // Long.MAX_VALUE for a crafted patch, so compare
+                                    // against (baseLen - len) instead of summing.
+                                    if (offset < 0L || len <= 0 || len > MAX_OP_BYTES || offset > baseLen - len) {
                                         throw IOException("Corrupt COPY instruction in delta patch")
                                     }
-                                    if (writtenTotal + len > targetSize) {
+                                    if (len.toLong() > targetSize - writtenTotal) {
                                         throw IOException("Delta output exceeds declared target size")
                                     }
                                     baseRaf.seek(offset)
@@ -138,7 +158,7 @@ object DeltaPatcher {
                                     if (len <= 0 || len > MAX_OP_BYTES) {
                                         throw IOException("Corrupt ADD instruction in delta patch")
                                     }
-                                    if (writtenTotal + len > targetSize) {
+                                    if (len.toLong() > targetSize - writtenTotal) {
                                         throw IOException("Delta output exceeds declared target size")
                                     }
                                     var rem = len

@@ -1,7 +1,10 @@
 package app.subscanner.android.firefox
 
 import android.content.Context
+import android.os.Build
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
@@ -10,6 +13,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -419,83 +424,163 @@ object FirefoxCoreManager {
         }
     }
 
-    suspend fun ensureRunning(context: Context): Boolean = withContext(Dispatchers.IO) {
-        val appCtx = context.applicationContext
-        val dir = getDataDir(appCtx)
-        if (isProcessAlive() && _state.value.coreReady) {
-            return@withContext true
+    /** Serializes daemon spawn/adopt/kill so UI, VPN and auto-ping cannot race two spawns. */
+    private val ensureMutex = Mutex()
+
+    // Short-timeout client for the exit call: a wedged daemon must not
+    // hold stop() hostage for the normal 25s read timeout.
+    private val exitHttp = http.newBuilder()
+        .connectTimeout(2, TimeUnit.SECONDS)
+        .readTimeout(2, TimeUnit.SECONDS)
+        .build()
+
+    /**
+     * Probes a daemon that may already be running — ours from earlier in
+     * this process, or an orphan left by a previous app process (the
+     * daemon outlives the app). A healthy one is adopted: spawning a
+     * second daemon would fight the orphan over the dashboard/proxy
+     * ports while the orphan keeps the signed-in session.
+     */
+    private suspend fun probeExistingDaemon(dir: File): Boolean {
+        val token = readLocalToken(dir) ?: return false
+        val addr = readDashboardAddr(dir) ?: return false
+        dashboardAddr = addr
+        repeat(2) { attempt ->
+            val st = runCatching { apiGet("/api/status", token, client = exitHttp) }.getOrNull()
+            if (st != null) {
+                _state.update { it.copy(coreRunning = true, coreReady = true, coreError = "") }
+                applyStatusJson(st)
+                runCatching { refreshAccountsInternal(token) }
+                return true
+            }
+            if (attempt == 0) delay(400L)
         }
-        val lastStderr = java.util.concurrent.atomic.AtomicReference("")
-        synchronized(this@FirefoxCoreManager) {
-            if (!isProcessAlive()) {
-                val bin = File(appCtx.applicationInfo.nativeLibraryDir, "libarmancore.so")
-                if (!bin.exists()) {
-                    _state.update { it.copy(coreRunning = false, coreReady = false, coreError = "libarmancore.so missing") }
-                    return@withContext false
-                }
-                ensureInitialAssets(appCtx, dir)
-                val staleToken = File(dir, "local-api.token")
-                if (staleToken.exists()) staleToken.delete()
-                val staleAddr = File(dir, "dashboard.addr")
-                if (staleAddr.exists()) staleAddr.delete()
+        return false
+    }
 
-                val tz = TimeZone.getDefault()
-                val offsetSec = tz.getOffset(System.currentTimeMillis()) / 1000
-                val apexDir = File("/apex/com.android.conscrypt/cacerts")
-                val sysDir = if (apexDir.exists()) apexDir.absolutePath else "/system/etc/security/cacerts"
-                val certDirs = "$sysDir:/data/misc/keychain/certs-added"
-                val rootsFile = File(dir, "extra-roots.pem")
+    private fun hasDaemonFiles(dir: File): Boolean =
+        File(dir, "local-api.token").exists() || File(dir, "dashboard.addr").exists()
 
-                // The WARP engine ships beside the core as libaether.so;
-                // without registering it the core has no fallback route
-                // to Mozilla when guardian answers HTTP 406.
-                val warpEngine = File(appCtx.applicationInfo.nativeLibraryDir, "libaether.so")
-                val cmd = mutableListOf(
-                    bin.absolutePath,
-                    "-data-dir",
-                    dir.absolutePath,
-                    "-tz",
-                    tz.id,
-                    "-tz-offset",
-                    offsetSec.toString(),
-                )
-                if (warpEngine.exists()) {
-                    cmd += listOf("-warp-engine", warpEngine.absolutePath)
-                }
-                val pb = ProcessBuilder(cmd)
-                pb.directory(dir)
-                val env = pb.environment()
-                env["SSL_CERT_DIR"] = certDirs
-                if (rootsFile.exists()) env["SSL_CERT_FILE"] = rootsFile.absolutePath
-                env["TZ"] = tz.id
-                env["HOME"] = dir.absolutePath
+    /**
+     * Kills daemon processes that are not answering (stale orphan or
+     * wedged child) so a fresh spawn can bind the dashboard/proxy ports.
+     * Only same-uid processes are visible in /proc, and the match is our
+     * own bundled binary name, so this can never hit another app.
+     */
+    private fun killStaleDaemonProcesses() {
+        val ownPid = android.os.Process.myPid()
+        val proc = File("/proc")
+        val entries = runCatching { proc.listFiles() }.getOrNull() ?: return
+        for (entry in entries) {
+            val pid = entry.name.toIntOrNull() ?: continue
+            if (pid == ownPid) continue
+            val cmdline = runCatching {
+                File(entry, "cmdline").readBytes().toString(Charsets.UTF_8)
+            }.getOrNull() ?: continue
+            if (cmdline.contains("libarmancore.so")) {
+                runCatching { android.os.Process.killProcess(pid) }
+            }
+        }
+    }
 
-                val started = runCatching { pb.start() }.getOrElse { e ->
-                    _state.update {
-                        it.copy(coreRunning = false, coreReady = false, coreError = e.message ?: "start failed")
-                    }
-                    return@withContext false
-                }
-                process = started
-                // Keep stdin pipe open so daemon stays alive cleanly.
-                stdinKeepAlive = started.outputStream
-                _state.update { it.copy(coreRunning = true, coreError = "") }
+    private suspend fun killOwnProcess() {
+        val p = process ?: return
+        process = null
+        runCatching { stdinKeepAlive?.close() }
+        stdinKeepAlive = null
+        runCatching { p.destroy() }
+        repeat(10) {
+            val alive = try {
+                p.exitValue()
+                false
+            } catch (_: IllegalThreadStateException) {
+                true
+            }
+            if (!alive) return
+            delay(100L)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            runCatching { p.destroyForcibly() }
+        }
+    }
 
-                // Drain stdout/stderr asynchronously to avoid pipe blocking.
-                scope.launch {
-                    runCatching {
-                        started.errorStream.bufferedReader().forEachLine { line ->
-                            if (line.isNotBlank()) lastStderr.set(line.take(180))
-                        }
-                    }
-                }
-                scope.launch {
-                    runCatching { started.inputStream.bufferedReader().forEachLine { } }
+    private fun spawnDaemon(
+        appCtx: Context,
+        dir: File,
+        lastStderr: java.util.concurrent.atomic.AtomicReference<String>,
+    ): Boolean {
+        val bin = File(appCtx.applicationInfo.nativeLibraryDir, "libarmancore.so")
+        if (!bin.exists()) {
+            _state.update { it.copy(coreRunning = false, coreReady = false, coreError = "libarmancore.so missing") }
+            return false
+        }
+        ensureInitialAssets(appCtx, dir)
+        val staleToken = File(dir, "local-api.token")
+        if (staleToken.exists()) staleToken.delete()
+        val staleAddr = File(dir, "dashboard.addr")
+        if (staleAddr.exists()) staleAddr.delete()
+
+        val tz = TimeZone.getDefault()
+        val offsetSec = tz.getOffset(System.currentTimeMillis()) / 1000
+        val apexDir = File("/apex/com.android.conscrypt/cacerts")
+        val sysDir = if (apexDir.exists()) apexDir.absolutePath else "/system/etc/security/cacerts"
+        val certDirs = "$sysDir:/data/misc/keychain/certs-added"
+        val rootsFile = File(dir, "extra-roots.pem")
+
+        // The WARP engine ships beside the core as libaether.so;
+        // without registering it the core has no fallback route
+        // to Mozilla when guardian answers HTTP 406.
+        val warpEngine = File(appCtx.applicationInfo.nativeLibraryDir, "libaether.so")
+        val cmd = mutableListOf(
+            bin.absolutePath,
+            "-data-dir",
+            dir.absolutePath,
+            "-tz",
+            tz.id,
+            "-tz-offset",
+            offsetSec.toString(),
+        )
+        if (warpEngine.exists()) {
+            cmd += listOf("-warp-engine", warpEngine.absolutePath)
+        }
+        val pb = ProcessBuilder(cmd)
+        pb.directory(dir)
+        val env = pb.environment()
+        env["SSL_CERT_DIR"] = certDirs
+        if (rootsFile.exists()) env["SSL_CERT_FILE"] = rootsFile.absolutePath
+        env["TZ"] = tz.id
+        env["HOME"] = dir.absolutePath
+
+        val started = runCatching { pb.start() }.getOrElse { e ->
+            _state.update {
+                it.copy(coreRunning = false, coreReady = false, coreError = e.message ?: "start failed")
+            }
+            return false
+        }
+        process = started
+        // Keep stdin pipe open so daemon stays alive cleanly.
+        stdinKeepAlive = started.outputStream
+        _state.update { it.copy(coreRunning = true, coreReady = false, coreError = "") }
+
+        // Drain stdout/stderr asynchronously to avoid pipe blocking.
+        scope.launch {
+            runCatching {
+                started.errorStream.bufferedReader().forEachLine { line ->
+                    if (line.isNotBlank()) lastStderr.set(line.take(180))
                 }
             }
         }
+        scope.launch {
+            runCatching { started.inputStream.bufferedReader().forEachLine { } }
+        }
+        return true
+    }
 
-        // Wait up to 12s for ephemeral dashboard address, token & `/api/status`.
+    /** Waits up to 12s for the dashboard address, token and `/api/status`. */
+    private suspend fun waitForDaemonReady(
+        dir: File,
+        lastStderr: java.util.concurrent.atomic.AtomicReference<String>,
+    ): Boolean {
         var lastApiErr = ""
         repeat(48) {
             if (!isProcessAlive()) {
@@ -506,7 +591,7 @@ object FirefoxCoreManager {
                         coreError = lastStderr.get().ifBlank { lastApiErr.ifBlank { "Firefox core exited" } },
                     )
                 }
-                return@withContext false
+                return false
             }
             val addr = readDashboardAddr(dir)
             val token = readLocalToken(dir)
@@ -518,7 +603,7 @@ object FirefoxCoreManager {
                     _state.update { it.copy(coreReady = true, coreError = "") }
                     applyStatusJson(st)
                     runCatching { refreshAccountsInternal(token) }
-                    return@withContext true
+                    return true
                 } else {
                     lastApiErr = stRes.exceptionOrNull()?.message.orEmpty()
                 }
@@ -531,23 +616,71 @@ object FirefoxCoreManager {
                 coreError = lastApiErr.ifBlank { "Firefox core API timeout" },
             )
         }
-        false
+        return false
+    }
+
+    suspend fun ensureRunning(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val appCtx = context.applicationContext
+        val dir = getDataDir(appCtx)
+        ensureMutex.withLock {
+            // Adopt a healthy daemon if one is already answering,
+            // whether we spawned it or a previous app process left it.
+            if (probeExistingDaemon(dir)) return@withLock true
+            // Nothing healthy answering: any daemon still around is
+            // stale or wedged. Kill it so the fresh spawn can bind —
+            // previously the wedged process was left alive and every
+            // later ensureRunning just waited on it again, forever.
+            if (isProcessAlive() || hasDaemonFiles(dir)) {
+                killOwnProcess()
+                killStaleDaemonProcesses()
+                delay(300L)
+            }
+            val lastStderr = java.util.concurrent.atomic.AtomicReference("")
+            repeat(2) { attempt ->
+                if (!spawnDaemon(appCtx, dir, lastStderr)) return@withLock false
+                if (waitForDaemonReady(dir, lastStderr)) return@withLock true
+                // Live-but-unready after the full timeout (or exited):
+                // kill and retry once instead of leaving a zombie.
+                killOwnProcess()
+                killStaleDaemonProcesses()
+                if (attempt == 0) delay(300L)
+            }
+            _state.update { it.copy(coreRunning = false, coreReady = false) }
+            false
+        }
     }
 
     fun stop() {
         val p = process
         val dir = dataDir
         scope.launch {
-            val token = dir?.let { readLocalToken(it) }
-            if (token != null) {
-                runCatching { apiPost("/api/app/exit", "{}", token) }
+            withContext(NonCancellable) {
+                val token = dir?.let { readLocalToken(it) }
+                if (token != null) {
+                    runCatching { apiPost("/api/app/exit", "{}", token, client = exitHttp) }
+                }
+                delay(250L)
+                runCatching { stdinKeepAlive?.close() }
+                stdinKeepAlive = null
+                runCatching { p?.destroy() }
+                // Do not clear a newer spawn that replaced this process.
+                if (process === p) process = null
+                _state.update { it.copy(coreRunning = false, coreReady = false, phase = "off", proxyListen = "") }
             }
-            delay(250L)
-            runCatching { stdinKeepAlive?.close() }
-            runCatching { p?.destroy() }
-            process = null
-            stdinKeepAlive = null
-            _state.update { it.copy(coreRunning = false, coreReady = false, phase = "off", proxyListen = "") }
+        }
+    }
+
+    /**
+     * Power-off on this manager's own scope, non-cancellable: used when
+     * the VPN service is being destroyed and its scope is about to be
+     * cancelled, which used to silently drop the power-off and leave
+     * Firefox powered with no tunnel.
+     */
+    fun powerOffInBackground() {
+        scope.launch {
+            withContext(NonCancellable) {
+                setPower(false)
+            }
         }
     }
 
@@ -576,13 +709,17 @@ object FirefoxCoreManager {
         }
     }
 
-    private fun apiGet(path: String, token: String): JSONObject {
+    private fun apiGet(
+        path: String,
+        token: String,
+        client: OkHttpClient = http,
+    ): JSONObject {
         val req = Request.Builder()
             .url(apiUrl(path))
             .header("X-Local-Token", token)
             .get()
             .build()
-        return executeApi(req)
+        return executeApi(req, client)
     }
 
     private fun apiPost(
@@ -742,11 +879,22 @@ object FirefoxCoreManager {
     }
 
     suspend fun setPower(on: Boolean): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val token = requireToken()
-            apiPost("/api/power", JSONObject().put("on", on).toString(), token)
+            // HTTP 200 with an `error` field is a rejection, not success
+            // (same rule the account actions already follow); treating it
+            // as success left the UI claiming Firefox was powered on/off
+            // when the core had refused.
+            throwIfApiError(apiPost("/api/power", JSONObject().put("on", on).toString(), token))
             refreshStatusAndAccounts()
-            Unit
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            // runCatching used to swallow this, so a disconnect during
+            // power-on surfaced as a normal failure and the caller ran
+            // its error teardown over the disconnect.
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
@@ -948,19 +1096,81 @@ object FirefoxCoreManager {
     }
 
     suspend fun setLocation(countryCode: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
+        try {
             val token = requireToken()
-            apiPost("/api/location", JSONObject().put("country", countryCode).toString(), token)
+            throwIfApiError(
+                apiPost("/api/location", JSONObject().put("country", countryCode).toString(), token),
+            )
             refreshStatusAndAccounts()
-            Unit
+            Result.success(Unit)
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            Result.failure(e)
         }
     }
 
     @Volatile
     private var autoPingedOnLaunch = false
 
+    /**
+     * Launch auto-ping only makes sense for someone who actually uses
+     * Firefox: the engine is selected, a session/account exists on disk,
+     * or the core is already up. Spawning the daemon (and pinging every
+     * location) on every launch for users who never touched Firefox
+     * wasted battery/data and left an orphan daemon behind.
+     */
+    fun shouldAutoPing(
+        engineIsFirefox: Boolean,
+        hasSessionOnDisk: Boolean,
+        coreAlreadyActive: Boolean,
+    ): Boolean = engineIsFirefox || hasSessionOnDisk || coreAlreadyActive
+
+    /**
+     * Whether the daemon's data dir holds anything beyond the files we
+     * or a bare spawn create (config, roots, dashboard addr/token) —
+     * i.e. account/session state from real use. Does not create the dir.
+     */
+    private fun hasSessionOnDisk(dir: File): Boolean {
+        if (!dir.isDirectory) return false
+        val transient = setOf("config.json", "extra-roots.pem", "dashboard.addr", "local-api.token")
+        if (dir.listFiles()?.any { it.name !in transient } == true) return true
+        // The daemon may keep accounts inside config.json itself (our
+        // initial config has only dashboard/proxy), so a non-empty
+        // accounts list or an account email there also proves real use.
+        val cfg = File(dir, "config.json")
+        if (!cfg.isFile) return false
+        val root = runCatching { JSONObject(cfg.readText(Charsets.UTF_8)) }.getOrNull()
+            ?: return false
+        return jsonHasAccount(root)
+    }
+
+    private fun jsonHasAccount(value: Any?): Boolean = when (value) {
+        is JSONObject -> {
+            val accounts = value.optJSONArray("accounts")
+            if (accounts != null && accounts.length() > 0) {
+                true
+            } else if (value.optString("email").isNotBlank()) {
+                true
+            } else {
+                value.keys().asSequence().any { jsonHasAccount(value.opt(it)) }
+            }
+        }
+        is JSONArray -> (0 until value.length()).any { jsonHasAccount(value.opt(it)) }
+        else -> false
+    }
+
     suspend fun autoPingOnLaunch(context: Context) = withContext(Dispatchers.IO) {
         if (autoPingedOnLaunch) return@withContext
+        val appCtx = context.applicationContext
+        app.subscanner.android.scan.ScanManager.init(appCtx)
+        val engineIsFirefox = app.subscanner.android.scan.ScanManager.state.value
+            .settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX
+        val dir = File(appCtx.filesDir, "firefox_core")
+        val coreAlreadyActive = _state.value.coreReady || _state.value.hasAccount
+        if (!shouldAutoPing(engineIsFirefox, hasSessionOnDisk(dir), coreAlreadyActive)) {
+            return@withContext
+        }
         autoPingedOnLaunch = true
         runCatching {
             if (ensureRunning(context)) {

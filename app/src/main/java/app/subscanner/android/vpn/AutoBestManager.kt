@@ -40,6 +40,15 @@ object AutoBestManager {
     @Volatile
     private var generation = 0
 
+    /**
+     * Dedup key of the node whose connect/switch this manager initiated
+     * and has not yet seen resolve. Cancelling auto-best must also cancel
+     * that in-flight connect — otherwise the VPN connected anyway seconds
+     * after the user cancelled.
+     */
+    @Volatile
+    private var connectingKey: String? = null
+
     fun start(context: Context, onPermissionNeeded: () -> Unit = {}) {
         val appCtx = context.applicationContext
         ScanManager.init(appCtx)
@@ -102,6 +111,10 @@ object AutoBestManager {
         if (ScanManager.state.value.isRunning) {
             ScanManager.stopScan()
         }
+        if (connectingKey != null) {
+            connectingKey = null
+            VpnManager.stopVpn(context)
+        }
         _state.value = AutoBestUiState(phase = AutoBestPhase.CANCELLED)
         ScanManager.logExternal("Auto-best cancelled", LogLevel.WARN)
         app.subscanner.android.widget.ArminWidget.refresh(context.applicationContext)
@@ -126,38 +139,57 @@ object AutoBestManager {
         if (active && current.activeNode?.details?.dedupKey() == node.details.dedupKey() &&
             current.status == VpnStatus.CONNECTED
         ) {
+            connectingKey = null
             _state.value = _state.value.copy(phase = AutoBestPhase.DONE)
             app.subscanner.android.widget.ArminWidget.refresh(context)
             return
         }
+        connectingKey = node.details.dedupKey()
         if (active) {
             VpnManager.switchNode(context, node)
         } else {
             VpnManager.startVpn(context, node)
         }
-        watchConnection(context, gen)
+        watchConnection(context, gen, node.details.dedupKey())
     }
 
-    private fun watchConnection(context: Context, gen: Int) {
+    private fun watchConnection(context: Context, gen: Int, expectedKey: String) {
         watchJob?.cancel()
         watchJob = scope.launch {
             val deadline = System.currentTimeMillis() + 45_000L
             while (gen == generation && System.currentTimeMillis() < deadline) {
-                when (VpnManager.state.value.status) {
-                    VpnStatus.CONNECTED -> {
+                val snap = VpnManager.state.value
+                when (
+                    AutoBestWatchPolicy.decide(
+                        status = snap.status,
+                        activeKey = snap.activeNode?.details?.dedupKey(),
+                        expectedKey = expectedKey,
+                    )
+                ) {
+                    AutoBestWatchOutcome.DONE -> {
+                        connectingKey = null
                         _state.value = _state.value.copy(phase = AutoBestPhase.DONE)
                         app.subscanner.android.widget.ArminWidget.refresh(context)
                         return@launch
                     }
-                    VpnStatus.ERROR -> {
+                    AutoBestWatchOutcome.FAILED -> {
                         fail(
                             context,
-                            VpnManager.state.value.errorMessage
-                                .ifBlank { "Connection failed" },
+                            snap.errorMessage.ifBlank {
+                                if (snap.status == VpnStatus.CONNECTED) {
+                                    "Connected to a different config than the selected one"
+                                } else {
+                                    "Connection failed"
+                                }
+                            },
                         )
                         return@launch
                     }
-                    else -> delay(400L)
+                    AutoBestWatchOutcome.DISCONNECTED -> {
+                        fail(context, "Disconnected before the connection completed")
+                        return@launch
+                    }
+                    AutoBestWatchOutcome.WAITING -> delay(400L)
                 }
             }
             if (gen == generation && _state.value.phase == AutoBestPhase.CONNECTING) {
@@ -167,6 +199,7 @@ object AutoBestManager {
     }
 
     private fun fail(context: Context, message: String) {
+        connectingKey = null
         _state.value = AutoBestUiState(
             phase = AutoBestPhase.ERROR,
             errorMessage = message,

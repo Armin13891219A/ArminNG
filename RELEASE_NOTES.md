@@ -1,12 +1,12 @@
-# ArminNg v1.2.9 (versionCode 44)
+# ArminNg v1.3.0 (versionCode 45)
 
-Stability and performance improvements; import and latency-test polish. QR import now works from gallery images as well as the camera.
+Full quality audit release: stability, security and reliability fixes across import, scanning, VPN lifecycle, backup and in-app updates.
 
 ## فایل‌های انتشار
-- `ArminNg-1.2.9-arm64-v8a-release.apk` — گوشی‌های اندروید ۶۴ بیتی
-- `ArminNg-1.2.9-armeabi-v7a-release.apk` — گوشی‌های اندروید ۳۲ بیتی
-- `ArminNg-arm64-v8a-v43-to-v44.ssdelta` — پچ دلتا
-- `ArminNg-armeabi-v7a-v43-to-v44.ssdelta` — پچ دلتا
+- `ArminNg-1.3.0-arm64-v8a-release.apk` — گوشی‌های اندروید ۶۴ بیتی
+- `ArminNg-1.3.0-armeabi-v7a-release.apk` — گوشی‌های اندروید ۳۲ بیتی
+- `ArminNg-arm64-v8a-v44-to-v45.ssdelta` — پچ دلتا
+- `ArminNg-armeabi-v7a-v44-to-v45.ssdelta` — پچ دلتا
 - `version-release.json` — مانیفست آپدیت امضاشده با Ed25519
 - `SHA256SUMS.txt` — هش‌های SHA-256 فایل‌ها
 

@@ -60,18 +60,41 @@ data class NodeDetails(
     val pcs: String = "",
     val vcn: String = "",
 ) {
+    /**
+     * Identity of the *behavior* of this node: every field that changes how
+     * the tunnel is built. Two configs differing only in e.g. ss method,
+     * flow, Host header, gRPC serviceName, reality sid/spx or alpn are
+     * different nodes and must not deduplicate into one. Display-only data
+     * (remark) is not part of [NodeDetails], so it never splits a key.
+     */
     fun dedupKey(): String {
-        val cred = uuid.ifEmpty { secret.ifEmpty { password } }
         return listOf(
-            protocol,
+            protocol.lowercase(),
             host.lowercase(),
             port.toString(),
-            cred,
-            net,
-            security,
+            uuid,
+            secret,
+            password,
+            alterId.toString(),
+            cipher.lowercase(),
+            method.lowercase(),
+            net.lowercase(),
+            headerType.lowercase(),
+            security.lowercase(),
+            sni.lowercase(),
+            hostHeader.lowercase(),
             path,
-            sni,
+            fp.lowercase(),
+            alpn.lowercase(),
             pbk,
+            sid,
+            spx,
+            flow,
+            encryption.lowercase(),
+            mode.lowercase(),
+            serviceName,
+            pcs,
+            vcn,
         ).joinToString("|")
     }
 }

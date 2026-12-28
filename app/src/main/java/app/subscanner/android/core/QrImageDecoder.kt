@@ -18,7 +18,11 @@ import com.google.zxing.common.HybridBinarizer
 object QrImageDecoder {
 
     fun decode(pixels: IntArray, width: Int, height: Int): String? {
-        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        if (width <= 0 || height <= 0 ||
+            pixels.size.toLong() < width.toLong() * height.toLong()
+        ) {
+            return null
+        }
         var current = pixels
         var w = width
         var h = height
@@ -43,8 +47,11 @@ object QrImageDecoder {
             BinaryBitmap(GlobalHistogramBinarizer(source)),
         )) {
             val reader = MultiFormatReader().apply { setHints(hints) }
-            val text = runCatching { reader.decode(bitmap).text }.getOrNull()
-                ?.trim()?.ifEmpty { null }
+            val text = try {
+                reader.decode(bitmap).text
+            } catch (_: Throwable) {
+                null
+            }?.trim()?.ifEmpty { null }
             if (text != null) return text
         }
         return null

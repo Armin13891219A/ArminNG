@@ -25,6 +25,7 @@ import app.subscanner.android.core.ThemeMode
 import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.XrayEngine
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -49,11 +50,11 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Result of importing raw text (QR payload / paste) through [ScanManager.importRawText]. */
@@ -134,34 +135,79 @@ object ScanManager {
     @Volatile
     private var lastScanFile: File? = null
 
-    @Volatile
-    private var autoStartedOnLaunch = false
+    private val autoStartedOnLaunch = AtomicBoolean(false)
 
     @Volatile
     private var cancelRequested = false
 
-    /**
-     * One-shot listeners for the current scan cycle (used by the
-     * "best config automatically" flow). Each listener is invoked exactly
-     * once with true only when a cycle finishes normally; stopping the
-     * scan or having no sources reports false.
-     */
-    private val scanFinishedListeners = mutableListOf<(Boolean) -> Unit>()
+    @Volatile
+    private var appContext: Context? = null
 
-    private fun notifyScanFinished(success: Boolean) {
-        val listeners = synchronized(scanFinishedListeners) {
-            val copy = scanFinishedListeners.toList()
-            scanFinishedListeners.clear()
-            copy
+    /**
+     * Scan lifecycle lock + generation token. startScan/stopScan claim or
+     * invalidate a generation atomically under [scanLock]; a finishing
+     * scan only cleans up state/foreground-service/listeners when its
+     * generation is still current, so a stopped scan's finally can never
+     * clobber the scan that replaced it.
+     */
+    private val scanLock = Any()
+    private val scanGeneration = AtomicInteger(0)
+    private val initLock = Any()
+
+    /** Per-source probe generations: stale probes never write results. */
+    private val probeGenerations = ConcurrentHashMap<String, AtomicInteger>()
+
+    /** Per-sub refresh generations: stale refreshes never overwrite newer. */
+    private val refreshGenerations = ConcurrentHashMap<String, AtomicInteger>()
+
+    private fun isScanActive(gen: Int): Boolean =
+        !cancelRequested && gen == scanGeneration.get()
+
+    /**
+     * One-shot listeners for a scan generation (used by the "best config
+     * automatically" flow). Each listener is invoked exactly once with
+     * true only when its cycle finishes normally; stopping the scan or
+     * having no sources reports false. Listeners are keyed by generation
+     * so a finishing scan cannot consume a newer scan's listeners.
+     */
+    private val scanFinishedListeners = mutableListOf<Pair<Int, (Boolean) -> Unit>>()
+
+    private fun notifyScanFinished(success: Boolean, gen: Int) {
+        val listeners = synchronized(scanLock) {
+            val mine = scanFinishedListeners.filter { it.first == gen }
+            scanFinishedListeners.removeAll(mine)
+            mine
         }
-        listeners.forEach { listener -> runCatching { listener(success) } }
+        listeners.forEach { (_, listener) -> runCatching { listener(success) } }
     }
 
-    private val logTimeFmt = SimpleDateFormat("HH:mm:ss", Locale.US)
+    /**
+     * Current wall-clock time as HH:mm:ss. A fresh [Calendar] per call:
+     * SimpleDateFormat is not thread-safe and this is called from many
+     * threads; java.time.DateTimeFormatter needs API 26+ (minSdk is 24,
+     * no core-library desugaring), so it cannot be used here.
+     */
+    private fun nowTimeString(): String {
+        val cal = Calendar.getInstance()
+        return String.format(
+            Locale.US, "%02d:%02d:%02d",
+            cal.get(Calendar.HOUR_OF_DAY),
+            cal.get(Calendar.MINUTE),
+            cal.get(Calendar.SECOND),
+        )
+    }
 
     fun init(context: Context) {
         if (prefs != null) return
+        synchronized(initLock) {
+            if (prefs != null) return
+            initInternal(context)
+        }
+    }
+
+    private fun initInternal(context: Context) {
         val appCtx = context.applicationContext
+        appContext = appCtx
         val p = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs = p
         exportsDir = File(appCtx.filesDir, "exports").apply { mkdirs() }
@@ -345,7 +391,7 @@ object ScanManager {
     ): List<app.subscanner.android.core.PinnedNode> {
         val candidates = SubParser.extractConfigLines(rawText)
         if (candidates.isEmpty()) return emptyList()
-        val nowTime = logTimeFmt.format(Date())
+        val nowTime = nowTimeString()
         val uniqueNew = LinkedHashMap<String, app.subscanner.android.core.PinnedNode>()
         for (raw in candidates) {
             val details = SubParser.parseConfig(raw) ?: continue
@@ -444,7 +490,10 @@ object ScanManager {
                     savedList?.let(::savePinnedNodes)
                     appendLog("Pinned ping failed / unreachable: ${target.remark}", LogLevel.WARN)
                 }
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                _state.update { it.copy(probingPinnedIds = it.probingPinnedIds - id) }
+                throw e
+            } catch (e: Throwable) {
                 _state.update { it.copy(probingPinnedIds = it.probingPinnedIds - id) }
                 appendLog("Pinned ping error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
             }
@@ -542,7 +591,10 @@ object ScanManager {
                     "Pinned batch scan complete: ${verifiedByKey.size}/${parseable.size} reachable",
                     LogLevel.OK,
                 )
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                _state.update { it.copy(probingPinnedIds = it.probingPinnedIds - runIds) }
+                throw e
+            } catch (e: Throwable) {
                 _state.update { it.copy(probingPinnedIds = it.probingPinnedIds - runIds) }
                 appendLog("Pinned batch scan error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
             }
@@ -570,7 +622,7 @@ object ScanManager {
                 countryCode = node.countryCode,
                 exitIp = node.exitIp,
                 lastPingMs = node.pingMs,
-                pinnedAt = logTimeFmt.format(Date()),
+                pinnedAt = nowTimeString(),
             )
             listOf(pinned) + current
         }
@@ -680,7 +732,7 @@ object ScanManager {
                     fileName = name.trim().ifBlank { "Pasted configs" },
                     filePath = target.absolutePath,
                     configCount = extracted.size,
-                    addedAt = logTimeFmt.format(Date()),
+                    addedAt = nowTimeString(),
                     cachedConfigs = extracted.take(500),
                     origin = "paste",
                 )
@@ -757,6 +809,14 @@ object ScanManager {
             onDone?.invoke(null)
             return
         }
+        if (SubFetcher.isBlockedSubscriptionUrl(cleanedUrl)) {
+            appendLog(
+                "Blocked private/local subscription URL: ${SubFetcher.redactUrlForLog(cleanedUrl)}",
+                LogLevel.WARN,
+            )
+            onDone?.invoke(null)
+            return
+        }
         val cleanName = name.trim().ifBlank { fragName }.ifBlank { shortUrl(cleanedUrl).take(28) }
         val existing = _state.value.privateSubs.firstOrNull { it.url.equals(cleanedUrl, ignoreCase = true) }
         val sub = existing?.copy(
@@ -787,9 +847,17 @@ object ScanManager {
             onDone?.invoke(null)
             return
         }
+        val refreshGen = refreshGenerations
+            .computeIfAbsent(id) { AtomicInteger(0) }.incrementAndGet()
         _state.update { it.copy(refreshingSubIds = it.refreshingSubIds + id) }
         scope.launch(Dispatchers.IO) {
             val res = fetcher.fetchPrivateSubscription(target.url)
+            if (refreshGen != refreshGenerations[id]?.get()) {
+                // A newer refresh superseded this one; do not overwrite it
+                // or clear its refreshing flag.
+                withContext(Dispatchers.Main) { onDone?.invoke(null) }
+                return@launch
+            }
             var updatedItem: app.subscanner.android.core.PrivateSub? = null
             var toSave: List<app.subscanner.android.core.PrivateSub>? = null
             _state.update { st ->
@@ -807,7 +875,7 @@ object ScanManager {
                                 expireEpochSec = ui?.expireEpochSec ?: item.expireEpochSec,
                                 configCount = res.configs.size,
                                 cachedConfigs = res.configs.take(500),
-                                lastRefreshedAt = logTimeFmt.format(Date()),
+                                lastRefreshedAt = nowTimeString(),
                                 lastError = "",
                             )
                         } else {
@@ -820,7 +888,7 @@ object ScanManager {
                                 totalBytes = ui?.totalBytes ?: item.totalBytes,
                                 expireEpochSec = ui?.expireEpochSec ?: item.expireEpochSec,
                                 lastError = res.error,
-                                lastRefreshedAt = logTimeFmt.format(Date()),
+                                lastRefreshedAt = nowTimeString(),
                             )
                         }
                         updatedItem = nextItem
@@ -873,11 +941,24 @@ object ScanManager {
             val d = SubParser.parseConfig(raw) ?: return@mapNotNull null
             ParsedNode(rawConfig = raw, details = d)
         }
+        val probeGen = probeGenerations
+            .computeIfAbsent(id) { AtomicInteger(0) }.incrementAndGet()
         if (parseable.isEmpty()) {
+            // Clear stale results even when nothing is left to probe.
+            _state.update {
+                it.copy(privateSubNodeResults = it.privateSubNodeResults + (id to emptyMap()))
+            }
             onFinished?.invoke(0, 0)
             return
         }
-        _state.update { it.copy(probingSubIds = it.probingSubIds + id) }
+        // Replace previous results up front: nodes that died since the last
+        // probe must not linger in the country lists during/after this one.
+        _state.update {
+            it.copy(
+                probingSubIds = it.probingSubIds + id,
+                privateSubNodeResults = it.privateSubNodeResults + (id to emptyMap()),
+            )
+        }
         appendLog("Testing ${parseable.size} configs in source $displayName…", LogLevel.INFO)
         scope.launch(Dispatchers.IO) {
             val found = ConcurrentHashMap<String, VerifiedNode>()
@@ -895,22 +976,28 @@ object ScanManager {
                         delayMode = _state.value.settings.delayTestMode,
                         delayType = _state.value.settings.delayTestType,
                         onNodeVerified = { v ->
-                            val key = v.details.dedupKey()
-                            found[key] = v
-                            _state.update { st ->
-                                val prevMap = st.privateSubNodeResults[id].orEmpty()
-                                st.copy(
-                                    privateSubNodeResults = st.privateSubNodeResults + (id to (prevMap + (key to v))),
-                                )
+                            if (probeGen == probeGenerations[id]?.get()) {
+                                val key = v.details.dedupKey()
+                                found[key] = v
+                                _state.update { st ->
+                                    val prevMap = st.privateSubNodeResults[id].orEmpty()
+                                    st.copy(
+                                        privateSubNodeResults = st.privateSubNodeResults + (id to (prevMap + (key to v))),
+                                    )
+                                }
                             }
                         },
                     )
                 }
                 appendLog("Source scan complete: ${found.size}/${parseable.size} reachable ($displayName)", LogLevel.OK)
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
                 appendLog("Source scan error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
             } finally {
-                _state.update { it.copy(probingSubIds = it.probingSubIds - id) }
+                if (probeGen == probeGenerations[id]?.get()) {
+                    _state.update { it.copy(probingSubIds = it.probingSubIds - id) }
+                }
             }
             withContext(Dispatchers.Main) { onFinished?.invoke(found.size, parseable.size) }
         }
@@ -989,12 +1076,46 @@ object ScanManager {
 
     fun buildBackupPayload(): app.subscanner.android.core.BackupManager.BackupPayload {
         val st = _state.value
+        // Imported/pasted local subs exist only as files on this device;
+        // carry their full config text so a restore does not lose them.
+        val imported = st.importedFiles.mapNotNull { src ->
+            val text = readImportedSourceText(src)
+                ?: src.cachedConfigs.joinToString("\n")
+            if (text.isBlank()) {
+                null
+            } else {
+                app.subscanner.android.core.BackupManager.ImportedSourceBackup(
+                    name = src.displayName,
+                    // Matches BackupManager's per-file restore cap.
+                    configsText = text.take(MAX_BACKUP_IMPORTED_CHARS),
+                )
+            }
+        }
         return app.subscanner.android.core.BackupManager.BackupPayload(
             linksText = "",
             privateSubs = st.privateSubs,
             pinnedNodes = st.pinnedNodes,
             settings = st.settings,
+            importedFiles = imported,
         )
+    }
+
+    private const val MAX_BACKUP_IMPORTED_CHARS = 2 * 1024 * 1024
+
+    /** Full text of an imported source file, only from the app-owned dir. */
+    private fun readImportedSourceText(src: ImportedTextSource): String? {
+        val dir = importedDir ?: return null
+        return try {
+            val base = dir.canonicalFile
+            val f = File(src.filePath).canonicalFile
+            if (f.parentFile == base && f.exists() && f.isFile) {
+                f.readText(Charsets.UTF_8)
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     fun applyBackupPayload(payload: app.subscanner.android.core.BackupManager.BackupPayload) {
@@ -1004,18 +1125,90 @@ object ScanManager {
         savePrivateSubs(restoredSubs)
         savePinnedNodes(payload.pinnedNodes)
         updateSettings { payload.settings }
+
+        // Imported/pasted local subs: replace the current set with the
+        // backup's. An empty list means a pre-v2 backup (or genuinely
+        // none); keep current local subs then instead of wiping them.
+        val oldImported = _state.value.importedFiles
+        val restoredImported = if (payload.importedFiles.isEmpty()) {
+            null
+        } else {
+            restoreImportedFiles(payload.importedFiles)
+        }
+        if (restoredImported != null) {
+            saveImportedFiles(restoredImported)
+            deleteImportedSourceFiles(oldImported)
+        }
         _state.update {
             it.copy(
                 linksText = "",
                 privateSubs = restoredSubs,
                 pinnedNodes = payload.pinnedNodes,
                 settings = payload.settings,
+                importedFiles = restoredImported ?: it.importedFiles,
+                privateSubNodeResults = if (restoredImported != null) {
+                    it.privateSubNodeResults - oldImported.map { f -> f.id }.toSet()
+                } else {
+                    it.privateSubNodeResults
+                },
             )
         }
         appendLog(
-            "Backup restored: ${payload.pinnedNodes.size} pinned, ${restoredSubs.size} subs",
+            "Backup restored: ${payload.pinnedNodes.size} pinned, ${restoredSubs.size} subs" +
+                (restoredImported?.let { ", ${it.size} local subs" } ?: ""),
             LogLevel.OK,
         )
+    }
+
+    /** Writes restored local subs back into the app-owned imported dir. */
+    private fun restoreImportedFiles(
+        backups: List<app.subscanner.android.core.BackupManager.ImportedSourceBackup>,
+    ): List<ImportedTextSource>? {
+        val dir = importedDir ?: run {
+            appendLog("Backup local subs skipped: storage not initialized", LogLevel.WARN)
+            return null
+        }
+        val out = ArrayList<ImportedTextSource>()
+        for (backup in backups) {
+            val extracted = SubParser.extractConfigLines(backup.configsText)
+            if (extracted.isEmpty()) continue
+            val id = UUID.randomUUID().toString()
+            val target = File(dir, "$id.txt")
+            val written = try {
+                target.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+            if (!written) continue
+            val safeName = backup.name.replace(Regex("[^A-Za-z0-9._\\-\\u0600-\\u06FF ]"), "_")
+                .trim().ifEmpty { "imported.txt" }
+            out.add(
+                ImportedTextSource(
+                    id = id,
+                    fileName = safeName,
+                    filePath = target.absolutePath,
+                    configCount = extracted.size,
+                    addedAt = nowTimeString(),
+                    cachedConfigs = extracted.take(500),
+                    origin = "txt",
+                ),
+            )
+        }
+        return out
+    }
+
+    private fun deleteImportedSourceFiles(files: List<ImportedTextSource>) {
+        val dir = importedDir ?: return
+        scope.launch(Dispatchers.IO) {
+            val base = runCatching { dir.canonicalFile }.getOrNull() ?: return@launch
+            for (src in files) {
+                runCatching {
+                    val f = File(src.filePath).canonicalFile
+                    if (f.parentFile == base && f.exists()) f.delete()
+                }
+            }
+        }
     }
 
     /**
@@ -1080,7 +1273,7 @@ object ScanManager {
                         fileName = safeName,
                         filePath = target.absolutePath,
                         configCount = extracted.size,
-                        addedAt = logTimeFmt.format(Date()),
+                        addedAt = nowTimeString(),
                         cachedConfigs = extracted.take(500),
                     )
                     val next = _state.value.importedFiles + imported
@@ -1283,11 +1476,11 @@ object ScanManager {
 
     fun autoStartOnLaunch(context: Context) {
         init(context)
-        if (autoStartedOnLaunch || _state.value.isRunning) return
+        if (autoStartedOnLaunch.get() || _state.value.isRunning) return
         val links = _state.value.privateSubs.map { it.url }.distinct()
         val localFiles = _state.value.importedFiles
         if (links.isEmpty() && localFiles.isEmpty()) return
-        autoStartedOnLaunch = true
+        if (!autoStartedOnLaunch.compareAndSet(false, true)) return
         appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
         startScan(context, preserveExistingResults = true)
         // Personal-sub configs get their ping measured on app entry too,
@@ -1322,26 +1515,43 @@ object ScanManager {
         onFinished: ((Boolean) -> Unit)? = null,
     ): Boolean {
         init(context)
-        if (onFinished != null) {
-            synchronized(scanFinishedListeners) { scanFinishedListeners.add(onFinished) }
-        }
-        if (_state.value.isRunning) return true
         val links = _state.value.privateSubs.map { it.url }.distinct()
         val localFiles = _state.value.importedFiles
-        if (links.isEmpty() && localFiles.isEmpty()) {
+        var gen = -1
+        var job: Job? = null
+        synchronized(scanLock) {
+            val active = scanJob?.let { !it.isCompleted } == true
+            if (active) {
+                // Attach to the running scan's generation.
+                if (onFinished != null) {
+                    scanFinishedListeners.add(scanGeneration.get() to onFinished)
+                }
+                return true
+            }
+            if (links.isNotEmpty() || localFiles.isNotEmpty()) {
+                gen = scanGeneration.incrementAndGet()
+                cancelRequested = false
+                if (onFinished != null) {
+                    scanFinishedListeners.add(gen to onFinished)
+                }
+                _state.update { it.copy(isRunning = true) }
+                job = scope.launch(start = CoroutineStart.LAZY) {
+                    runScanLoop(
+                        gen, context.applicationContext, links, localFiles,
+                        preserveExistingResults, singleCycle,
+                    )
+                }
+                scanJob = job
+            }
+        }
+        val claimedJob = job
+        if (gen == -1 || claimedJob == null) {
             appendLog("Add at least one subscription or .txt file.", LogLevel.WARN)
-            notifyScanFinished(false)
+            onFinished?.invoke(false)
             return false
         }
-        cancelRequested = false
-        ScanForegroundService.start(context)
-        scanJob?.cancel()
-        scanJob = scope.launch {
-            runScanLoop(
-                context.applicationContext, links, localFiles,
-                preserveExistingResults, singleCycle,
-            )
-        }
+        ScanForegroundService.start(context, gen)
+        claimedJob.start()
         // Global scan (Armin, 2026-12-27): ONE scan covers everything —
         // every sub incl. the default (in the loop above)
         // and each sub/txt config's own ping (here), so tagged configs
@@ -1356,22 +1566,34 @@ object ScanManager {
     }
 
     fun stopScan() {
-        cancelRequested = true
-        xrayEngine.stopActive()
-        scanJob?.cancel()
-        scanJob = null
-        val hadResults = _state.value.countries.isNotEmpty()
-        _state.update {
-            it.copy(
-                isRunning = false,
-                stage = if (it.stage == ScanStage.DONE) ScanStage.DONE else ScanStage.STOPPED,
-            )
+        val stoppedGen: Int
+        val job: Job?
+        synchronized(scanLock) {
+            stoppedGen = scanGeneration.get()
+            // Invalidate the running generation first: its finally will
+            // see a stale generation and skip all shared cleanup.
+            scanGeneration.incrementAndGet()
+            cancelRequested = true
+            job = scanJob
+            scanJob = null
+            // Inside the lock so a scan claimed right after cannot have
+            // its xray batch stopped by this call.
+            xrayEngine.stopActive()
+            val hadResults = _state.value.countries.isNotEmpty()
+            _state.update {
+                it.copy(
+                    isRunning = false,
+                    stage = if (it.stage == ScanStage.DONE) ScanStage.DONE else ScanStage.STOPPED,
+                )
+            }
+            if (hadResults) {
+                appendLog("Scan stopped. Verified results preserved.", LogLevel.OK)
+            } else {
+                appendLog("Scan stopped.", LogLevel.INFO)
+            }
         }
-        if (hadResults) {
-            appendLog("Scan stopped. Verified results preserved.", LogLevel.OK)
-        } else {
-            appendLog("Scan stopped.", LogLevel.INFO)
-        }
+        job?.cancel()
+        appContext?.let { ScanForegroundService.stop(it, stoppedGen) }
         val st = _state.value
         val snapshot = st.countries
         if (snapshot.isNotEmpty()) {
@@ -1380,10 +1602,11 @@ object ScanManager {
             }
             persistLastScanAsync(snapshot, st.lastUpdatedAt, st.totalParsed, st.tcpReachable)
         }
-        notifyScanFinished(false)
+        notifyScanFinished(false, stoppedGen)
     }
 
     private suspend fun runScanLoop(
+        gen: Int,
         appCtx: Context,
         rawLinks: List<String>,
         localFiles: List<ImportedTextSource>,
@@ -1392,7 +1615,7 @@ object ScanManager {
     ) {
         var cycle = 1
         try {
-            while (!cancelRequested) {
+            while (isScanActive(gen)) {
                 val keepOld = preserveExistingResults && _state.value.countries.isNotEmpty()
                 _state.update {
                     it.copy(
@@ -1408,37 +1631,50 @@ object ScanManager {
                     )
                 }
                 appendLog("Cycle #$cycle · Resolving sources", LogLevel.INFO)
-                ScanForegroundService.updateNotification(appCtx, "Fetching sources…", 5)
+                ScanForegroundService.updateNotification(appCtx, "Fetching sources…", 5, gen)
 
-                runSingleCycle(appCtx, rawLinks, localFiles, preserveExistingResults = keepOld)
+                runSingleCycle(gen, appCtx, rawLinks, localFiles, preserveExistingResults = keepOld)
 
                 val intervalMin = _state.value.settings.autoIntervalMin
-                if (cancelRequested || singleCycle || intervalMin <= 0) break
+                if (!isScanActive(gen) || singleCycle || intervalMin <= 0) break
 
                 appendLog("Next auto-scan in ${intervalMin}m", LogLevel.INFO)
-                ScanForegroundService.updateNotification(appCtx, "Waiting ${intervalMin}m for next cycle", 100)
+                ScanForegroundService.updateNotification(appCtx, "Waiting ${intervalMin}m for next cycle", 100, gen)
                 val endAt = System.currentTimeMillis() + intervalMin * 60_000L
-                while (!cancelRequested && System.currentTimeMillis() < endAt) {
+                while (isScanActive(gen) && System.currentTimeMillis() < endAt) {
                     delay(500)
                 }
                 cycle++
             }
         } catch (_: CancellationException) {
             // Handled cleanly in stopScan
-        } catch (e: Exception) {
-            appendLog("Scanner error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
-            _state.update { it.copy(stage = ScanStage.ERROR) }
+        } catch (e: Throwable) {
+            if (gen == scanGeneration.get()) {
+                appendLog("Scanner error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
+                _state.update { it.copy(stage = ScanStage.ERROR) }
+            }
         } finally {
-            xrayEngine.stopActive()
-            _state.update { it.copy(isRunning = false) }
-            ScanForegroundService.stop(appCtx)
-            notifyScanFinished(
-                !cancelRequested && _state.value.stage == ScanStage.DONE,
-            )
+            // Only the current generation cleans up shared state; a scan
+            // replaced via stop+start must not stop the new scan's xray,
+            // foreground service, isRunning flag, or listeners.
+            var notifySuccess: Boolean? = null
+            synchronized(scanLock) {
+                if (gen == scanGeneration.get()) {
+                    xrayEngine.stopActive()
+                    _state.update { it.copy(isRunning = false) }
+                    scanJob = null
+                    notifySuccess = !cancelRequested && _state.value.stage == ScanStage.DONE
+                }
+            }
+            notifySuccess?.let { success ->
+                ScanForegroundService.stop(appCtx, gen)
+                notifyScanFinished(success, gen)
+            }
         }
     }
 
     private suspend fun runSingleCycle(
+        gen: Int,
         appCtx: Context,
         rawLinks: List<String>,
         localFiles: List<ImportedTextSource>,
@@ -1452,7 +1688,7 @@ object ScanManager {
             val base = importedDir?.let { runCatching { it.canonicalFile }.getOrNull() }
             withContext(Dispatchers.IO) {
                 for (src in localFiles) {
-                    if (cancelRequested) break
+                    if (!isScanActive(gen)) break
                     val f = runCatching { File(src.filePath).canonicalFile }.getOrNull() ?: continue
                     if (base != null && f.parentFile == base && f.exists() && f.isFile) {
                         val content = runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")
@@ -1463,14 +1699,14 @@ object ScanManager {
                 }
             }
         }
-        if (cancelRequested) return
+        if (!isScanActive(gen)) return
 
         val subUrls = if (rawLinks.isNotEmpty()) {
             fetcher.normalizeSubUrls(rawLinks) { msg, lvl -> appendLog(msg, lvl) }
         } else {
             emptyList()
         }
-        if (cancelRequested) return
+        if (!isScanActive(gen)) return
 
         if (subUrls.isEmpty() && rawUniqueLines.isEmpty()) {
             if (preserveExistingResults) {
@@ -1486,7 +1722,7 @@ object ScanManager {
         _state.update { it.copy(progress = 0.05f) }
 
         if (subUrls.isNotEmpty()) {
-            ScanForegroundService.updateNotification(appCtx, "Fetching ${subUrls.size} sources…", 5)
+            ScanForegroundService.updateNotification(appCtx, "Fetching ${subUrls.size} sources…", 5, gen)
 
             val fetchSem = Semaphore(4)
             val fetchedDone = AtomicInteger(0)
@@ -1495,23 +1731,24 @@ object ScanManager {
                 subUrls.map { url ->
                     async(Dispatchers.IO) {
                         fetchSem.withPermit {
-                            if (cancelRequested) return@withPermit emptyList()
+                            if (!isScanActive(gen)) return@withPermit emptyList()
                             val list = fetcher.fetchConfigs(url) { msg, lvl -> appendLog(msg, lvl) }
                             val done = fetchedDone.incrementAndGet()
                             val frac = 0.05f + (done.toFloat() / totalUrls.coerceAtLeast(1)) * 0.11f
                             _state.update { it.copy(progress = frac) }
-                            appendLog("Fetched ${list.size} lines ($done/$totalUrls) · ${shortUrl(url)}", LogLevel.INFO)
+                            appendLog("Fetched ${list.size} lines ($done/$totalUrls) · ${SubFetcher.redactUrlForLog(url)}", LogLevel.INFO)
                             ScanForegroundService.updateNotification(
                                 appCtx,
                                 "Fetching $done/$totalUrls sources…",
                                 (frac * 100).toInt(),
+                            gen,
                             )
                             list
                         }
                     }
                 }.awaitAll()
             }
-            if (cancelRequested) return
+            if (!isScanActive(gen)) return
             fetchedLists.forEach { rawUniqueLines.addAll(it) }
         }
 
@@ -1526,6 +1763,13 @@ object ScanManager {
         }
 
         _state.update { it.copy(progress = 0.16f) }
+        if (allRawConfigs.size > SubParser.MAX_EXTRACTED_CONFIGS) {
+            appendLog(
+                "Config list capped at ${SubParser.MAX_EXTRACTED_CONFIGS} unique configs " +
+                    "(${allRawConfigs.size} lines fetched)",
+                LogLevel.WARN,
+            )
+        }
         val uniqueTargets = withContext(Dispatchers.Default) {
             SubParser.deduplicate(
                 rawConfigs = allRawConfigs,
@@ -1534,9 +1778,16 @@ object ScanManager {
                     val frac = 0.16f + (done.toFloat() / total.coerceAtLeast(1)) * 0.06f
                     _state.update { it.copy(progress = frac) }
                 },
+                isCancelled = { !isScanActive(gen) },
+                onTruncated = {
+                    appendLog(
+                        "Unique configs capped at ${SubParser.MAX_EXTRACTED_CONFIGS}",
+                        LogLevel.WARN,
+                    )
+                },
             )
         }
-        if (cancelRequested) return
+        if (!isScanActive(gen)) return
 
         _state.update {
             it.copy(
@@ -1574,13 +1825,13 @@ object ScanManager {
                 uniqueDomains.map { host ->
                     async(Dispatchers.IO) {
                         dnsSem.withPermit {
-                            if (!cancelRequested) resolveHostIpv4(host, dnsCache)
+                            if (isScanActive(gen)) resolveHostIpv4(host, dnsCache)
                         }
                     }
                 }.awaitAll()
             }
         }
-        if (cancelRequested) return
+        if (!isScanActive(gen)) return
 
         val sem = Semaphore(settings.concurrency.coerceIn(20, 160))
         val checkedCount = AtomicInteger(0)
@@ -1591,7 +1842,7 @@ object ScanManager {
             uniqueTargets.map { node ->
                 async(Dispatchers.IO) {
                     sem.withPermit {
-                        if (cancelRequested) return@withPermit null
+                        if (!isScanActive(gen)) return@withPermit null
                         val hostKey = node.details.host.trim().trim('[', ']')
                         val ip = dnsCache[hostKey] ?: resolveHostIpv4(hostKey, dnsCache)
                         val result = if (ip.isNotEmpty()) {
@@ -1626,6 +1877,7 @@ object ScanManager {
                                 appCtx,
                                 "TCP check $c/$total · $reach reachable",
                                 (frac * 100).toInt(),
+                            gen,
                             )
                         }
                         result
@@ -1662,11 +1914,11 @@ object ScanManager {
 
         val tcpSec = (System.currentTimeMillis() - scanStartMs) / 1000L
         appendLog("TCP done in ${tcpSec}s: ${candidates.size}/$total reachable · Stage 2: Xray verify", LogLevel.OK)
-        if (candidates.isEmpty() || cancelRequested) {
-            if (!cancelRequested && preserveExistingResults) {
+        if (candidates.isEmpty() || !isScanActive(gen)) {
+            if (isScanActive(gen) && preserveExistingResults) {
                 appendLog("No reachable TCP hosts · previous results kept.", LogLevel.WARN)
             }
-            _state.update { it.copy(stage = if (cancelRequested) ScanStage.STOPPED else ScanStage.DONE, progress = 1f) }
+            _state.update { it.copy(stage = if (!isScanActive(gen)) ScanStage.STOPPED else ScanStage.DONE, progress = 1f) }
             return
         }
 
@@ -1682,12 +1934,12 @@ object ScanManager {
         val errorBudget = AtomicInteger(8)
 
         for (batch in batches) {
-            if (cancelRequested) return
+            if (!isScanActive(gen)) return
             val okNodes = xrayEngine.testBatch(
                 candidates = batch,
                 timeoutSec = settings.timeoutSec,
                 allowInsecure = settings.allowInsecureTls,
-                isCancelled = { cancelRequested },
+                isCancelled = { !isScanActive(gen) },
                 onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
                 errorBudget = errorBudget,
                 delayMode = settings.delayTestMode,
@@ -1746,6 +1998,7 @@ object ScanManager {
                 appCtx,
                 "Xray $doneCandidates/${candidates.size} · $uniq working",
                 (frac * 100).toInt(),
+            gen,
             )
         }
 
@@ -1827,7 +2080,13 @@ object ScanManager {
     }
 
     private fun appendLog(message: String, level: LogLevel) {
-        val entry = LogEntry(timestamp = logTimeFmt.format(Date()), message = message, level = level)
+        // Subscription URLs carry tokens in path/query: never log them raw,
+        // wherever the message was built.
+        val entry = LogEntry(
+            timestamp = nowTimeString(),
+            message = SubFetcher.redactUrlsInText(message),
+            level = level,
+        )
         _state.update { st ->
             val next = (st.logs + entry).let { if (it.size > MAX_LOGS) it.takeLast(MAX_LOGS) else it }
             st.copy(logs = next)

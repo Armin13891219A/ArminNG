@@ -2,6 +2,7 @@ package app.subscanner.android.core
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
@@ -99,7 +100,12 @@ class XrayEngine {
                 }
                 emptyList()
             } else {
-                val ready = waitForPort(activeEntries.first().first, maxWaitMs = 2000L, isCancelled = isCancelled)
+                val portReady = waitForPort(activeEntries.first().first, maxWaitMs = 2000L, isCancelled = isCancelled)
+                // A listening SOCKS port is not proof the core survived
+                // startup: it can die right after binding (bad outbound,
+                // geo data) and every probe then fails opaquely. Require
+                // the core to still report running before probing.
+                val ready = portReady && runCatching { controller.isRunning }.getOrDefault(false)
                 if (!ready || isCancelled()) {
                     startFailed = !isCancelled()
                     if (startFailed && activeEntries.size == 1 && onDiagnostic != null) {
@@ -179,7 +185,11 @@ class XrayEngine {
                     activeController = null
                 }
             }
-            withContext(Dispatchers.IO) {
+            // NonCancellable: when the batch job is cancelled, a plain
+            // withContext here throws immediately and the core keeps
+            // running orphaned, holding its SOCKS ports and the TUN-less
+            // outbound sockets. Stopping must always run to completion.
+            withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
                     if (controller.isRunning) controller.stopLoop()
                 }

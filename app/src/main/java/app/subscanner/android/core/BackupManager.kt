@@ -24,7 +24,31 @@ import javax.crypto.spec.SecretKeySpec
 object BackupManager {
 
     const val FORMAT_TAG = "subscanner-backup"
-    const val CURRENT_FORMAT_VERSION = 1
+
+    /**
+     * v1: links/subs/pins/settings. v2: adds importedFiles (locally imported
+     * config files). Export still writes v1 when there are no imported files
+     * so older builds can restore such backups; import accepts both, and a
+     * v1 payload decodes with importedFiles = emptyList().
+     */
+    const val CURRENT_FORMAT_VERSION = 2
+    private const val FORMAT_VERSION_V1 = 1
+
+    // Restore bounds: a crafted/corrupt backup must not be able to exhaust
+    // memory or flood storage. Counts above these caps reject the backup;
+    // oversized individual entries are skipped/truncated (see decodePayload).
+    private const val MAX_ENVELOPE_CHARS = 24 * 1024 * 1024
+    private const val MAX_LINKS_TEXT_CHARS = 1024 * 1024
+    private const val MAX_PRIVATE_SUBS = 200
+    private const val MAX_CACHED_CONFIGS_PER_SUB = 500
+    private const val MAX_CONFIG_CHARS = 8192
+    private const val MAX_PINNED_NODES = 1000
+    private const val MAX_IMPORTED_FILES = 100
+    private const val MAX_IMPORTED_FILE_CHARS = 2 * 1024 * 1024
+    private const val MAX_IMPORTED_TOTAL_CHARS = 8 * 1024 * 1024
+    private const val MAX_SPLIT_PACKAGES = 1000
+    private const val MAX_SHORT_FIELD_CHARS = 512
+    private const val MAX_URL_CHARS = 4096
     private const val KDF_NAME = "PBKDF2WithHmacSHA256"
     // OWASP-recommended work factor for PBKDF2-HMAC-SHA256. The count is stored in
     // each backup envelope and read back on restore, so older backups still import.
@@ -43,11 +67,18 @@ object BackupManager {
 
     class BackupException(val error: BackupError, message: String) : Exception(message)
 
+    /** One locally imported config file, carried verbatim in the backup. */
+    data class ImportedSourceBackup(
+        val name: String,
+        val configsText: String,
+    )
+
     data class BackupPayload(
         val linksText: String,
         val privateSubs: List<PrivateSub>,
         val pinnedNodes: List<PinnedNode>,
         val settings: ScanSettings,
+        val importedFiles: List<ImportedSourceBackup> = emptyList(),
     )
 
     fun exportEncrypted(
@@ -61,13 +92,17 @@ object BackupManager {
         if (cleanPass.isEmpty()) {
             throw BackupException(BackupError.EMPTY_PASSPHRASE, "Passphrase cannot be empty")
         }
+        // Only claim v2 when the payload actually carries imported files,
+        // so backups without them stay restorable by older (v1) builds.
+        val formatVersion =
+            if (payload.importedFiles.isEmpty()) FORMAT_VERSION_V1 else CURRENT_FORMAT_VERSION
         val plainJson = encodePayload(payload).toString().toByteArray(StandardCharsets.UTF_8)
         val rng = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { rng.nextBytes(it) }
         val iv = ByteArray(IV_BYTES).also { rng.nextBytes(it) }
         val keyBytes = deriveKey(cleanPass, salt, iterations)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        val aad = "$FORMAT_TAG:v$CURRENT_FORMAT_VERSION".toByteArray(StandardCharsets.UTF_8)
+        val aad = "$FORMAT_TAG:v$formatVersion".toByteArray(StandardCharsets.UTF_8)
         cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(keyBytes, "AES"), GCMParameterSpec(GCM_TAG_BITS, iv))
         cipher.updateAAD(aad)
         val cipherBytes = cipher.doFinal(plainJson)
@@ -79,7 +114,7 @@ object BackupManager {
         val b64 = Base64.getEncoder()
         return JSONObject()
             .put("format", FORMAT_TAG)
-            .put("formatVersion", CURRENT_FORMAT_VERSION)
+            .put("formatVersion", formatVersion)
             .put("createdAt", fmt.format(Date()))
             .put("appVersionCode", appVersionCode)
             .put("appVersionName", appVersionName)
@@ -95,6 +130,9 @@ object BackupManager {
         val cleanPass = passphrase.trim()
         if (cleanPass.isEmpty()) {
             throw BackupException(BackupError.EMPTY_PASSPHRASE, "Passphrase cannot be empty")
+        }
+        if (envelopeText.length > MAX_ENVELOPE_CHARS) {
+            throw BackupException(BackupError.CORRUPT_FILE, "Backup file is too large")
         }
         val env = runCatching { JSONObject(envelopeText.trim()) }.getOrNull()
             ?: throw BackupException(BackupError.CORRUPT_FILE, "Invalid backup JSON file")
@@ -121,7 +159,9 @@ object BackupManager {
         val salt = runCatching { b64.decode(env.getString("saltB64")) }.getOrNull()
         val iv = runCatching { b64.decode(env.getString("ivB64")) }.getOrNull()
         val ct = runCatching { b64.decode(env.getString("cipherTextB64")) }.getOrNull()
-        if (salt == null || salt.size < 8 || iv == null || iv.size != IV_BYTES || ct == null || ct.size < 16) {
+        if (salt == null || salt.size < 8 || salt.size > 64 || iv == null || iv.size != IV_BYTES ||
+            ct == null || ct.size < 16
+        ) {
             throw BackupException(BackupError.CORRUPT_FILE, "Corrupted encrypted payload")
         }
 
@@ -219,36 +259,56 @@ object BackupManager {
             .put("delayTestType", s.delayTestType.name)
             .put("batchTestConcurrency", s.batchTestConcurrency)
 
+        val importedArr = JSONArray()
+        for (file in p.importedFiles.take(MAX_IMPORTED_FILES)) {
+            importedArr.put(
+                JSONObject()
+                    .put("name", file.name)
+                    .put("configsText", file.configsText),
+            )
+        }
+
         return JSONObject()
             .put("linksText", p.linksText)
             .put("privateSubs", subsArr)
             .put("pinnedNodes", pinsArr)
             .put("settings", settingsObj)
+            .put("importedFiles", importedArr)
     }
+
+    private fun corrupt(message: String): Nothing =
+        throw BackupException(BackupError.CORRUPT_FILE, message)
 
     private fun decodePayload(obj: JSONObject): BackupPayload {
         val linksText = obj.optString("linksText", "")
+        if (linksText.length > MAX_LINKS_TEXT_CHARS) corrupt("Backup linksText is too large")
         val subs = ArrayList<PrivateSub>()
         val subsArr = obj.optJSONArray("privateSubs") ?: JSONArray()
+        if (subsArr.length() > MAX_PRIVATE_SUBS) corrupt("Too many subscriptions in backup")
         for (i in 0 until subsArr.length()) {
             val o = subsArr.optJSONObject(i) ?: continue
             val url = o.optString("url", "").trim()
-            if (url.isEmpty()) continue
+            if (url.isEmpty() || url.length > MAX_URL_CHARS) continue
             val cfgsArr = o.optJSONArray("cachedConfigs")
+            if (cfgsArr != null && cfgsArr.length() > MAX_CACHED_CONFIGS_PER_SUB) {
+                corrupt("Too many cached configs in backup")
+            }
             val cfgs = if (cfgsArr != null) {
-                List(cfgsArr.length()) { idx -> cfgsArr.optString(idx, "") }.filter { it.isNotBlank() }
+                List(cfgsArr.length()) { idx -> cfgsArr.optString(idx, "") }
+                    .filter { it.isNotBlank() && it.length <= MAX_CONFIG_CHARS }
             } else emptyList()
             subs.add(
                 PrivateSub(
-                    id = o.optString("id", java.util.UUID.randomUUID().toString()),
-                    name = o.optString("name", ""),
+                    id = o.optString("id", java.util.UUID.randomUUID().toString())
+                        .take(MAX_SHORT_FIELD_CHARS),
+                    name = o.optString("name", "").take(MAX_SHORT_FIELD_CHARS),
                     url = url,
                     uploadBytes = o.optLong("uploadBytes", 0L).coerceAtLeast(0L),
                     downloadBytes = o.optLong("downloadBytes", 0L).coerceAtLeast(0L),
                     totalBytes = o.optLong("totalBytes", 0L).coerceAtLeast(0L),
                     expireEpochSec = o.optLong("expireEpochSec", 0L).coerceAtLeast(0L),
-                    lastRefreshedAt = o.optString("lastRefreshedAt", ""),
-                    configCount = o.optInt("configCount", cfgs.size).coerceAtLeast(0),
+                    lastRefreshedAt = o.optString("lastRefreshedAt", "").take(MAX_SHORT_FIELD_CHARS),
+                    configCount = o.optInt("configCount", cfgs.size).coerceIn(0, MAX_CACHED_CONFIGS_PER_SUB),
                     cachedConfigs = cfgs,
                     nameCustomized = o.optBoolean("nameCustomized", false),
                 ),
@@ -256,32 +316,55 @@ object BackupManager {
         }
         val pins = ArrayList<PinnedNode>()
         val pinsArr = obj.optJSONArray("pinnedNodes") ?: JSONArray()
+        if (pinsArr.length() > MAX_PINNED_NODES) corrupt("Too many pinned nodes in backup")
         for (i in 0 until pinsArr.length()) {
             val o = pinsArr.optJSONObject(i) ?: continue
             val rawCfg = o.optString("rawConfig", "")
             val id = o.optString("id", "")
-            if (rawCfg.isEmpty() || id.isEmpty()) continue
+            if (rawCfg.isEmpty() || rawCfg.length > MAX_CONFIG_CHARS || id.isEmpty()) continue
             pins.add(
                 PinnedNode(
-                    id = id,
+                    id = id.take(MAX_SHORT_FIELD_CHARS),
                     rawConfig = rawCfg,
-                    remark = o.optString("remark", ""),
-                    protocol = o.optString("protocol", ""),
-                    net = o.optString("net", ""),
-                    country = o.optString("country", ""),
-                    countryCode = o.optString("countryCode", ""),
-                    exitIp = o.optString("exitIp", ""),
-                    lastPingMs = o.optInt("lastPingMs", 0),
-                    pinnedAt = o.optString("pinnedAt", ""),
+                    remark = o.optString("remark", "").take(MAX_SHORT_FIELD_CHARS),
+                    protocol = o.optString("protocol", "").take(MAX_SHORT_FIELD_CHARS),
+                    net = o.optString("net", "").take(MAX_SHORT_FIELD_CHARS),
+                    country = o.optString("country", "").take(MAX_SHORT_FIELD_CHARS),
+                    countryCode = o.optString("countryCode", "").take(MAX_SHORT_FIELD_CHARS),
+                    exitIp = o.optString("exitIp", "").take(MAX_SHORT_FIELD_CHARS),
+                    lastPingMs = o.optInt("lastPingMs", 0).coerceIn(0, 600_000),
+                    pinnedAt = o.optString("pinnedAt", "").take(MAX_SHORT_FIELD_CHARS),
+                ),
+            )
+        }
+        // v2 field; absent in v1 backups -> empty list (backward compatible).
+        val importedFiles = ArrayList<ImportedSourceBackup>()
+        val importedArr = obj.optJSONArray("importedFiles") ?: JSONArray()
+        if (importedArr.length() > MAX_IMPORTED_FILES) corrupt("Too many imported files in backup")
+        var importedTotalChars = 0
+        for (i in 0 until importedArr.length()) {
+            val o = importedArr.optJSONObject(i) ?: continue
+            val configsText = o.optString("configsText", "")
+            if (configsText.isBlank() || configsText.length > MAX_IMPORTED_FILE_CHARS) continue
+            importedTotalChars += configsText.length
+            if (importedTotalChars > MAX_IMPORTED_TOTAL_CHARS) {
+                corrupt("Imported files in backup are too large in total")
+            }
+            importedFiles.add(
+                ImportedSourceBackup(
+                    name = o.optString("name", "").trim()
+                        .ifEmpty { "imported.txt" }.take(MAX_SHORT_FIELD_CHARS),
+                    configsText = configsText,
                 ),
             )
         }
         val sObj = obj.optJSONObject("settings") ?: JSONObject()
         val splitSet = LinkedHashSet<String>()
         val splitArr = sObj.optJSONArray("splitTunnelPackages") ?: JSONArray()
+        if (splitArr.length() > MAX_SPLIT_PACKAGES) corrupt("Too many split-tunnel packages in backup")
         for (i in 0 until splitArr.length()) {
             val pkg = splitArr.optString(i, "").trim()
-            if (pkg.isNotEmpty()) splitSet.add(pkg)
+            if (pkg.isNotEmpty() && pkg.length <= MAX_SHORT_FIELD_CHARS) splitSet.add(pkg)
         }
         val settings = ScanSettings(
             concurrency = sObj.optInt("concurrency", 100).coerceIn(20, 160),
@@ -293,8 +376,8 @@ object BackupManager {
             vpnEngine = enumOrDefault(sObj.optString("vpnEngine"), VpnEngine.XRAY),
             routingMode = enumOrDefault(sObj.optString("routingMode"), RoutingMode.BYPASS_LAN),
             dnsPreset = enumOrDefault(sObj.optString("dnsPreset"), DnsPreset.CLOUDFLARE),
-            customDohUrl = sObj.optString("customDohUrl", ""),
-            bypassDomains = sObj.optString("bypassDomains", ""),
+            customDohUrl = sObj.optString("customDohUrl", "").take(MAX_URL_CHARS),
+            bypassDomains = sObj.optString("bypassDomains", "").take(MAX_LINKS_TEXT_CHARS / 16),
             vpnMtu = sObj.optInt("vpnMtu", 1400).coerceIn(1280, 1500),
             blockQuic = sObj.optBoolean("blockQuic", true),
             tlsFragment = sObj.optBoolean("tlsFragment", false),
@@ -309,29 +392,50 @@ object BackupManager {
             delayTestType = enumOrDefault(sObj.optString("delayTestType"), DelayTestType.HTTPS),
             batchTestConcurrency = sObj.optInt("batchTestConcurrency", 32),
         ).normalized()
-        return BackupPayload(linksText, subs, pins, settings)
+        return BackupPayload(linksText, subs, pins, settings, importedFiles)
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String, fallback: T): T {
         return runCatching { enumValueOf<T>(name) }.getOrDefault(fallback)
     }
 
-    private val CONFIG_URI_RE = Regex("(?:vless|vmess|trojan|ss|hy2|hysteria2)://[^\\s<>\"'`]+", RegexOption.IGNORE_CASE)
+    // Proxy/config URI schemes whose whole URI is a credential.
+    private val CONFIG_URI_RE = Regex(
+        "(?:vless|vmess|trojan|ss|ssr|hy2|hysteria2?|tuic|wireguard|wg|socks5?|naive\\+https?|anytls|shadowtls)://[^\\s<>\"'`]+",
+        RegexOption.IGNORE_CASE,
+    )
     private val UUID_RE = Regex("\\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\\b")
-    private val SECRET_KV_RE = Regex("(?i)\\b(token|session|password|passwd|secret|apikey|api_key|auth|bearer)\\s*[:=]\\s*[^\\s,;&\"']+")
+    private val SECRET_KV_RE = Regex(
+        "(?i)\\b(token|access_token|refresh_token|session|password|passwd|secret|apikey|api_key|x-api-key|auth|bearer|cookie|private_key|preshared_key|psk)\\s*[:=]\\s*[^\\s,;&\"']+",
+    )
+    // Authorization: Basic/Bearer/Digest <credential> (header form, with colon).
+    private val AUTH_HEADER_RE = Regex(
+        "(?i)\\b(Authorization\\s*:\\s*)(?:Basic|Bearer|Digest|Negotiate)\\s+[^\\s,;\"']+",
+    )
     private val BEARER_RE = Regex("(?i)\\bBearer\\s+[A-Za-z0-9._\\-]{8,}")
+    private val BASIC_RE = Regex("(?i)\\bBasic\\s+[A-Za-z0-9+/=]{8,}")
+    private val JWT_RE = Regex("\\beyJ[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{8,}\\.[A-Za-z0-9_\\-]{4,}\\b")
     private val EMAIL_RE = Regex("[A-Za-z0-9._%+\\-]+@[A-Za-z0-9.\\-]+\\.[A-Za-z]{2,}")
     private val IPV4_RE = Regex("\\b(?:\\d{1,3}\\.){3}\\d{1,3}(?::\\d{1,5})?\\b")
     private val IPV6_RE = Regex("\\b(?:[0-9a-fA-F]{1,4}:){2,7}[0-9a-fA-F]{1,4}\\b")
-    private val URL_QUERY_RE = Regex("(https?://[^\\s?#]+)\\?[^\\s#]+")
+    // scheme://userinfo@host -> scheme://[REDACTED]@host (any scheme).
+    private val URL_USERINFO_RE = Regex("(?i)\\b([a-z][a-z0-9+.\\-]*://)[^\\s/@:]+(?::[^\\s/@]*)?@")
+    // scheme://host/path...?query#frag -> scheme://host/[REDACTED_PATH]
+    // Subscription tokens live in the path tail, not just the query, so the
+    // whole path (plus query/fragment) goes; only scheme + host remain.
+    private val URL_PATH_RE = Regex("(?i)\\b([a-z][a-z0-9+.\\-]*://[^\\s/?#]+)/[^\\s\"'<>]*")
     private val HEX_TOKEN_RE = Regex("\\b[0-9a-fA-F]{32,}\\b")
 
-    /** Redacts proxy configs, UUIDs, secrets/tokens, emails, query strings, and IP addresses for safe bug reports. */
+    /** Redacts proxy configs, UUIDs, secrets/tokens, emails, URL userinfo/path/query, and IP addresses for safe bug reports. */
     fun sanitizeLogMessage(raw: String): String {
         var out = raw
         out = CONFIG_URI_RE.replace(out, "[REDACTED_CONFIG]")
-        out = URL_QUERY_RE.replace(out) { "${it.groupValues[1]}?[REDACTED_QUERY]" }
+        out = AUTH_HEADER_RE.replace(out) { "${it.groupValues[1]}[REDACTED]" }
+        out = URL_USERINFO_RE.replace(out) { "${it.groupValues[1]}[REDACTED]@" }
+        out = URL_PATH_RE.replace(out) { "${it.groupValues[1]}/[REDACTED_PATH]" }
+        out = JWT_RE.replace(out, "[REDACTED_TOKEN]")
         out = BEARER_RE.replace(out, "Bearer [REDACTED_TOKEN]")
+        out = BASIC_RE.replace(out, "Basic [REDACTED_TOKEN]")
         out = SECRET_KV_RE.replace(out) { "${it.groupValues[1]}=[REDACTED_SECRET]" }
         out = EMAIL_RE.replace(out, "[REDACTED_EMAIL]")
         out = UUID_RE.replace(out, "[REDACTED_UUID]")

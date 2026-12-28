@@ -213,11 +213,17 @@ class CoreTests {
         val lines = List(600) { i -> "trojan://pw@203.0.113.${(i % 200) + 1}:443?sni=ex.com#N$i" }
         var lastDone = 0
         var calls = 0
-        val out = SubParser.deduplicate(lines, skipPrivateHosts = true) { done, total ->
-            assertEquals(600, total)
-            lastDone = done
-            calls++
-        }
+        // Named onProgress: deduplicate gained trailing isCancelled/onTruncated
+        // params in 1.3.0, so a trailing lambda would bind to onTruncated.
+        val out = SubParser.deduplicate(
+            lines,
+            skipPrivateHosts = true,
+            onProgress = { done, total ->
+                assertEquals(600, total)
+                lastDone = done
+                calls++
+            },
+        )
         assertEquals(200, out.size)
         assertEquals(600, lastDone)
         assertTrue(calls >= 3)
@@ -451,7 +457,8 @@ class CoreTests {
             """.trimIndent()
             val m = app.subscanner.android.core.AppUpdater.parseManifest(manifestJson)!!
             val art = m.apks["arm64-v8a"]!!
-            assertNotNull(app.subscanner.android.core.AppUpdater.selectMatchingDelta(art, 5, baseSha))
+            // Delta without baseSignerSha256 is rejected (audit hardening: signer must match).
+            assertNull(app.subscanner.android.core.AppUpdater.selectMatchingDelta(art, 5, baseSha))
             assertNull(app.subscanner.android.core.AppUpdater.selectMatchingDelta(art, 4, baseSha))
             assertNull(app.subscanner.android.core.AppUpdater.selectMatchingDelta(art, 5, "0".repeat(64)))
         } finally {

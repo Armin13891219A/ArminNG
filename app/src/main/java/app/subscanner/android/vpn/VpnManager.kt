@@ -72,7 +72,19 @@ object VpnManager {
         val intent = Intent(context.applicationContext, SubScannerVpnService::class.java).apply {
             action = SubScannerVpnService.ACTION_START
         }
-        ContextCompat.startForegroundService(context.applicationContext, intent)
+        // startForegroundService throws when the app is backgrounded
+        // without an exemption (tile/widget races, Android 12+ FGS
+        // limits). Without the guard the UI stayed CONNECTING forever
+        // for a service that never started; roll back to an honest ERROR.
+        val started = runCatching {
+            ContextCompat.startForegroundService(context.applicationContext, intent)
+        }
+        started.onFailure { e ->
+            pendingNode = null
+            val msg = (e.message ?: e.javaClass.simpleName).take(160)
+            logVpn("VPN start failed: $msg", LogLevel.ERR)
+            resetDisconnected("Could not start the VPN service — open the app and try again")
+        }
         // Widget must show «در حال اتصال…» immediately (1.2.0 bug: the
         // CONNECTING transition never refreshed the widget).
         refreshWidget()
@@ -113,25 +125,62 @@ object VpnManager {
     }
 
     fun switchNode(context: Context, node: VerifiedNode) {
-        if (_state.value.status == VpnStatus.DISCONNECTED || _state.value.status == VpnStatus.ERROR) {
+        rememberContext(context)
+        val previous = _state.value
+        if (previous.status == VpnStatus.DISCONNECTED || previous.status == VpnStatus.ERROR) {
             startVpn(context, node)
             return
         }
         pendingNode = node
+        // Reflect the switch synchronously: until the service body runs,
+        // the UI/widget otherwise still claimed CONNECTED on the old
+        // config (and the auto-best watcher could read that stale
+        // CONNECTED as success for the new node).
+        updateState {
+            it.copy(
+                status = VpnStatus.CONNECTING,
+                activeNode = node,
+                pingMs = node.pingMs,
+                errorMessage = "",
+            )
+        }
         val intent = Intent(context.applicationContext, SubScannerVpnService::class.java).apply {
             action = SubScannerVpnService.ACTION_SWITCH
         }
-        context.applicationContext.startService(intent)
+        runCatching { context.applicationContext.startService(intent) }
+            .onFailure { e ->
+                // The old tunnel is still up in the service; restore its
+                // state instead of leaving a phantom CONNECTING.
+                pendingNode = null
+                _state.value = previous
+                val msg = (e.message ?: e.javaClass.simpleName).take(160)
+                logVpn("VPN switch failed to start: $msg", LogLevel.ERR)
+            }
         refreshWidget()
     }
 
     fun stopVpn(context: Context) {
         rememberContext(context)
         pendingNode = null
+        // Disconnect is reflected synchronously, before the service body
+        // runs: a connect still in flight must not keep the UI (or the
+        // widget/tile) showing CONNECTING/CONNECTED after the user
+        // already tapped disconnect. The service serializes the actual
+        // teardown behind the in-flight operation and cancels it.
+        val previous = _state.value
+        resetDisconnected()
         val intent = Intent(context.applicationContext, SubScannerVpnService::class.java).apply {
             action = SubScannerVpnService.ACTION_STOP
         }
-        context.applicationContext.startService(intent)
+        runCatching { context.applicationContext.startService(intent) }
+            .onFailure { e ->
+                // The stop intent never reached the service, so the
+                // tunnel may still be up: restore the honest state
+                // instead of claiming disconnected.
+                _state.value = previous
+                val msg = (e.message ?: e.javaClass.simpleName).take(160)
+                logVpn("VPN stop failed to reach the service: $msg", LogLevel.WARN)
+            }
         refreshWidget()
     }
 

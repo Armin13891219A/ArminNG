@@ -1,11 +1,21 @@
 package app.subscanner.android.core
 
+import kotlinx.coroutines.CancellationException
 import org.json.JSONObject
 import java.net.URI
 import java.net.URLDecoder
 import java.util.Base64
 
 object SubParser {
+
+    /** Hard cap on configs extracted/deduplicated from one source. */
+    const val MAX_EXTRACTED_CONFIGS = 20_000
+
+    /** Result of [extractConfigLinesDetailed]: capped lines + truncation flag. */
+    data class ExtractionResult(
+        val lines: List<String>,
+        val truncated: Boolean = false,
+    )
 
     val SUPPORTED_SCHEMES = listOf(
         "vless://",
@@ -55,11 +65,47 @@ object SubParser {
     private fun hasSupportedScheme(text: String): Boolean =
         SUPPORTED_SCHEMES.any { text.contains(it, ignoreCase = true) }
 
-    private fun extractLinesFromPlain(text: String): List<String> {
-        val out = LinkedHashSet<String>()
-        text.lineSequence().forEach { rawLine ->
+    /** Accumulates extracted configs up to [MAX_EXTRACTED_CONFIGS]. */
+    private class ConfigCollector {
+        val lines = LinkedHashSet<String>()
+        var truncated = false
+            private set
+        val isFull: Boolean get() = lines.size >= MAX_EXTRACTED_CONFIGS
+
+        fun add(line: String) {
+            if (line in lines) return
+            if (isFull) {
+                truncated = true
+                return
+            }
+            lines.add(line)
+        }
+
+        fun markTruncated() {
+            truncated = true
+        }
+
+        fun addAll(items: Iterable<String>) {
+            for (item in items) {
+                add(item)
+                if (truncated) return
+            }
+        }
+    }
+
+    private fun extractLinesFromPlain(text: String, out: ConfigCollector) {
+        for (rawLine in text.lineSequence()) {
+            if (out.isFull) {
+                // Cap reached: flag truncation if any further config line
+                // follows (cheap scheme scan, no regex work).
+                if (hasSupportedScheme(rawLine)) {
+                    out.markTruncated()
+                    break
+                }
+                continue
+            }
             val line = rawLine.replace(ZERO_WIDTH_REGEX, "").trim()
-            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) return@forEach
+            if (line.isEmpty() || line.startsWith("#") || line.startsWith("//")) continue
             val matches = INLINE_CONFIG_REGEX.findAll(line).toList()
             when {
                 matches.size >= 2 -> {
@@ -77,7 +123,6 @@ object SubParser {
                 }
             }
         }
-        return out.toList()
     }
 
     /** Extracts HTTP(S) subscription URLs from raw clipboard text (supports multi-line paste). */
@@ -87,112 +132,203 @@ object SubParser {
         val out = LinkedHashSet<String>()
         HTTP_URL_REGEX.findAll(cleaned).forEach { m ->
             val u = m.value.trimEnd('.', ',', ';')
-            if (u.length > 10 && !u.startsWith("http://127.", true) && !u.startsWith("http://localhost", true)) {
+            // Never surface a private/loopback subscription URL: QR/file/
+            // paste imports auto-fetch these, so a LAN URL here is an SSRF
+            // vector into the user's network. SubFetcher re-validates on
+            // the initial request and on every redirect hop.
+            if (u.length > 10 && !isBlockedSubscriptionUrl(u)) {
                 out.add(u)
             }
         }
         return out.toList()
     }
 
-    fun extractConfigLines(rawContent: String): List<String> {
-        val trimmed = rawContent.replace(ZERO_WIDTH_REGEX, "").trim()
-        if (trimmed.isEmpty()) return emptyList()
+    fun extractConfigLines(rawContent: String): List<String> =
+        extractConfigLinesDetailed(rawContent).lines
 
-        // 1. Direct plain share links
-        if (hasSupportedScheme(trimmed)) {
-            val direct = extractLinesFromPlain(trimmed)
-            if (direct.isNotEmpty()) return direct
+    /**
+     * Extracts share links from any supported subscription body, merging
+     * every format present instead of returning the first one that matches:
+     * plain links, URL-encoded links, whole-body/per-line Base64 (decoded
+     * recursively, depth-limited, so Base64-wrapped Clash/SIP008/JSON is
+     * found), Xray/sing-box JSON, SIP008 and Clash YAML. A mixed body
+     * (e.g. plain links + a Clash section) yields the union, deduplicated
+     * and capped at [MAX_EXTRACTED_CONFIGS].
+     */
+    fun extractConfigLinesDetailed(rawContent: String): ExtractionResult {
+        val collector = ConfigCollector()
+        try {
+            collectConfigs(rawContent.replace(ZERO_WIDTH_REGEX, ""), depth = 0, out = collector)
+        } catch (_: StackOverflowError) {
+            // Deeply nested JSON/Base64 in a hostile body: keep whatever was
+            // collected before the stack blew instead of crashing the import.
+        } catch (_: Throwable) {
+            // Parse boundary: malformed bodies yield what we have, never throw.
+        }
+        return ExtractionResult(collector.lines.toList(), collector.truncated)
+    }
+
+    private const val MAX_EXTRACT_DEPTH = 3
+    private val BASE64_BODY_REGEX = Regex("^[A-Za-z0-9+/=_-]+$")
+
+    private fun collectConfigs(rawText: String, depth: Int, out: ConfigCollector) {
+        if (depth > MAX_EXTRACT_DEPTH || out.isFull) return
+        val text = rawText.trim()
+        if (text.isEmpty()) return
+
+        // 1. Plain share links anywhere in the body.
+        if (hasSupportedScheme(text)) {
+            extractLinesFromPlain(text, out)
         }
 
-        // 2. URL-encoded share links (some panels/proxies return vless%3A%2F%2F...)
-        if (URL_ENCODED_SCHEME_REGEX.containsMatchIn(trimmed)) {
-            val decodedUrl = urlDecode(trimmed)
-            if (hasSupportedScheme(decodedUrl)) {
-                val res = extractLinesFromPlain(decodedUrl)
-                if (res.isNotEmpty()) return res
-            }
+        // 2. Structured bodies (merged with any plain links above).
+        val structuredStart = text.indexOfFirst { !it.isWhitespace() }
+        val firstChar = if (structuredStart >= 0) text[structuredStart] else ' '
+        if (firstChar == '{' || firstChar == '[') {
+            extractFromSip008(text, out)
+            extractFromJsonConfig(text, out)
+        }
+        if (text.contains("proxies:", ignoreCase = true)) {
+            extractFromClashYaml(text, out)
+        }
+        if (out.isFull) return
+
+        // 3. URL-encoded share links (vless%3A%2F%2F...).
+        if (URL_ENCODED_SCHEME_REGEX.containsMatchIn(text)) {
+            val decoded = urlDecode(text)
+            if (decoded != text) collectConfigs(decoded, depth + 1, out)
+            if (out.isFull) return
         }
 
-        // 3. Whole-body Base64 (up to 2 passes for double-encoded subscriptions)
-        var candidate = trimmed
-        repeat(2) {
-            val decoded = safeBase64Decode(candidate).replace(ZERO_WIDTH_REGEX, "").trim()
-            if (decoded.isEmpty() || decoded == candidate) return@repeat
-            if (hasSupportedScheme(decoded)) {
-                val res = extractLinesFromPlain(decoded)
-                if (res.isNotEmpty()) return res
-            }
-            if (URL_ENCODED_SCHEME_REGEX.containsMatchIn(decoded)) {
-                val urlDec = urlDecode(decoded)
-                val res = extractLinesFromPlain(urlDec)
-                if (res.isNotEmpty()) return res
-            }
-            candidate = decoded
-        }
-
-        // 4. Comment-prefixed Base64 (e.g. "#profile-title: ..." followed by Base64 lines)
-        val nonCommentLines = trimmed.lineSequence()
+        // Non-comment lines: comment-prefixed Base64 bundles
+        // ("#profile-title: ..." header + Base64 body) join into one blob.
+        val nonCommentLines = text.lineSequence()
             .map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") && !it.startsWith("REM ", ignoreCase = true) }
+            .filter {
+                it.isNotEmpty() && !it.startsWith("#") && !it.startsWith("//") &&
+                    !it.startsWith("REM ", ignoreCase = true)
+            }
             .toList()
-        if (nonCommentLines.isNotEmpty() && nonCommentLines.size < trimmed.lines().size) {
-            val joined = nonCommentLines.joinToString("")
+
+        // 4. Whole-body Base64 (single or double encoded; recursion handles
+        //    the second layer and any structured format inside).
+        val joined = nonCommentLines.joinToString("")
+        if (joined.length >= 24 && BASE64_BODY_REGEX.matches(joined)) {
             val decoded = safeBase64Decode(joined).replace(ZERO_WIDTH_REGEX, "").trim()
-            if (hasSupportedScheme(decoded)) {
-                val res = extractLinesFromPlain(decoded)
-                if (res.isNotEmpty()) return res
-            }
-            if (decoded.startsWith("{") || decoded.startsWith("[")) {
-                val jsonRes = extractFromJsonConfig(decoded)
-                if (jsonRes.isNotEmpty()) return jsonRes
+            if (decoded.isNotEmpty() && decoded != text && looksLikeConfigBody(decoded)) {
+                collectConfigs(decoded, depth + 1, out)
+                if (out.isFull) return
             }
         }
 
-        // 5. Individual Base64-encoded lines inside a mixed subscription
-        val perLineOut = LinkedHashSet<String>()
-        nonCommentLines.forEach { line ->
-            if (line.length >= 40 && !line.contains("://") && !line.contains(' ') && !line.contains(':')) {
-                val dec = safeBase64Decode(line).replace(ZERO_WIDTH_REGEX, "").trim()
-                if (hasSupportedScheme(dec)) {
-                    perLineOut.addAll(extractLinesFromPlain(dec))
-                }
+        // 5. Individual Base64 lines inside a mixed body (plain links next
+        //    to Base64 lines / a Base64 Clash or SIP008 blob).
+        for (line in nonCommentLines) {
+            if (out.isFull) return
+            if (line.length < 40 || line.contains("://")) continue
+            if (!BASE64_BODY_REGEX.matches(line)) continue
+            val decoded = safeBase64Decode(line).replace(ZERO_WIDTH_REGEX, "").trim()
+            if (decoded.isNotEmpty() && decoded != line && looksLikeConfigBody(decoded)) {
+                collectConfigs(decoded, depth + 1, out)
             }
         }
-        if (perLineOut.isNotEmpty()) return perLineOut.toList()
+    }
 
-        // 6. Xray / Sing-box JSON subscription bodies
-        if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-            val jsonRes = extractFromJsonConfig(trimmed)
-            if (jsonRes.isNotEmpty()) return jsonRes
+    /** Cheap gate so Base64-looking garbage is not recursed into. */
+    private fun looksLikeConfigBody(text: String): Boolean {
+        if (hasSupportedScheme(text)) return true
+        val t = text.trimStart()
+        if (t.startsWith("{") || t.startsWith("[") ||
+            text.contains("proxies:", ignoreCase = true) ||
+            URL_ENCODED_SCHEME_REGEX.containsMatchIn(text)
+        ) return true
+        // Double-Base64 subscriptions: the first decoded layer is itself a
+        // Base64 blob with no visible scheme. Recursing is depth-capped
+        // (MAX_EXTRACT_DEPTH) and only real configs are ever collected, so
+        // Base64-shaped garbage costs at most a couple of wasted decodes.
+        val compact = text.filterNot { it.isWhitespace() }
+        return compact.length >= 24 && BASE64_BODY_REGEX.matches(compact)
+    }
+
+    /**
+     * SIP008 Shadowsocks JSON (`{"version":1,"servers":[{...}]}`) as ss://
+     * share links. Returns true when the body is SIP008-shaped (used by
+     * ImportDetector for classification), regardless of usable servers.
+     */
+    fun extractSip008Lines(raw: String): List<String> {
+        val collector = ConfigCollector()
+        val shaped = extractFromSip008(raw.trim(), collector)
+        return if (shaped) collector.lines.toList() else emptyList()
+    }
+
+    fun isSip008Body(raw: String): Boolean =
+        extractFromSip008(raw.trim(), ConfigCollector())
+
+    private fun extractFromSip008(text: String, out: ConfigCollector): Boolean {
+        val root = try {
+            JSONObject(text)
+        } catch (_: Throwable) {
+            return false
         }
-
-        // 7. Clash / Mihomo YAML subscription bodies
-        if (trimmed.contains("proxies:", ignoreCase = true)) {
-            val yamlRes = extractFromClashYaml(trimmed)
-            if (yamlRes.isNotEmpty()) return yamlRes
+        val servers = root.optJSONArray("servers") ?: return false
+        if (servers.length() == 0) return false
+        var sawSip008Shape = false
+        for (i in 0 until servers.length()) {
+            if (out.isFull) break
+            val srv = servers.optJSONObject(i) ?: continue
+            val host = srv.optString("server", "").trim()
+            val port = srv.optInt("server_port", 0)
+            val method = srv.optString("method", "").trim()
+            val password = srv.optString("password", "")
+            if (host.isEmpty() || port !in 1..65535 || method.isEmpty() || password.isEmpty()) continue
+            sawSip008Shape = true
+            val userB64 = Base64.getUrlEncoder().withoutPadding()
+                .encodeToString("$method:$password".toByteArray(Charsets.UTF_8))
+            val formattedHost = if (":" in host && !host.startsWith("[")) "[$host]" else host
+            val plugin = srv.optString("plugin", "").trim()
+            val pluginOpts = srv.optString("plugin_opts", "").trim()
+            val query = if (plugin.isNotEmpty()) {
+                val value = if (pluginOpts.isNotEmpty()) "$plugin;$pluginOpts" else plugin
+                "?plugin=${urlEncode(value)}"
+            } else {
+                ""
+            }
+            val remark = srv.optString("remarks", "").trim()
+                .ifBlank { srv.optString("name", "").trim() }
+            val frag = if (remark.isNotEmpty()) "#${urlEncode(remark)}" else ""
+            out.add("ss://$userB64@$formattedHost:$port$query$frag")
         }
-
-        return emptyList()
+        return sawSip008Shape
     }
 
     private fun urlEncode(value: String): String = runCatching {
         java.net.URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
     }.getOrDefault(value)
 
-    private fun extractFromJsonConfig(raw: String): List<String> {
-        val out = LinkedHashSet<String>()
-        runCatching {
+    private fun extractFromJsonConfig(raw: String, out: ConfigCollector) {
+        try {
             val objects = ArrayList<JSONObject>()
             val trimmed = raw.trim()
             if (trimmed.startsWith("[")) {
                 val arr = org.json.JSONArray(trimmed)
                 for (i in 0 until arr.length()) {
-                    arr.optJSONObject(i)?.let(objects::add)
+                    if (out.isFull) break
+                    val obj = arr.optJSONObject(i)
+                    if (obj != null) {
+                        objects.add(obj)
+                    } else {
+                        // JSON array of bare share-link strings.
+                        val str = arr.optString(i, "").trim()
+                        if (SUPPORTED_SCHEMES.any { str.startsWith(it, ignoreCase = true) }) {
+                            out.add(str)
+                        }
+                    }
                 }
             } else {
                 objects.add(JSONObject(trimmed))
             }
             for (root in objects) {
+                if (out.isFull) break
                 val defaultRemark = root.optString("remarks", "")
                     .ifBlank { root.optString("ps", "") }
                     .ifBlank { root.optString("name", "") }
@@ -200,6 +336,7 @@ object SubParser {
                 val outbounds = root.optJSONArray("outbounds")
                 if (outbounds != null) {
                     for (i in 0 until outbounds.length()) {
+                        if (out.isFull) break
                         val ob = outbounds.optJSONObject(i) ?: continue
                         jsonOutboundToUri(ob, defaultRemark)?.let(out::add)
                     }
@@ -207,8 +344,9 @@ object SubParser {
                     jsonOutboundToUri(root, defaultRemark)?.let(out::add)
                 }
             }
+        } catch (_: Throwable) {
+            // Includes StackOverflowError from deeply nested JSON.
         }
-        return out.toList()
     }
 
     // Outbound tags that are routing labels, not config names. Full Xray JSON
@@ -233,13 +371,21 @@ object SubParser {
         val frag = if (remark.isNotEmpty()) "#${urlEncode(remark)}" else ""
 
         // Sing-box flat format has server/server_port on root object.
-        if (ob.has("server") && ob.has("server_port")) {
+        // Hysteria2 commonly omits the port, meaning 443.
+        if (ob.has("server") && (ob.has("server_port") || proto == "hysteria2" || proto == "hy2")) {
             val host = ob.optString("server", "").trim()
-            val port = ob.optInt("server_port", 0)
+            val port = ob.optInt("server_port", 0).takeIf { it in 1..65535 }
+                ?: if (proto == "hysteria2" || proto == "hy2") 443 else 0
             if (host.isEmpty() || port !in 1..65535) return null
             val formattedHost = if (":" in host && !host.startsWith("[")) "[$host]" else host
             val tlsObj = ob.optJSONObject("tls")
-            val tlsEnabled = tlsObj?.optBoolean("enabled", false) == true
+            // Trojan is TLS by definition: no tls object means implicit TLS,
+            // only an explicit "enabled": false turns it off.
+            val tlsEnabled = if (proto == "trojan") {
+                tlsObj?.optBoolean("enabled", true) ?: true
+            } else {
+                tlsObj?.optBoolean("enabled", false) == true
+            }
             val sni = tlsObj?.optString("server_name", "")?.trim().orEmpty()
             val reality = tlsObj?.optJSONObject("reality")
             val pbk = reality?.optString("public_key", "")?.trim().orEmpty()
@@ -330,7 +476,9 @@ object SubParser {
         val settings = ob.optJSONObject("settings") ?: return null
         val stream = ob.optJSONObject("streamSettings")
         val net = stream?.optString("network", "tcp")?.trim()?.lowercase()?.let { if (it == "raw") "tcp" else it } ?: "tcp"
-        val sec = stream?.optString("security", "none")?.trim()?.lowercase() ?: "none"
+        val secRaw = stream?.optString("security", "")?.trim()?.lowercase().orEmpty()
+        // Trojan without an explicit security field is implicit TLS.
+        val sec = secRaw.ifEmpty { if (proto == "trojan") "tls" else "none" }
         val tls = stream?.optJSONObject("tlsSettings")
         val reality = stream?.optJSONObject("realitySettings")
         val sni = reality?.optString("serverName", "")?.takeIf { it.isNotEmpty() }
@@ -432,8 +580,7 @@ object SubParser {
         }
     }
 
-    private fun extractFromClashYaml(yaml: String): List<String> {
-        val out = LinkedHashSet<String>()
+    private fun extractFromClashYaml(yaml: String, out: ConfigCollector) {
         var inProxies = false
         var current = LinkedHashMap<String, String>()
 
@@ -446,6 +593,7 @@ object SubParser {
         }
 
         for (rawLine in yaml.lineSequence()) {
+            if (out.isFull) break
             val line = rawLine.trimEnd()
             val trimmed = line.trim()
             if (trimmed.isEmpty() || trimmed.startsWith("#")) continue
@@ -493,18 +641,25 @@ object SubParser {
             }
         }
         flushCurrent()
-        return out.toList()
     }
 
     private fun clashMapToUri(m: Map<String, String>): String? {
         val type = m["type"]?.lowercase() ?: return null
         val host = m["server"] ?: return null
-        val port = m["port"]?.toIntOrNull()?.takeIf { it in 1..65535 } ?: return null
+        // Hysteria2 commonly omits the port, meaning 443.
+        val port = m["port"]?.toIntOrNull()?.takeIf { it in 1..65535 }
+            ?: if (type == "hysteria2" || type == "hy2") 443 else return null
         val name = m["name"].orEmpty()
         val frag = if (name.isNotEmpty()) "#${urlEncode(name)}" else ""
         val fh = if (":" in host && !host.startsWith("[")) "[$host]" else host
         val net = (m["network"] ?: "tcp").lowercase()
-        val tls = m["tls"].equals("true", ignoreCase = true)
+        // Trojan is TLS by definition: only an explicit tls: false disables
+        // it; a missing tls field must not downgrade the node to plaintext.
+        val tls = when {
+            m["tls"].equals("true", ignoreCase = true) -> true
+            m["tls"].equals("false", ignoreCase = true) -> false
+            else -> type == "trojan"
+        }
         val sni = m["servername"] ?: m["sni"].orEmpty()
         val fp = m["client-fingerprint"].orEmpty()
         val wsHost = m["host"].orEmpty()
@@ -595,7 +750,7 @@ object SubParser {
 
     fun parseConfig(rawConfig: String): NodeDetails? {
         val config = rawConfig.trim()
-        return runCatching {
+        return try {
             when {
                 config.startsWith("vmess://", ignoreCase = true) -> parseVmess(config)
                 config.startsWith("ss://", ignoreCase = true) -> parseShadowsocks(config)
@@ -605,7 +760,10 @@ object SubParser {
                     config.startsWith("hysteria2://", ignoreCase = true) -> parseUriScheme(config)
                 else -> null
             }
-        }.getOrNull()
+        } catch (_: Throwable) {
+            // Parse boundary (incl. StackOverflowError from nested JSON).
+            null
+        }
     }
 
     private fun parseVmess(config: String): NodeDetails? {
@@ -692,7 +850,12 @@ object SubParser {
         val withoutFragment = config.substringBefore("#")
         val uri = parseRobustUri(withoutFragment) ?: return null
         val host = uri.host?.trim()?.trim('[', ']') ?: return null
-        val port = uri.port
+        // Hysteria2 share links commonly omit the port, meaning 443.
+        val port = if (uri.port == -1 && (scheme == "hy2" || scheme == "hysteria2")) {
+            443
+        } else {
+            uri.port
+        }
         if (host.isEmpty() || port !in 1..65535) return null
         val secret = urlDecode(uri.rawUserInfo ?: "").trim()
         if (secret.isEmpty() || secret.any { it.isWhitespace() }) return null
@@ -751,20 +914,26 @@ object SubParser {
         }.getOrNull()
     }
 
+    // Share-link query keys are case-insensitive in the wild (SNI=, Type=,
+    // ServiceName=...). Keys are canonicalized to the spelling parseUriScheme
+    // looks up; values are never case-folded (paths/passwords stay exact).
+    private val CANONICAL_QUERY_KEYS = mapOf(
+        "servicename" to "serviceName",
+        "headertype" to "headerType",
+    )
+
     fun parseQueryParams(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
         val out = LinkedHashMap<String, String>()
         for (pair in rawQuery.split("&")) {
             if (pair.isEmpty()) continue
             val idx = pair.indexOf("=")
-            if (idx == -1) {
-                val k = urlDecode(pair)
-                if (k.isNotEmpty()) out.putIfAbsent(k, "")
-            } else {
-                val k = urlDecode(pair.substring(0, idx))
-                val v = pair.substring(idx + 1)
-                if (k.isNotEmpty()) out.putIfAbsent(k, urlDecode(v))
-            }
+            val rawKey = if (idx == -1) pair else pair.substring(0, idx)
+            val lower = urlDecode(rawKey).trim().lowercase()
+            if (lower.isEmpty()) continue
+            val k = CANONICAL_QUERY_KEYS[lower] ?: lower
+            val v = if (idx == -1) "" else urlDecode(pair.substring(idx + 1))
+            out.putIfAbsent(k, v)
         }
         return out
     }
@@ -779,7 +948,11 @@ object SubParser {
         val remark = if (rawConfig.startsWith("vmess://", ignoreCase = true)) {
             val payload = rawConfig.substring(8).substringBefore("#").trim()
             val decoded = safeBase64Decode(payload)
-            runCatching { JSONObject(decoded).optString("ps", "").trim() }.getOrDefault("")
+            try {
+                JSONObject(decoded).optString("ps", "").trim()
+            } catch (_: Throwable) {
+                ""
+            }
         } else {
             val frag = rawConfig.substringAfter("#", "")
             if (frag.isEmpty()) "" else urlDecode(frag).trim()
@@ -790,42 +963,238 @@ object SubParser {
         return if (remark.lowercase() in GENERIC_OUTBOUND_TAGS) "" else remark
     }
 
+    /**
+     * True for loopback/private/link-local/reserved literal hosts and local
+     * names, including the encodings resolvers accept but naive dotted-quad
+     * checks miss: trailing-dot localhost, decimal/octal/hex IPv4 forms
+     * (2130706433, 0177.0.0.1, 0x7f000001, 127.1), IPv4-mapped/compatible
+     * IPv6 (::ffff:127.0.0.1), NAT64/6to4-embedded IPv4, fe80::/10,
+     * fc00::/7. Numeric-looking but unparseable hosts fail closed.
+     * Hostnames that merely *resolve* to private addresses are not covered
+     * here (no DNS lookup); see SubFetcher for the fetch-time checks.
+     */
     fun isPrivateOrLoopbackHost(host: String): Boolean {
-        val h = host.trim().lowercase().trim('[', ']')
-        if (h == "localhost" || h.endsWith(".local") || h.endsWith(".localhost")) return true
-        val parts = h.split(".")
-        if (parts.size == 4 && parts.all { p -> p.toIntOrNull()?.let { it in 0..255 } == true }) {
-            val a = parts[0].toInt()
-            val b = parts[1].toInt()
-            return a == 10 ||
-                a == 127 ||
-                a == 0 ||
-                (a == 169 && b == 254) ||
-                (a == 172 && b in 16..31) ||
-                (a == 192 && b == 168) ||
-                (a == 100 && b in 64..127)
+        var h = host.trim().lowercase().trim('[', ']')
+        h = h.substringBefore("%25").substringBefore('%') // zone id
+        h = h.trimEnd('.')
+        if (h.isEmpty()) return true
+        if (h == "localhost" || h.endsWith(".localhost") || h.endsWith(".local") ||
+            h.endsWith(".internal") || h.endsWith(".home.arpa") || h.endsWith(".lan")
+        ) {
+            return true
         }
-        if (h == "::1" || h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return true
+        if (':' in h) return isBlockedIpv6(h)
+        parseInetAtonIpv4(h)?.let { return isBlockedIpv4(it) }
+        // All-numeric host that inet_aton parsing rejected (overflow, bad
+        // octal, too many parts): a resolver might still interpret it, so
+        // fail closed instead of treating it as a public hostname.
+        if (h.split('.').all { part -> NUMERIC_HOST_PART_REGEX.matches(part) }) return true
         return false
     }
 
+    private val NUMERIC_HOST_PART_REGEX = Regex("0[xX][0-9a-fA-F]+|[0-9]+")
+
+    /**
+     * True when [url] must never be fetched as a subscription: non-http(s)
+     * scheme, missing host, or a private/loopback/link-local literal host
+     * (see [isPrivateOrLoopbackHost]). Used for the initial URL and every
+     * redirect hop; public subscription URLs pass unchanged.
+     */
+    fun isBlockedSubscriptionUrl(url: String): Boolean {
+        val u = url.trim()
+        val schemeEnd = u.indexOf("://")
+        if (schemeEnd <= 0) return true
+        val scheme = u.substring(0, schemeEnd).lowercase()
+        if (scheme != "http" && scheme != "https") return true
+        val authority = u.substring(schemeEnd + 3)
+            .substringBefore('/').substringBefore('?').substringBefore('#')
+        val hostPort = authority.substringAfterLast('@')
+        val rawHost = if (hostPort.startsWith("[")) {
+            hostPort.substringBefore(']').removePrefix("[")
+        } else {
+            hostPort.substringBefore(':')
+        }
+        if (rawHost.isEmpty()) return true
+        // Percent-encoded host bytes (%31%32%37.0.0.1): decode before the
+        // check; anything still encoded afterwards fails closed.
+        val host = if ('%' in rawHost && ':' !in rawHost) {
+            urlDecode(rawHost)
+        } else {
+            rawHost
+        }
+        if ('%' in host && ':' !in host) return true
+        return isPrivateOrLoopbackHost(host)
+    }
+
+    /** inet_aton() semantics: 1-4 decimal/octal/hex parts -> 32-bit value. */
+    private fun parseInetAtonIpv4(host: String): Long? {
+        val parts = host.split('.')
+        if (parts.size > 4) return null
+        val values = LongArray(parts.size)
+        for ((i, part) in parts.withIndex()) {
+            if (part.isEmpty()) return null
+            values[i] = when {
+                part.startsWith("0x", ignoreCase = true) ->
+                    part.substring(2).takeIf { it.isNotEmpty() }?.toLongOrNull(16) ?: return null
+                part.length > 1 && part.startsWith("0") ->
+                    // Leading zero means octal in inet_aton; 8/9 make it invalid.
+                    if (part.all { it in '0'..'7' }) part.toLongOrNull(8) ?: return null else return null
+                part.all { it.isDigit() } -> part.toLongOrNull() ?: return null
+                else -> return null
+            }
+            if (values[i] < 0L) return null
+        }
+        val n = parts.size
+        for (i in 0 until n - 1) {
+            if (values[i] > 255L) return null
+        }
+        val lastLimit = 1L shl (8 * (5 - n))
+        if (values[n - 1] >= lastLimit) return null
+        var result = values[n - 1]
+        for (i in 0 until n - 1) {
+            result = result or (values[i] shl (24 - 8 * i))
+        }
+        return result
+    }
+
+    private fun isBlockedIpv4(value: Long): Boolean {
+        val a = ((value shr 24) and 0xFF).toInt()
+        val b = ((value shr 16) and 0xFF).toInt()
+        val c = ((value shr 8) and 0xFF).toInt()
+        return a == 0 || // "this host" / unspecified block
+            a == 10 || // RFC1918
+            a == 127 || // loopback
+            (a == 100 && b in 64..127) || // CGNAT shared address space
+            (a == 169 && b == 254) || // link-local (incl. cloud metadata)
+            (a == 172 && b in 16..31) || // RFC1918
+            (a == 192 && b == 168) || // RFC1918
+            (a == 192 && b == 0 && c == 0) || // IETF special registry
+            (a == 198 && (b == 18 || b == 19)) || // benchmarking / fake-IP
+            a >= 224 // multicast + reserved + broadcast
+    }
+
+    private fun isBlockedIpv6(host: String): Boolean {
+        val bytes = parseIpv6Bytes(host) ?: return true // fail closed
+        fun byteAt(i: Int): Int = bytes[i].toInt() and 0xFF
+        if (bytes.all { it.toInt() == 0 }) return true // :: unspecified
+        if ((0 until 15).all { byteAt(it) == 0 } && byteAt(15) == 1) return true // ::1
+        if (byteAt(0) == 0xFF) return true // multicast
+        if (byteAt(0) and 0xFE == 0xFC) return true // fc00::/7 unique-local
+        if (byteAt(0) == 0xFE && byteAt(1) and 0xC0 == 0x80) return true // fe80::/10 link-local
+        if (byteAt(0) == 0xFE && byteAt(1) and 0xC0 == 0xC0) return true // fec0::/10 site-local
+        fun embeddedIpv4(offset: Int): Long =
+            (byteAt(offset).toLong() shl 24) or (byteAt(offset + 1).toLong() shl 16) or
+                (byteAt(offset + 2).toLong() shl 8) or byteAt(offset + 3).toLong()
+        // IPv4-mapped ::ffff:a.b.c.d and IPv4-compatible ::a.b.c.d
+        if ((0 until 10).all { byteAt(it) == 0 } &&
+            ((byteAt(10) == 0xFF && byteAt(11) == 0xFF) || (byteAt(10) == 0 && byteAt(11) == 0))
+        ) {
+            return isBlockedIpv4(embeddedIpv4(12))
+        }
+        // NAT64 well-known 64:ff9b::/96 embeds the IPv4 target.
+        if (byteAt(0) == 0x00 && byteAt(1) == 0x64 && byteAt(2) == 0xFF && byteAt(3) == 0x9B &&
+            (4 until 12).all { byteAt(it) == 0 }
+        ) {
+            return isBlockedIpv4(embeddedIpv4(12))
+        }
+        // NAT64 local-use 64:ff9b:1::/48.
+        if (byteAt(0) == 0x00 && byteAt(1) == 0x64 && byteAt(2) == 0xFF && byteAt(3) == 0x9B &&
+            byteAt(4) == 0x00 && byteAt(5) == 0x01
+        ) {
+            return true
+        }
+        // 6to4 2002::/16 embeds the IPv4 relay/target in bytes 2..5.
+        if (byteAt(0) == 0x20 && byteAt(1) == 0x02) {
+            return isBlockedIpv4(embeddedIpv4(2))
+        }
+        // Teredo 2001:0000::/32 embeds the server IPv4 in bytes 4..7.
+        if (byteAt(0) == 0x20 && byteAt(1) == 0x01 && byteAt(2) == 0 && byteAt(3) == 0) {
+            return isBlockedIpv4(embeddedIpv4(4))
+        }
+        return false
+    }
+
+    /** Parses an IPv6 literal (with optional embedded IPv4 tail) to 16 bytes. */
+    private fun parseIpv6Bytes(host: String): ByteArray? {
+        fun parseSide(side: String): List<Int>? {
+            if (side.isEmpty()) return emptyList()
+            val groups = ArrayList<Int>()
+            val parts = side.split(':')
+            for ((index, part) in parts.withIndex()) {
+                if (part.isEmpty()) return null
+                if ('.' in part) {
+                    if (index != parts.lastIndex) return null
+                    val v4 = parseInetAtonIpv4(part) ?: return null
+                    groups.add(((v4 shr 16) and 0xFFFF).toInt())
+                    groups.add((v4 and 0xFFFF).toInt())
+                } else {
+                    if (part.length > 4 || !part.all { it in '0'..'9' || it in 'a'..'f' }) return null
+                    groups.add(part.toInt(16))
+                }
+            }
+            return groups
+        }
+        val halves = host.split("::")
+        if (halves.size > 2) return null
+        val groups: List<Int> = if (halves.size == 1) {
+            val parsed = parseSide(halves[0]) ?: return null
+            if (parsed.size != 8) return null
+            parsed
+        } else {
+            val left = parseSide(halves[0]) ?: return null
+            val right = parseSide(halves[1]) ?: return null
+            if (left.size + right.size > 7) return null
+            left + List(8 - left.size - right.size) { 0 } + right
+        }
+        val bytes = ByteArray(16)
+        for ((i, group) in groups.withIndex()) {
+            bytes[i * 2] = (group shr 8).toByte()
+            bytes[i * 2 + 1] = group.toByte()
+        }
+        return bytes
+    }
+
+    /**
+     * Parses + deduplicates [rawConfigs], capped at [MAX_EXTRACTED_CONFIGS]
+     * results ([onTruncated] fires when the cap cuts input off).
+     * [isCancelled] is polled periodically (ensureActive equivalent for this
+     * non-suspend API) and aborts with [CancellationException]. A key is
+     * marked seen only after its outbound builds successfully, so a later
+     * working variant of a broken first occurrence is not suppressed.
+     */
     fun deduplicate(
         rawConfigs: List<String>,
         skipPrivateHosts: Boolean = true,
         onProgress: ((done: Int, total: Int) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false },
+        onTruncated: (() -> Unit)? = null,
     ): List<ParsedNode> {
-        val seen = HashSet<String>(rawConfigs.size)
+        val seen = HashSet<String>()
         val result = ArrayList<ParsedNode>()
         val total = rawConfigs.size
         for (i in rawConfigs.indices) {
+            if (i % 250 == 0 && isCancelled()) throw CancellationException("deduplicate cancelled")
+            if (result.size >= MAX_EXTRACTED_CONFIGS) {
+                onTruncated?.invoke()
+                break
+            }
             val raw = rawConfigs[i]
             val details = parseConfig(raw)
             if (details != null &&
-                (!skipPrivateHosts || !isPrivateOrLoopbackHost(details.host)) &&
-                seen.add(details.dedupKey()) &&
-                XrayConfigBuilder.buildOutbound(details, "chk", allowInsecure = false) != null
+                (!skipPrivateHosts || !isPrivateOrLoopbackHost(details.host))
             ) {
-                result.add(ParsedNode(rawConfig = raw, details = details))
+                val key = details.dedupKey()
+                if (key !in seen) {
+                    val built = try {
+                        XrayConfigBuilder.buildOutbound(details, "chk", allowInsecure = false)
+                    } catch (_: Throwable) {
+                        null
+                    }
+                    if (built != null) {
+                        seen.add(key)
+                        result.add(ParsedNode(rawConfig = raw, details = details))
+                    }
+                }
             }
             val done = i + 1
             if (onProgress != null && (done % 250 == 0 || done == total)) {

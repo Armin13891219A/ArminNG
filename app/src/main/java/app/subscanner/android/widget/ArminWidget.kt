@@ -106,7 +106,15 @@ class ArminWidget : GlanceAppWidget() {
         fun refresh(context: Context) {
             val vpn = VpnManager.state.value
             val auto = AutoBestManager.state.value
-            val key = "${vpn.status}|${vpn.activeNode?.countryCode}|${vpn.pingMs}|${auto.phase}|${isFa(context)}"
+            // Dedup key must cover everything the render depends on —
+            // including language/theme/accent settings, so a settings
+            // change refreshes the widget even when VPN state is unchanged.
+            val prefs = context.getSharedPreferences("subscanner_prefs", Context.MODE_PRIVATE)
+            val key = "${vpn.status}|${vpn.activeNode?.countryCode}|${vpn.activeNode?.country}" +
+                "|${vpn.pingMs}|${auto.phase}|${isFa(context)}" +
+                "|${prefs.getString("language", "FA")}" +
+                "|${prefs.getString("theme_mode", "DARK")}" +
+                "|${prefs.getString("accent_preset", "MATERIAL_YOU")}"
             val appCtx = context.applicationContext
             synchronized(lock) {
                 if (key == lastKey && !pending) return

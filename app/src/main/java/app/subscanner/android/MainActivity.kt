@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -48,7 +49,9 @@ import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.VpnStatus
 import app.subscanner.android.scan.ScanManager
 import app.subscanner.android.vpn.VpnManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import app.subscanner.android.ui.ExportHelper
 import app.subscanner.android.ui.components.AppTab
 import app.subscanner.android.ui.components.BottomNavBar
@@ -68,12 +71,16 @@ import app.subscanner.android.ui.theme.SubScannerTheme
 
 class MainActivity : ComponentActivity() {
     private val pendingOpenTxtUri = mutableStateOf<Uri?>(null)
+    private val pendingSharedText = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         if (savedInstanceState == null) {
             pendingOpenTxtUri.value = extractIncomingTxtUri(intent)
+            if (pendingOpenTxtUri.value == null) {
+                pendingSharedText.value = extractIncomingSharedText(intent)
+            }
         }
         setContent {
             val uiState by ScanManager.state.collectAsStateWithLifecycle()
@@ -97,6 +104,8 @@ class MainActivity : ComponentActivity() {
                 SubScannerRoot(
                     incomingTxtUri = pendingOpenTxtUri.value,
                     onConsumeIncomingTxtUri = { pendingOpenTxtUri.value = null },
+                    incomingSharedText = pendingSharedText.value,
+                    onConsumeIncomingSharedText = { pendingSharedText.value = null },
                 )
             }
         }
@@ -105,9 +114,20 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        extractIncomingTxtUri(intent)?.let { uri ->
+        val uri = extractIncomingTxtUri(intent)
+        if (uri != null) {
             pendingOpenTxtUri.value = uri
+        } else {
+            extractIncomingSharedText(intent)?.let { text ->
+                pendingSharedText.value = text
+            }
         }
+    }
+
+    /** Plain-text share (ACTION_SEND + EXTRA_TEXT, no stream attached). */
+    private fun extractIncomingSharedText(intent: Intent?): String? {
+        if (intent == null || intent.action != Intent.ACTION_SEND) return null
+        return intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
     }
 
     private fun extractIncomingTxtUri(intent: Intent?): Uri? {
@@ -132,6 +152,8 @@ class MainActivity : ComponentActivity() {
 private fun SubScannerRoot(
     incomingTxtUri: Uri?,
     onConsumeIncomingTxtUri: () -> Unit,
+    incomingSharedText: String?,
+    onConsumeIncomingSharedText: () -> Unit,
 ) {
     val context = LocalContext.current
     val c = LocalSubColors.current
@@ -152,6 +174,12 @@ private fun SubScannerRoot(
     var pendingAutoBest by remember { mutableStateOf(false) }
     var backupDialogMode by remember { mutableStateOf<String?>(null) } // "export" or "import"
     var backupPassphrase by remember { mutableStateOf("") }
+    var backupPassphraseConfirm by remember { mutableStateOf("") }
+    var backupBusy by remember { mutableStateOf(false) }
+    // Drive-by VIEW/SEND imports wait here for explicit user confirmation.
+    var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingImportText by remember { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
     var backupEnvelopeToImport by remember { mutableStateOf<String?>(null) }
     var backupErrorText by remember { mutableStateOf("") }
     var qrScanOpen by remember { mutableStateOf(false) }
@@ -258,12 +286,18 @@ private fun SubScannerRoot(
         }
     }
 
-    // Handle external "Open with -> Sub Scanner" or Share file
+    // External "Open with -> Sub Scanner" / Share: NEVER auto-import (a
+    // drive-by VIEW/SEND intent could add subscriptions that get fetched).
+    // Park it and ask the user first; manual in-app import is unchanged.
     LaunchedEffect(incomingTxtUri) {
         val uri = incomingTxtUri ?: return@LaunchedEffect
         onConsumeIncomingTxtUri()
-        currentTab = AppTab.CONFIGS
-        ScanManager.importTextFile(context, uri) { outcome -> showFileImportToast(outcome) }
+        pendingImportUri = uri
+    }
+    LaunchedEffect(incomingSharedText) {
+        val text = incomingSharedText ?: return@LaunchedEffect
+        onConsumeIncomingSharedText()
+        pendingImportText = text
     }
 
     // SAF save-as launcher (never requires WRITE_EXTERNAL_STORAGE!)
@@ -273,11 +307,16 @@ private fun SubScannerRoot(
         val content = pendingSaveContent
         pendingSaveContent = null
         if (uri != null && content != null) {
-            runCatching {
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(content.toByteArray(Charsets.UTF_8))
+            // File write (incl. encrypted backups) off the main thread.
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { out ->
+                            out.write(content.toByteArray(Charsets.UTF_8))
+                        } != null
+                    }.getOrDefault(false)
                 }
-                Toast.makeText(context, s.savedToast, Toast.LENGTH_SHORT).show()
+                if (ok) Toast.makeText(context, s.savedToast, Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -296,20 +335,44 @@ private fun SubScannerRoot(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            val text = runCatching {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
-            }.getOrNull()
-            if (text.isNullOrBlank()) {
-                Toast.makeText(
-                    context,
-                    if (isFa) "فایل بکاپ خوانده نشد." else "Could not read backup file.",
-                    Toast.LENGTH_LONG,
-                ).show()
-            } else {
-                backupEnvelopeToImport = text
-                backupPassphrase = ""
-                backupErrorText = ""
-                backupDialogMode = "import"
+            // Read off the main thread with a hard size cap: a backup is a
+            // small JSON envelope; anything over 16MB is not one of ours.
+            scope.launch {
+                val maxBytes = 16 * 1024 * 1024
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(16 * 1024)
+                            var total = 0
+                            while (true) {
+                                val read = input.read(buf, 0, minOf(buf.size, maxBytes + 1 - total))
+                                if (read <= 0) break
+                                total += read
+                                if (total > maxBytes) return@use null
+                                out.write(buf, 0, read)
+                            }
+                            out.toString(Charsets.UTF_8.name())
+                        }
+                    }.getOrNull()
+                }
+                if (result.isNullOrBlank()) {
+                    Toast.makeText(
+                        context,
+                        if (isFa) {
+                            "فایل بکاپ خوانده نشد یا بیش از حد بزرگ است (حداکثر ۱۶ مگابایت)."
+                        } else {
+                            "Could not read backup file, or it is too large (16MB max)."
+                        },
+                        Toast.LENGTH_LONG,
+                    ).show()
+                } else {
+                    backupEnvelopeToImport = result
+                    backupPassphrase = ""
+                    backupPassphraseConfirm = ""
+                    backupErrorText = ""
+                    backupDialogMode = "import"
+                }
             }
         }
     }
@@ -651,6 +714,7 @@ private fun SubScannerRoot(
                             },
                             onExportBackup = {
                                 backupPassphrase = ""
+                                backupPassphraseConfirm = ""
                                 backupErrorText = ""
                                 backupDialogMode = "export"
                             },
@@ -780,14 +844,126 @@ private fun SubScannerRoot(
         )
     }
 
+    // Confirmation for drive-by VIEW/SEND imports (file or shared text).
+    // Nothing is read, imported, or fetched until the user confirms here.
+    if (pendingImportUri != null || pendingImportText != null) {
+        val sharedText = pendingImportText
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = {
+                pendingImportUri = null
+                pendingImportText = null
+            },
+            containerColor = c.sheetSurface,
+            titleContentColor = c.inkPrimary,
+            textContentColor = c.inkSecondary,
+            title = {
+                androidx.compose.material3.Text(
+                    text = if (isFa) "وارد کردن از برنامه دیگر؟" else "Import from another app?",
+                    fontFamily = app.subscanner.android.ui.theme.VazirmatnFontFamily,
+                )
+            },
+            text = {
+                androidx.compose.material3.Text(
+                    text = when {
+                        isFa && sharedText != null ->
+                            "متن اشتراک‌گذاری‌شده (${sharedText.length} نویسه) ممکن است کانفیگ یا لینک ساب داشته باشد و ساب‌ها دریافت می‌شوند. وارد شود؟"
+                        isFa ->
+                            "این فایل ممکن است کانفیگ یا لینک ساب داشته باشد و ساب‌ها دریافت می‌شوند. وارد شود؟"
+                        sharedText != null ->
+                            "The shared text (${sharedText.length} characters) may contain configs or subscription links, which will be fetched. Import it?"
+                        else ->
+                            "This file may contain configs or subscription links, which will be fetched. Import it?"
+                    },
+                    fontFamily = app.subscanner.android.ui.theme.VazirmatnFontFamily,
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        val uri = pendingImportUri
+                        val text = pendingImportText
+                        pendingImportUri = null
+                        pendingImportText = null
+                        currentTab = AppTab.CONFIGS
+                        when {
+                            uri != null -> ScanManager.importTextFile(context, uri) { outcome ->
+                                showFileImportToast(outcome)
+                            }
+                            text != null -> {
+                                if (text.length > 2_000_000) {
+                                    Toast.makeText(
+                                        context,
+                                        if (isFa) "متن اشتراک‌گذاری‌شده بیش از حد بزرگ است." else "Shared text is too large.",
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                } else {
+                                    val subName = if (isFa) "ساب اشتراک‌گذاری‌شده" else "Shared configs"
+                                    ScanManager.importRawText(subName, text) { outcome ->
+                                        when {
+                                            outcome.configCount > 0 -> Toast.makeText(
+                                                context,
+                                                s.qrImportedToast(outcome.configCount),
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            outcome.subscriptionCount > 0 -> Toast.makeText(
+                                                context,
+                                                if (isFa) {
+                                                    "در حال دریافت ${outcome.subscriptionCount} ساب..."
+                                                } else {
+                                                    "Importing ${outcome.subscriptionCount} subscription(s)..."
+                                                },
+                                                Toast.LENGTH_SHORT,
+                                            ).show()
+                                            outcome.unsupportedReason != null -> Toast.makeText(
+                                                context,
+                                                unsupportedImportText(outcome.kind, outcome.unsupportedReason),
+                                                Toast.LENGTH_LONG,
+                                            ).show()
+                                            else -> Toast.makeText(
+                                                context, s.txtInvalidToast, Toast.LENGTH_SHORT,
+                                            ).show()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    androidx.compose.material3.Text(
+                        if (isFa) "وارد کن" else "Import",
+                        color = c.accent,
+                        fontFamily = app.subscanner.android.ui.theme.VazirmatnFontFamily,
+                    )
+                }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(
+                    onClick = {
+                        pendingImportUri = null
+                        pendingImportText = null
+                    },
+                ) {
+                    androidx.compose.material3.Text(
+                        if (isFa) "انصراف" else "Cancel",
+                        color = c.inkSecondary,
+                        fontFamily = app.subscanner.android.ui.theme.VazirmatnFontFamily,
+                    )
+                }
+            },
+        )
+    }
+
     val dialogMode = backupDialogMode
     if (dialogMode != null) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = {
-                backupDialogMode = null
-                backupPassphrase = ""
-                backupEnvelopeToImport = null
-                backupErrorText = ""
+                if (!backupBusy) {
+                    backupDialogMode = null
+                    backupPassphrase = ""
+                    backupPassphraseConfirm = ""
+                    backupEnvelopeToImport = null
+                    backupErrorText = ""
+                }
             },
             containerColor = c.sheetSurface,
             titleContentColor = c.inkPrimary,
@@ -806,7 +982,7 @@ private fun SubScannerRoot(
                 Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
                     androidx.compose.material3.Text(
                         text = if (dialogMode == "export") {
-                            if (isFa) "یک رمز برای رمزگذاری بکاپ وارد کنید (برای بازگردانی روی نسخه جدید لازم است)." else "Enter a passphrase to encrypt your backup."
+                            if (isFa) "یک رمز حداقل ۸ نویسه‌ای برای رمزگذاری بکاپ وارد کنید (برای بازگردانی روی نسخه جدید لازم است)." else "Enter a passphrase of at least 8 characters to encrypt your backup."
                         } else {
                             if (isFa) "رمز فایل بکاپ را وارد کنید. در صورت خطا، داده‌های فعلی دست‌نخورده می‌مانند." else "Enter the backup passphrase. Existing data stays intact on error."
                         },
@@ -827,6 +1003,23 @@ private fun SubScannerRoot(
                             )
                         },
                     )
+                    if (dialogMode == "export") {
+                        androidx.compose.material3.OutlinedTextField(
+                            value = backupPassphraseConfirm,
+                            onValueChange = {
+                                backupPassphraseConfirm = it
+                                backupErrorText = ""
+                            },
+                            singleLine = true,
+                            visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                            placeholder = {
+                                androidx.compose.material3.Text(
+                                    if (isFa) "تکرار رمز عبور" else "Repeat passphrase",
+                                    fontFamily = app.subscanner.android.ui.theme.VazirmatnFontFamily,
+                                )
+                            },
+                        )
+                    }
                     AnimatedVisibility(
                         visible = backupErrorText.isNotEmpty(),
                         enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
@@ -842,6 +1035,7 @@ private fun SubScannerRoot(
             },
             confirmButton = {
                 androidx.compose.material3.TextButton(
+                    enabled = !backupBusy,
                     onClick = {
                         val pw = backupPassphrase.trim()
                         if (pw.isEmpty()) {
@@ -849,49 +1043,92 @@ private fun SubScannerRoot(
                             return@TextButton
                         }
                         if (dialogMode == "export") {
-                            try {
-                                val encrypted = app.subscanner.android.core.BackupManager.exportEncrypted(
-                                    payload = ScanManager.buildBackupPayload(),
-                                    passphrase = pw,
-                                    appVersionCode = BuildConfig.VERSION_CODE,
-                                    appVersionName = BuildConfig.VERSION_NAME,
-                                )
-                                pendingSaveContent = encrypted
-                                backupDialogMode = null
-                                backupPassphrase = ""
-                                backupErrorText = ""
-                                saveLauncher.launch("SubScanner_Backup_v${BuildConfig.VERSION_NAME}.ssbackup.txt")
-                            } catch (e: Exception) {
-                                backupErrorText = e.message ?: "Export failed"
+                            // New backups: minimum length + confirmation, so a
+                            // typo cannot lock the user out of their own backup.
+                            // (Restore accepts any non-empty passphrase: older
+                            // backups may have shorter ones.)
+                            if (pw.length < 8) {
+                                backupErrorText = if (isFa) {
+                                    "رمز عبور باید حداقل ۸ نویسه باشد."
+                                } else {
+                                    "Passphrase must be at least 8 characters."
+                                }
+                                return@TextButton
+                            }
+                            if (pw != backupPassphraseConfirm.trim()) {
+                                backupErrorText = if (isFa) {
+                                    "رمز عبور و تکرار آن یکسان نیستند."
+                                } else {
+                                    "Passphrases do not match."
+                                }
+                                return@TextButton
+                            }
+                            // PBKDF2 (600k iterations) + AES-GCM on IO, not Main.
+                            backupBusy = true
+                            scope.launch {
+                                val encrypted = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        app.subscanner.android.core.BackupManager.exportEncrypted(
+                                            payload = ScanManager.buildBackupPayload(),
+                                            passphrase = pw,
+                                            appVersionCode = BuildConfig.VERSION_CODE,
+                                            appVersionName = BuildConfig.VERSION_NAME,
+                                        )
+                                    }
+                                }
+                                backupBusy = false
+                                encrypted.onSuccess { text ->
+                                    pendingSaveContent = text
+                                    backupDialogMode = null
+                                    backupPassphrase = ""
+                                    backupPassphraseConfirm = ""
+                                    backupErrorText = ""
+                                    saveLauncher.launch(
+                                        "SubScanner_Backup_v${BuildConfig.VERSION_NAME}.ssbackup.txt",
+                                    )
+                                }.onFailure { e ->
+                                    backupErrorText = e.message ?: "Export failed"
+                                }
                             }
                         } else {
                             val env = backupEnvelopeToImport.orEmpty()
-                            try {
-                                val restored = app.subscanner.android.core.BackupManager.importEncrypted(env, pw)
-                                ScanManager.applyBackupPayload(restored)
-                                backupDialogMode = null
-                                backupPassphrase = ""
-                                backupEnvelopeToImport = null
-                                backupErrorText = ""
-                                Toast.makeText(
-                                    context,
-                                    if (isFa) {
-                                        "بکاپ بازیابی شد (${restored.pinnedNodes.size} پین، ${restored.privateSubs.size} ساب خصوصی)"
-                                    } else {
-                                        "Restored (${restored.pinnedNodes.size} pinned, ${restored.privateSubs.size} subs)"
-                                    },
-                                    Toast.LENGTH_LONG,
-                                ).show()
-                            } catch (e: app.subscanner.android.core.BackupManager.BackupException) {
-                                backupErrorText = when (e.error) {
-                                    app.subscanner.android.core.BackupManager.BackupError.EMPTY_PASSPHRASE ->
-                                        if (isFa) "رمز عبور نباید خالی باشد." else "Passphrase cannot be empty."
-                                    app.subscanner.android.core.BackupManager.BackupError.WRONG_PASSPHRASE ->
-                                        if (isFa) "رمز اشتباه است یا فایل دست‌کاری شده؛ داده‌های فعلی دست‌نخورده باقی ماندند." else "Incorrect passphrase or tampered file; current data unchanged."
-                                    app.subscanner.android.core.BackupManager.BackupError.UNSUPPORTED_NEW_VERSION ->
-                                        if (isFa) "این بکاپ متعلق به نسخه جدیدتری از برنامه است؛ ابتدا برنامه را آپدیت کنید." else "This backup is from a newer app version; update first."
-                                    app.subscanner.android.core.BackupManager.BackupError.CORRUPT_FILE ->
-                                        if (isFa) "فایل بکاپ خراب یا نامعتبر است؛ داده‌های فعلی دست‌نخورده باقی ماندند." else "Corrupt or invalid backup file; current data unchanged."
+                            backupBusy = true
+                            scope.launch {
+                                val restored = withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        app.subscanner.android.core.BackupManager.importEncrypted(env, pw)
+                                    }
+                                }
+                                backupBusy = false
+                                restored.onSuccess { payload ->
+                                    ScanManager.applyBackupPayload(payload)
+                                    backupDialogMode = null
+                                    backupPassphrase = ""
+                                    backupPassphraseConfirm = ""
+                                    backupEnvelopeToImport = null
+                                    backupErrorText = ""
+                                    Toast.makeText(
+                                        context,
+                                        if (isFa) {
+                                            "بکاپ بازیابی شد (${payload.pinnedNodes.size} پین، ${payload.privateSubs.size} ساب خصوصی)"
+                                        } else {
+                                            "Restored (${payload.pinnedNodes.size} pinned, ${payload.privateSubs.size} subs)"
+                                        },
+                                        Toast.LENGTH_LONG,
+                                    ).show()
+                                }.onFailure { e ->
+                                    backupErrorText = when (
+                                        (e as? app.subscanner.android.core.BackupManager.BackupException)?.error
+                                    ) {
+                                        app.subscanner.android.core.BackupManager.BackupError.EMPTY_PASSPHRASE ->
+                                            if (isFa) "رمز عبور نباید خالی باشد." else "Passphrase cannot be empty."
+                                        app.subscanner.android.core.BackupManager.BackupError.WRONG_PASSPHRASE ->
+                                            if (isFa) "رمز اشتباه است یا فایل دست‌کاری شده؛ داده‌های فعلی دست‌نخورده باقی ماندند." else "Incorrect passphrase or tampered file; current data unchanged."
+                                        app.subscanner.android.core.BackupManager.BackupError.UNSUPPORTED_NEW_VERSION ->
+                                            if (isFa) "این بکاپ متعلق به نسخه جدیدتری از برنامه است؛ ابتدا برنامه را آپدیت کنید." else "This backup is from a newer app version; update first."
+                                        else ->
+                                            if (isFa) "فایل بکاپ خراب یا نامعتبر است؛ داده‌های فعلی دست‌نخورده باقی ماندند." else "Corrupt or invalid backup file; current data unchanged."
+                                    }
                                 }
                             }
                         }
@@ -910,9 +1147,11 @@ private fun SubScannerRoot(
             },
             dismissButton = {
                 androidx.compose.material3.TextButton(
+                    enabled = !backupBusy,
                     onClick = {
                         backupDialogMode = null
                         backupPassphrase = ""
+                        backupPassphraseConfirm = ""
                         backupEnvelopeToImport = null
                         backupErrorText = ""
                     },

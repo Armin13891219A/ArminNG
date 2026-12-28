@@ -58,16 +58,32 @@ class ScanForegroundService : Service() {
             }
         }
 
-        fun start(context: Context) {
+        /**
+         * Generation of the scan that currently owns the service. A stale
+         * scan generation must not stop or overwrite the notification of
+         * the scan that replaced it. -1 = unguarded (legacy callers).
+         */
+        @Volatile
+        private var activeGeneration = -1
+
+        fun start(context: Context, generation: Int = -1) {
+            activeGeneration = generation
             val intent = Intent(context, ScanForegroundService::class.java)
             runCatching { ContextCompat.startForegroundService(context, intent) }
         }
 
-        fun stop(context: Context) {
+        fun stop(context: Context, generation: Int = -1) {
+            if (generation >= 0 && generation != activeGeneration) return
             runCatching { context.stopService(Intent(context, ScanForegroundService::class.java)) }
         }
 
-        fun updateNotification(context: Context, text: String, progressPct: Int) {
+        fun updateNotification(
+            context: Context,
+            text: String,
+            progressPct: Int,
+            generation: Int = -1,
+        ) {
+            if (generation >= 0 && generation != activeGeneration) return
             val nm = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             runCatching { nm.notify(NOTIF_ID, buildNotification(context, text, progressPct)) }
         }

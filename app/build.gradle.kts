@@ -28,8 +28,8 @@ android {
         applicationId = "app.subscanner.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 44
-        versionName = "1.2.9"
+        versionCode = 45
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -114,10 +114,12 @@ if (!hasReleaseSigning) {
     val releaseSigningError = "Release signing is not configured: provide " +
         "storeFile/storePassword/keyAlias/keyPassword via SUBSCANNER_SIGNING_PROPS or " +
         "~/.subscanner-signing/signing.properties. Refusing to build an unsigned release."
+    // Packaging tasks only (assembleRelease, packageArm64-v8aRelease, bundleRelease;
+    // bundleRelease pulls in signReleaseBundle, so it is covered): contains("Release")
+    // also matched packageReleaseResources / bundleReleaseClassesToCompileJar and
+    // blocked even compileReleaseKotlin / unit tests without signing keys.
     fun isReleasePackagingTask(taskName: String): Boolean =
-        taskName.contains("Release") &&
-            (taskName.startsWith("package") || taskName.startsWith("assemble") ||
-                taskName.startsWith("bundle") || taskName.startsWith("sign"))
+        Regex("^(package|assemble|bundle|sign).*Release$").matches(taskName)
     gradle.taskGraph.whenReady {
         if (allTasks.any { it.project == project && isReleasePackagingTask(it.name) }) {
             throw org.gradle.api.GradleException(releaseSigningError)
@@ -144,7 +146,6 @@ dependencies {
 
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
-    implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.animation:animation")
     implementation("androidx.compose.material3:material3")
@@ -163,6 +164,7 @@ dependencies {
     implementation("com.google.zxing:core:3.5.3")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
+    debugImplementation("androidx.compose.ui:ui-tooling-preview")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")

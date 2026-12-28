@@ -101,6 +101,28 @@ fun QrScanScreen(
         if (!hasPermission) permissionLauncher.launch(Manifest.permission.CAMERA)
     }
 
+    // Single delivery gate shared by camera and gallery: whichever decodes
+    // first wins, the other can never fire onResult a second time.
+    val delivered = remember { AtomicBoolean(false) }
+    // Set on dispose; the async camera-provider listener and any in-flight
+    // gallery decode check it before binding/delivering, so leaving the
+    // screen cannot resurrect the camera or deliver into a dead screen.
+    val disposed = remember { AtomicBoolean(false) }
+    val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val cameraProviderRef = remember {
+        java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>(null)
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            disposed.set(true)
+            // Leaving the scanner must release the camera now, not at
+            // lifecycle destroy; otherwise analysis keeps running into a
+            // shut-down executor.
+            runCatching { cameraProviderRef.get()?.unbindAll() }
+            analysisExecutor.shutdown()
+        }
+    }
+
     // Gallery QR: Photo Picker needs no storage permission; the decoded
     // text goes through the exact same onResult/import path as camera QR.
     var galleryError by remember { mutableStateOf(false) }
@@ -115,7 +137,12 @@ fun QrScanScreen(
         scope.launch {
             val text = withContext(Dispatchers.IO) { decodeQrFromGallery(context, uri) }
             galleryBusy = false
-            if (text != null) onResult(text) else galleryError = true
+            when {
+                text != null && !disposed.get() &&
+                    delivered.compareAndSet(false, true) -> onResult(text)
+                text == null && !delivered.get() -> galleryError = true
+                else -> Unit // camera already delivered, or screen is gone
+            }
         }
     }
 
@@ -125,20 +152,6 @@ fun QrScanScreen(
             .background(Color.Black),
     ) {
         if (hasPermission) {
-            val delivered = remember { AtomicBoolean(false) }
-            val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
-            val cameraProviderRef = remember {
-                java.util.concurrent.atomic.AtomicReference<ProcessCameraProvider?>(null)
-            }
-            DisposableEffect(Unit) {
-                onDispose {
-                    // Leaving the scanner must release the camera now, not
-                    // at lifecycle destroy; otherwise analysis keeps running
-                    // into a shut-down executor.
-                    runCatching { cameraProviderRef.get()?.unbindAll() }
-                    analysisExecutor.shutdown()
-                }
-            }
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
@@ -148,8 +161,13 @@ fun QrScanScreen(
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener(
                         {
+                            // The screen may already be gone by the time the
+                            // provider resolves; binding then would resurrect
+                            // the camera into a shut-down executor.
+                            if (disposed.get()) return@addListener
                             val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull()
                                 ?: return@addListener
+                            if (disposed.get()) return@addListener
                             cameraProviderRef.set(cameraProvider)
                             val preview = Preview.Builder().build().also {
                                 it.setSurfaceProvider(previewView.surfaceProvider)
@@ -159,10 +177,21 @@ fun QrScanScreen(
                                 .build()
                                 .also { useCase ->
                                     useCase.setAnalyzer(analysisExecutor) { imageProxy ->
-                                        val text = decodeQr(imageProxy)
-                                        imageProxy.close()
-                                        if (text != null && delivered.compareAndSet(false, true)) {
-                                            previewView.post { onResult(text) }
+                                        val text = try {
+                                            decodeQr(imageProxy)
+                                        } catch (_: Throwable) {
+                                            null
+                                        } finally {
+                                            // Always close, even when decode throws:
+                                            // an unclosed proxy stalls analysis.
+                                            runCatching { imageProxy.close() }
+                                        }
+                                        if (text != null && !disposed.get() &&
+                                            delivered.compareAndSet(false, true)
+                                        ) {
+                                            previewView.post {
+                                                if (!disposed.get()) onResult(text)
+                                            }
                                         }
                                     }
                                 }
@@ -174,6 +203,10 @@ fun QrScanScreen(
                                     preview,
                                     analysis,
                                 )
+                            }
+                            // Disposed while binding: release immediately.
+                            if (disposed.get()) {
+                                runCatching { cameraProvider.unbindAll() }
                             }
                         },
                         ContextCompat.getMainExecutor(ctx),

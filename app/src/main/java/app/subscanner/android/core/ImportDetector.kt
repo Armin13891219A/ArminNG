@@ -1,9 +1,5 @@
 package app.subscanner.android.core
 
-import org.json.JSONObject
-import java.net.URLEncoder
-import java.util.Base64
-
 /** What an imported blob (file, QR payload, pasted text) actually is. */
 enum class ImportKind {
     /** One or more bare share links (vless://, vmess://, …), nothing else. */
@@ -74,6 +70,16 @@ object ImportDetector {
     )
 
     fun detect(raw: String, fileNameHint: String? = null): ImportDetection {
+        return try {
+            detectInternal(raw, fileNameHint)
+        } catch (_: Throwable) {
+            // Parse boundary (incl. StackOverflowError from nested JSON):
+            // an unparseable import is UNKNOWN, never a crash.
+            ImportDetection(ImportKind.UNKNOWN)
+        }
+    }
+
+    private fun detectInternal(raw: String, fileNameHint: String?): ImportDetection {
         val text = raw.replace("\uFEFF", "").trim()
         if (text.isEmpty()) return ImportDetection(ImportKind.UNKNOWN)
         val hint = fileNameHint?.trim()?.lowercase().orEmpty()
@@ -90,9 +96,13 @@ object ImportDetector {
         // JSON family: SIP008 has its own shape, everything else goes
         // through SubParser's Xray/sing-box extraction.
         if (text.startsWith("{") || text.startsWith("[")) {
-            val sip008 = extractSip008(text)
-            if (sip008 != null) {
-                return ImportDetection(ImportKind.SIP008, configLines = sip008)
+            if (SubParser.isSip008Body(text)) {
+                // extractConfigLines merges SIP008 with any plain links /
+                // structured sections present in the same body.
+                return ImportDetection(
+                    ImportKind.SIP008,
+                    configLines = SubParser.extractConfigLines(text),
+                )
             }
             val jsonLines = SubParser.extractConfigLines(text)
             return if (jsonLines.isNotEmpty()) {
@@ -164,7 +174,8 @@ object ImportDetector {
         if (!body.all { it.isLetterOrDigit() || it in "+/=_-" }) return false
         val decoded = SubParser.safeBase64Decode(body).trim()
         return SubParser.SUPPORTED_SCHEMES.any { decoded.contains(it, ignoreCase = true) } ||
-            decoded.startsWith("{") || decoded.startsWith("[")
+            decoded.startsWith("{") || decoded.startsWith("[") ||
+            decoded.contains("proxies:", ignoreCase = true)
     }
 
     /** True when every meaningful line is itself a share link. */
@@ -194,46 +205,4 @@ object ImportDetector {
             .joinToString("\n")
         return SubParser.extractSubscriptionUrls(nonConfigText)
     }
-
-    /**
-     * SIP008: `{"version":1,"servers":[{"server","server_port","method",
-     * "password","remarks"?,"plugin"?,"plugin_opts"?}]}` → ss:// share links.
-     * Returns null when the JSON is not SIP008-shaped at all.
-     */
-    private fun extractSip008(text: String): List<String>? {
-        val root = runCatching { JSONObject(text) }.getOrNull() ?: return null
-        val servers = root.optJSONArray("servers") ?: return null
-        if (servers.length() == 0) return null
-        val out = LinkedHashSet<String>()
-        var sawSip008Shape = false
-        for (i in 0 until servers.length()) {
-            val srv = servers.optJSONObject(i) ?: continue
-            val host = srv.optString("server", "").trim()
-            val port = srv.optInt("server_port", 0)
-            val method = srv.optString("method", "").trim()
-            val password = srv.optString("password", "")
-            if (host.isEmpty() || port !in 1..65535 || method.isEmpty() || password.isEmpty()) continue
-            sawSip008Shape = true
-            val userB64 = Base64.getUrlEncoder().withoutPadding()
-                .encodeToString("$method:$password".toByteArray(Charsets.UTF_8))
-            val formattedHost = if (":" in host && !host.startsWith("[")) "[$host]" else host
-            val plugin = srv.optString("plugin", "").trim()
-            val pluginOpts = srv.optString("plugin_opts", "").trim()
-            val query = if (plugin.isNotEmpty()) {
-                val value = if (pluginOpts.isNotEmpty()) "$plugin;$pluginOpts" else plugin
-                "?plugin=${urlEncode(value)}"
-            } else {
-                ""
-            }
-            val remark = srv.optString("remarks", "").trim()
-                .ifBlank { srv.optString("name", "").trim() }
-            val frag = if (remark.isNotEmpty()) "#${urlEncode(remark)}" else ""
-            out.add("ss://$userB64@$formattedHost:$port$query$frag")
-        }
-        return if (sawSip008Shape) out.toList() else null
-    }
-
-    private fun urlEncode(value: String): String = runCatching {
-        URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
-    }.getOrDefault(value)
 }

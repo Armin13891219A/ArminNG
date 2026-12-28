@@ -87,12 +87,25 @@ object WidgetArt {
         VpnStatus.DISCONNECTED -> 0f
     }
 
+    /**
+     * Palette honoring the in-app settings (subscanner_prefs): theme_mode
+     * DARK/LIGHT force the mode, SYSTEM follows the device night mode;
+     * accent_preset overrides the Material You accent with the same preset
+     * colors the app theme uses (ui/theme/Theme.kt). Surface/neutrals stay
+     * on the system dynamic palette.
+     */
     fun palette(context: Context): Palette {
-        val night = (context.resources.configuration.uiMode and
+        val prefs = context.getSharedPreferences("subscanner_prefs", Context.MODE_PRIVATE)
+        val systemNight = (context.resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val night = when (prefs.getString("theme_mode", "DARK")) {
+            "LIGHT" -> false
+            "SYSTEM" -> systemNight
+            else -> true // DARK (app default) and any unknown value
+        }
         fun sys(id: Int, fallback: Int): Int =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getColor(id) else fallback
-        return if (night) {
+        val base = if (night) {
             Palette(
                 surface = sys(android.R.color.system_neutral1_800, 0xFF1C1B1F.toInt()),
                 onSurface = sys(android.R.color.system_neutral1_100, 0xFFE6E1E5.toInt()),
@@ -119,6 +132,50 @@ object WidgetArt {
                 isDark = false,
             )
         }
+        // (accent, accentContainer, onAccentContainer) per preset, dark/light.
+        val preset = when (prefs.getString("accent_preset", "MATERIAL_YOU")) {
+            "BLUE" -> if (night) {
+                Triple(0xFFA8C7FA.toInt(), 0xFF0842A0.toInt(), 0xFFD3E3FD.toInt())
+            } else {
+                Triple(0xFF0B57D0.toInt(), 0xFFD3E3FD.toInt(), 0xFF041E49.toInt())
+            }
+            "EMERALD" -> if (night) {
+                Triple(0xFF6DD58C.toInt(), 0xFF0F5223.toInt(), 0xFFC4EED0.toInt())
+            } else {
+                Triple(0xFF146C2E.toInt(), 0xFFC4EED0.toInt(), 0xFF072711.toInt())
+            }
+            "VIOLET" -> if (night) {
+                Triple(0xFFD0BCFF.toInt(), 0xFF4F378B.toInt(), 0xFFEADDFF.toInt())
+            } else {
+                Triple(0xFF6750A4.toInt(), 0xFFEADDFF.toInt(), 0xFF21005D.toInt())
+            }
+            "ROSE" -> if (night) {
+                Triple(0xFFFF8FB1.toInt(), 0xFF7B1F43.toInt(), 0xFFFFD9E3.toInt())
+            } else {
+                Triple(0xFFB8295A.toInt(), 0xFFFFD9E3.toInt(), 0xFF3E001A.toInt())
+            }
+            "AMBER" -> if (night) {
+                Triple(0xFFFCD34D.toInt(), 0xFF5A3F00.toInt(), 0xFFFFEAB3.toInt())
+            } else {
+                Triple(0xFF9A6700.toInt(), 0xFFFFEAB3.toInt(), 0xFF2D1B00.toInt())
+            }
+            "CYAN" -> if (night) {
+                Triple(0xFF7AD7F0.toInt(), 0xFF004E5C.toInt(), 0xFFC2F0FC.toInt())
+            } else {
+                Triple(0xFF006879.toInt(), 0xFFC2F0FC.toInt(), 0xFF001F26.toInt())
+            }
+            "MONOCHROME" -> if (night) {
+                Triple(0xFFF4F4F6.toInt(), 0xFF27272E.toInt(), 0xFFFAFAFC.toInt())
+            } else {
+                Triple(0xFF09090B.toInt(), 0xFFE6E6EC.toInt(), 0xFF09090B.toInt())
+            }
+            else -> null // MATERIAL_YOU / unknown: keep dynamic system accent
+        } ?: return base
+        return base.copy(
+            accent = preset.first,
+            accentContainer = preset.second,
+            onAccentContainer = preset.third,
+        )
     }
 
     /** Closed smooth rounded-polygon path, same polar harmonic as ExpressiveShapes. */
