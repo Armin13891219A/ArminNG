@@ -1,0 +1,2284 @@
+mod configs;
+mod proxy;
+mod scanner;
+mod state;
+mod xray;
+
+use configs::{
+    fetch_subscription, infer_source_name, make_id, parse_subscription_content,
+    validate_subscription_url, MAX_SUB_BYTES,
+};
+use scanner::{probe_through_socks5, scan_configs, ScanOptions};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use state::{
+    load_state, now_ms, save_state, LogEntry, PersistedState, ProxyConfig, PublicState, ScanState,
+    SettingsPatch, SourceItem, VpnStatus, XrayDownloadProgress, MAX_LOG_ENTRIES,
+};
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::net::UdpSocket;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+use tauri::image::Image;
+use tauri::menu::{MenuBuilder, MenuItemBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, RunEvent, Theme, WebviewWindow, WindowEvent};
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+use tokio::sync::watch;
+use xray::{build_xray_config, XrayConfigOptions, XrayManager};
+
+const GITHUB_OWNER: &str = "Armin13891219A";
+const GITHUB_REPO: &str = "ArminNG";
+const TRAY_ID: &str = "main-tray";
+
+struct AppRuntime {
+    data_dir: PathBuf,
+    state_path: PathBuf,
+    proxy_backup_path: PathBuf,
+    persisted: StdMutex<PersistedState>,
+    vpn_status: StdMutex<VpnStatus>,
+    scan_state: StdMutex<ScanState>,
+    logs: StdMutex<Vec<LogEntry>>,
+    scan_cancel: StdMutex<Option<watch::Sender<bool>>>,
+    is_quitting: AtomicBool,
+    connect_gen: AtomicU64,
+    xray: Arc<XrayManager>,
+}
+
+impl AppRuntime {
+    fn add_log(&self, app: &AppHandle, source: &str, level: &str, message: &str) {
+        let msg = message.trim();
+        if msg.is_empty() {
+            return;
+        }
+        let entry = LogEntry {
+            ts: now_ms(),
+            source: source.to_string(),
+            level: level.to_string(),
+            message: msg.to_string(),
+        };
+        if let Ok(mut logs) = self.logs.lock() {
+            logs.push(entry.clone());
+            if logs.len() > MAX_LOG_ENTRIES {
+                let excess = logs.len() - MAX_LOG_ENTRIES;
+                logs.drain(0..excess);
+            }
+        }
+        let _ = app.emit("event:log", &entry);
+    }
+
+    fn public_state(&self, app: &AppHandle) -> PublicState {
+        let persisted = self
+            .persisted
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let vpn_status = self
+            .vpn_status
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let scan_state = self
+            .scan_state
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+
+        let (system_dark, is_maximized) = app
+            .get_webview_window("main")
+            .map(|w| {
+                let dark = w
+                    .theme()
+                    .map(|t| matches!(t, Theme::Dark))
+                    .unwrap_or(true);
+                let max = w.is_maximized().unwrap_or(false);
+                (dark, max)
+            })
+            .unwrap_or((true, false));
+
+        PublicState {
+            settings: persisted.settings,
+            sources: persisted.sources,
+            configs: persisted.configs,
+            pinned_countries: persisted.pinned_countries,
+            selected_config_id: persisted.selected_config_id,
+            vpn_status,
+            scan_state,
+            has_proxy_backup: self.proxy_backup_path.exists(),
+            system_dark,
+            is_maximized,
+        }
+    }
+
+    fn save_and_emit_state(&self, app: &AppHandle) {
+        let snapshot = self.persisted.lock().ok().map(|g| g.clone());
+        if let Some(st) = snapshot {
+            if let Err(err) = save_state(&self.state_path, &st) {
+                self.add_log(app, "app", "error", &err);
+            }
+        }
+        let pub_state = self.public_state(app);
+        let _ = app.emit("event:stateUpdated", &pub_state);
+    }
+
+    fn emit_state_only(&self, app: &AppHandle) {
+        let pub_state = self.public_state(app);
+        let _ = app.emit("event:stateUpdated", &pub_state);
+    }
+
+    fn set_vpn_status(&self, app: &AppHandle, status: VpnStatus) {
+        if let Ok(mut guard) = self.vpn_status.lock() {
+            *guard = status.clone();
+        }
+        let _ = app.emit("event:vpnStatus", &status);
+        update_tray_menu(app, self);
+    }
+
+    fn pick_target_config(&self, requested_id: Option<&str>) -> Option<ProxyConfig> {
+        let guard = self.persisted.lock().ok()?;
+        if let Some(req) = requested_id.filter(|s| !s.is_empty()) {
+            if let Some(found) = guard.configs.iter().find(|c| c.id == req) {
+                return Some(found.clone());
+            }
+        }
+        if let Some(ref sel) = guard.selected_config_id {
+            if let Some(found) = guard.configs.iter().find(|c| c.id == *sel) {
+                return Some(found.clone());
+            }
+        }
+        guard
+            .configs
+            .iter()
+            .filter(|c| c.verified && c.ping_ms.map(|p| p > 0).unwrap_or(false))
+            .min_by_key(|c| c.ping_ms.unwrap_or(u64::MAX))
+            .cloned()
+            .or_else(|| guard.configs.first().cloned())
+    }
+}
+
+// ============================================================================
+// PROGRAMMATIC ARMINNG ICON (RGBA — black rounded square, white ring+dot, 4 yellow ticks)
+// ============================================================================
+fn create_armin_icon_rgba(size: u32) -> Image<'static> {
+    let s = size as usize;
+    let mut buf = vec![0u8; s * s * 4];
+    let sf = size as f64;
+    let cx = (sf - 1.0) / 2.0;
+    let cy = (sf - 1.0) / 2.0;
+    let r_corner = sf * 0.22;
+    let ring_r = sf * 0.215;
+    let ring_half = (sf * 0.036).max(1.5);
+    let dot_r = sf * 0.084;
+    let tick_thick = (sf * 0.042).max(1.6);
+    let tick_inner = sf * 0.255;
+    let tick_outer = sf * 0.415;
+    let half = sf / 2.0;
+
+    for y in 0..s {
+        for x in 0..s {
+            let idx = (y * s + x) * 4;
+            let xf = x as f64;
+            let yf = y as f64;
+            let dx = (xf - cx).abs();
+            let dy = (yf - cy).abs();
+
+            let qx = dx - (half - r_corner);
+            let qy = dy - (half - r_corner);
+            let dist_rect =
+                qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r_corner;
+
+            if dist_rect > 0.75 {
+                continue;
+            }
+
+            let mut r: u8 = 11;
+            let mut g: u8 = 12;
+            let mut b: u8 = 14;
+            let a: u8 = if dist_rect > -0.75 {
+                ((0.5 - dist_rect).clamp(0.0, 1.0) * 255.0).round() as u8
+            } else {
+                255
+            };
+
+            let dist_center = (xf - cx).hypot(yf - cy);
+
+            if dist_rect > -1.8 {
+                r = 46;
+                g = 48;
+                b = 58;
+            }
+
+            let in_vert_tick = dx <= tick_thick && dy >= tick_inner && dy <= tick_outer;
+            let in_horiz_tick = dy <= tick_thick && dx >= tick_inner && dx <= tick_outer;
+            if in_vert_tick || in_horiz_tick {
+                r = 245;
+                g = 197;
+                b = 24;
+            }
+
+            if (dist_center - ring_r).abs() <= ring_half {
+                r = 244;
+                g = 241;
+                b = 232;
+            }
+
+            if dist_center <= dot_r {
+                r = 244;
+                g = 241;
+                b = 232;
+            }
+
+            buf[idx] = r;
+            buf[idx + 1] = g;
+            buf[idx + 2] = b;
+            buf[idx + 3] = a;
+        }
+    }
+
+    Image::new_owned(buf, size, size)
+}
+
+// ============================================================================
+// TRAY SETUP & MENU UPDATES
+// ============================================================================
+fn show_main_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn build_tray_menu(
+    app: &AppHandle,
+    rt: &AppRuntime,
+) -> Result<(tauri::menu::Menu<tauri::Wry>, String), tauri::Error> {
+    let vpn = rt.vpn_status.lock().map(|g| g.clone()).unwrap_or_default();
+    let connected = vpn.state == "connected";
+    let connecting = vpn.state == "connecting";
+
+    let target_name = vpn
+        .active_config_snapshot
+        .as_ref()
+        .map(|c| c.name.clone())
+        .or_else(|| {
+            let cid = vpn.config_id.as_deref()?;
+            rt.persisted
+                .lock()
+                .ok()?
+                .configs
+                .iter()
+                .find(|c| c.id == cid)
+                .map(|c| c.name.clone())
+        })
+        .unwrap_or_else(|| "Active".to_string());
+
+    let status_line = if connected {
+        let ping = vpn
+            .ping_ms
+            .map(|p| p.to_string())
+            .unwrap_or_else(|| "--".to_string());
+        format!("Connected: {target_name} ({ping}ms)")
+    } else if connecting {
+        "Connecting…".to_string()
+    } else {
+        "Not connected".to_string()
+    };
+
+    let status_item = MenuItemBuilder::with_id("tray_status", &status_line)
+        .enabled(false)
+        .build(app)?;
+    let open_item = MenuItemBuilder::with_id("tray_open", "Open ArminNg").build(app)?;
+    let toggle_label = if connected || connecting {
+        "Disconnect"
+    } else {
+        "Connect"
+    };
+    let toggle_item = MenuItemBuilder::with_id("tray_toggle", toggle_label).build(app)?;
+    let quit_item = MenuItemBuilder::with_id("tray_quit", "Quit ArminNg").build(app)?;
+
+    let menu = MenuBuilder::new(app)
+        .item(&status_item)
+        .separator()
+        .item(&open_item)
+        .item(&toggle_item)
+        .separator()
+        .item(&quit_item)
+        .build()?;
+
+    Ok((menu, status_line))
+}
+
+fn update_tray_menu(app: &AppHandle, rt: &AppRuntime) {
+    let Some(tray) = app.tray_by_id(TRAY_ID) else {
+        return;
+    };
+    if let Ok((menu, status_line)) = build_tray_menu(app, rt) {
+        let _ = tray.set_menu(Some(menu));
+        let _ = tray.set_tooltip(Some(format!("ArminNg — {status_line}")));
+    }
+}
+
+fn setup_tray(app: &AppHandle, rt: &Arc<AppRuntime>) -> Result<(), tauri::Error> {
+    let (menu, status_line) = build_tray_menu(app, rt)?;
+    let icon = create_armin_icon_rgba(32);
+
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(icon)
+        .tooltip(format!("ArminNg — {status_line}"))
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
+        })
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray_open" => {
+                show_main_window(app);
+            }
+            "tray_toggle" => {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let rt = app_clone.state::<Arc<AppRuntime>>().inner().clone();
+                    let active = rt
+                        .vpn_status
+                        .lock()
+                        .map(|v| v.state == "connected" || v.state == "connecting")
+                        .unwrap_or(false);
+                    if active {
+                        let _ = disconnect_vpn_impl(&app_clone, &rt, false).await;
+                    } else {
+                        let _ = connect_vpn_impl(&app_clone, &rt, None).await;
+                    }
+                });
+            }
+            "tray_quit" => {
+                let app_clone = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let rt = app_clone.state::<Arc<AppRuntime>>().inner().clone();
+                    rt.is_quitting.store(true, Ordering::SeqCst);
+                    let _ = disconnect_vpn_impl(&app_clone, &rt, true).await;
+                    app_clone.exit(0);
+                });
+            }
+            _ => {}
+        })
+        .build(app)?;
+
+    Ok(())
+}
+
+// ============================================================================
+// CORE VPN CONNECT / DISCONNECT (HONEST IN-TUNNEL VERIFICATION)
+// ============================================================================
+async fn connect_vpn_impl(
+    app: &AppHandle,
+    rt: &Arc<AppRuntime>,
+    requested_config_id: Option<String>,
+) -> Value {
+    let already_connecting = rt
+        .vpn_status
+        .lock()
+        .map(|v| v.state == "connecting")
+        .unwrap_or(false);
+    if already_connecting {
+        return json!({ "ok": false, "error": "Connection attempt already in progress." });
+    }
+
+    let Some(target) = rt.pick_target_config(requested_config_id.as_deref()) else {
+        let msg = "No server configs available. Add a subscription or paste a config link first.";
+        rt.set_vpn_status(
+            app,
+            VpnStatus {
+                state: "error".into(),
+                config_id: None,
+                active_config_snapshot: None,
+                ping_ms: None,
+                error: Some(msg.into()),
+                system_proxy_active: false,
+                connected_at: None,
+            },
+        );
+        rt.add_log(app, "app", "warn", msg);
+        return json!({ "ok": false, "error": msg });
+    };
+
+    // Persist selected config
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.selected_config_id = Some(target.id.clone());
+    }
+    rt.save_and_emit_state(app);
+
+    if rt.xray.is_running() {
+        disconnect_vpn_impl(app, rt, true).await;
+    }
+
+    let my_gen = rt.connect_gen.fetch_add(1, Ordering::SeqCst) + 1;
+
+    rt.set_vpn_status(
+        app,
+        VpnStatus {
+            state: "connecting".into(),
+            config_id: Some(target.id.clone()),
+            active_config_snapshot: Some(target.clone()),
+            ping_ms: None,
+            error: None,
+            system_proxy_active: false,
+            connected_at: None,
+        },
+    );
+    rt.add_log(
+        app,
+        "app",
+        "info",
+        &format!(
+            "Connecting to {} ({} · {}:{})...",
+            target.name,
+            target.protocol.to_ascii_uppercase(),
+            target.host,
+            target.port
+        ),
+    );
+
+    let settings = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.clone())
+        .unwrap_or_default();
+
+    let result: Result<(u64, String), String> = async {
+        // 1. Ensure Xray binary exists (with SHA-256 verification)
+        let app_dl = app.clone();
+        let xray_path = rt
+            .xray
+            .ensure_binary(
+                move |prog| {
+                    let _ = app_dl.emit("event:xrayDownload", &prog);
+                },
+                false,
+            )
+            .await?;
+
+        let _ = app.emit(
+            "event:xrayDownload",
+            &XrayDownloadProgress {
+                stage: "ready".into(),
+                percent: 100,
+                message: String::new(),
+                tag: None,
+                mb_rec: None,
+                mb_tot: None,
+            },
+        );
+
+        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+            return Err("__CANCELED__".into());
+        }
+
+        // 2. Build Xray config & launch child process
+        let cfg_obj = build_xray_config(
+            &target,
+            &XrayConfigOptions {
+                socks_port: settings.socks_port,
+                http_port: settings.http_port,
+                allow_lan: settings.allow_lan,
+                bypass_lan: settings.bypass_lan,
+                dns_server: &settings.dns_server,
+            },
+        )?;
+
+        rt.xray.start(&cfg_obj, settings.socks_port).await?;
+
+        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+            return Err("__CANCELED__".into());
+        }
+
+        // 3. Honest in-tunnel HTTPS probe through SOCKS5 before claiming Connected
+        let probe_url = if settings.scan_test_url.is_empty() {
+            "https://www.gstatic.com/generate_204".to_string()
+        } else {
+            settings.scan_test_url.clone()
+        };
+        rt.add_log(
+            app,
+            "app",
+            "info",
+            &format!(
+                "Verifying live tunnel via SOCKS5 127.0.0.1:{} -> {}",
+                settings.socks_port, probe_url
+            ),
+        );
+
+        let probe_timeout = settings.scan_timeout_ms.max(7000);
+        let probe =
+            probe_through_socks5("127.0.0.1", settings.socks_port, &probe_url, probe_timeout)
+                .await;
+
+        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+            return Err("__CANCELED__".into());
+        }
+
+        if !probe.ok {
+            let reason = probe.error.unwrap_or_else(|| "Unknown probe failure".into());
+            return Err(format!("Tunnel verification failed: {reason}"));
+        }
+
+        if !rt.xray.is_running() {
+            return Err("Xray process exited right after startup.".into());
+        }
+
+        let latency_ms = probe.latency_ms.unwrap_or(1);
+        let status_code = probe.status_code.unwrap_or(204);
+
+        // 4. Enable Windows System Proxy if configured
+        let proxy_active = if settings.system_proxy {
+            match proxy::enable_windows_system_proxy(&rt.proxy_backup_path, settings.http_port) {
+                Ok(true) => {
+                    rt.add_log(
+                        app,
+                        "app",
+                        "info",
+                        &format!(
+                            "Windows system proxy enabled -> 127.0.0.1:{}",
+                            settings.http_port
+                        ),
+                    );
+                    true
+                }
+                Ok(false) => {
+                    rt.add_log(
+                        app,
+                        "app",
+                        "info",
+                        &format!(
+                            "Non-Windows platform: system proxy skipped (HTTP 127.0.0.1:{} ready)",
+                            settings.http_port
+                        ),
+                    );
+                    false
+                }
+                Err(e) => {
+                    rt.add_log(
+                        app,
+                        "app",
+                        "warn",
+                        &format!("Could not enable Windows system proxy: {e}"),
+                    );
+                    false
+                }
+            }
+        } else {
+            false
+        };
+
+        // 5. Update verified ping and emit honest Connected status
+        let mut updated_snapshot = target.clone();
+        updated_snapshot.ping_ms = Some(latency_ms);
+        updated_snapshot.verified = true;
+        updated_snapshot.last_tested_at = Some(now_ms());
+
+        if let Ok(mut p) = rt.persisted.lock() {
+            if let Some(c) = p.configs.iter_mut().find(|c| c.id == target.id) {
+                c.ping_ms = Some(latency_ms);
+                c.verified = true;
+                c.last_tested_at = updated_snapshot.last_tested_at;
+            }
+        }
+        rt.save_and_emit_state(app);
+
+        rt.set_vpn_status(
+            app,
+            VpnStatus {
+                state: "connected".into(),
+                config_id: Some(target.id.clone()),
+                active_config_snapshot: Some(updated_snapshot),
+                ping_ms: Some(latency_ms),
+                error: None,
+                system_proxy_active: proxy_active,
+                connected_at: Some(now_ms()),
+            },
+        );
+        rt.add_log(
+            app,
+            "app",
+            "info",
+            &format!(
+                "Connected honestly! In-tunnel HTTPS probe succeeded in {latency_ms}ms (HTTP {status_code})."
+            ),
+        );
+
+        Ok((latency_ms, xray_path.to_string_lossy().into_owned()))
+    }
+    .await;
+
+    match result {
+        Ok((ping_ms, xray_path)) => json!({
+            "ok": true,
+            "configId": target.id,
+            "pingMs": ping_ms,
+            "xrayPath": xray_path
+        }),
+        Err(err) if err == "__CANCELED__" => {
+            rt.xray.stop().await;
+            let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            json!({ "ok": false, "canceled": true })
+        }
+        Err(message) => {
+            rt.add_log(app, "app", "error", &format!("Connect failed: {message}"));
+            rt.xray.stop().await;
+            if let Ok(true) = proxy::restore_windows_system_proxy(&rt.proxy_backup_path) {
+                rt.add_log(
+                    app,
+                    "app",
+                    "info",
+                    "Restored previous Windows system proxy (connect-failed)",
+                );
+            }
+            rt.set_vpn_status(
+                app,
+                VpnStatus {
+                    state: "error".into(),
+                    config_id: Some(target.id.clone()),
+                    active_config_snapshot: Some(target),
+                    ping_ms: None,
+                    error: Some(message.clone()),
+                    system_proxy_active: false,
+                    connected_at: None,
+                },
+            );
+            json!({ "ok": false, "error": message })
+        }
+    }
+}
+
+async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool) -> Value {
+    rt.connect_gen.fetch_add(1, Ordering::SeqCst);
+    rt.xray.stop().await;
+
+    match proxy::restore_windows_system_proxy(&rt.proxy_backup_path) {
+        Ok(true) => {
+            rt.add_log(
+                app,
+                "app",
+                "info",
+                "Restored previous Windows system proxy (disconnect)",
+            );
+        }
+        Ok(false) => {}
+        Err(e) => {
+            rt.add_log(
+                app,
+                "app",
+                "error",
+                &format!("Failed to restore Windows system proxy: {e}"),
+            );
+        }
+    }
+
+    rt.set_vpn_status(app, VpnStatus::default());
+    if !silent {
+        rt.add_log(app, "app", "info", "Disconnected.");
+    }
+    rt.save_and_emit_state(app);
+    json!({ "ok": true })
+}
+
+// ============================================================================
+// NETWORK INFO & GITHUB RELEASES UPDATE CHECKER (windows-v* RELEASES)
+// ============================================================================
+fn detect_local_ipv4() -> String {
+    UdpSocket::bind("0.0.0.0:0")
+        .and_then(|sock| {
+            sock.connect("1.1.1.1:80")?;
+            sock.local_addr()
+        })
+        .map(|addr| addr.ip().to_string())
+        .unwrap_or_else(|_| "127.0.0.1".to_string())
+}
+
+fn parse_semver(tag: &str) -> (u64, u64, u64) {
+    let cleaned = tag
+        .trim()
+        .strip_prefix("windows-v")
+        .or_else(|| tag.trim().strip_prefix("WINDOWS-V"))
+        .or_else(|| tag.trim().strip_prefix('v'))
+        .or_else(|| tag.trim().strip_prefix('V'))
+        .unwrap_or(tag.trim());
+    let base = cleaned.split('-').next().unwrap_or(cleaned);
+    let mut parts = base.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[derive(Deserialize)]
+struct GhReleaseListItem {
+    tag_name: Option<String>,
+    draft: Option<bool>,
+    prerelease: Option<bool>,
+    html_url: Option<String>,
+    published_at: Option<String>,
+    body: Option<String>,
+    assets: Option<Vec<GhReleaseAsset>>,
+}
+
+#[derive(Deserialize)]
+struct GhReleaseAsset {
+    name: Option<String>,
+    browser_download_url: Option<String>,
+}
+
+async fn check_github_updates_impl(installed_version: &str) -> Value {
+    let releases_url = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases");
+    let api_url =
+        format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=30");
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent(format!("ArminNg-Windows/{installed_version}"))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installedVersion": installed_version,
+                "error": format!("HTTP client error: {e}"),
+                "releasesUrl": releases_url,
+            });
+        }
+    };
+
+    let resp = match client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installedVersion": installed_version,
+                "error": if e.is_timeout() { "Update check timed out".into() } else { e.to_string() },
+                "releasesUrl": releases_url,
+            });
+        }
+    };
+
+    if !resp.status().is_success() {
+        return json!({
+            "ok": false,
+            "installedVersion": installed_version,
+            "error": format!("GitHub API returned HTTP {}", resp.status().as_u16()),
+            "releasesUrl": releases_url,
+        });
+    }
+
+    let list: Vec<GhReleaseListItem> = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installedVersion": installed_version,
+                "error": format!("Failed to parse release metadata: {e}"),
+                "releasesUrl": releases_url,
+            });
+        }
+    };
+
+    // Match official Windows releases tagged `windows-v*` (preferring highest semver)
+    let best = list
+        .into_iter()
+        .filter(|r| !r.draft.unwrap_or(false) && !r.prerelease.unwrap_or(false))
+        .filter(|r| {
+            r.tag_name
+                .as_deref()
+                .map(|t| t.to_ascii_lowercase().starts_with("windows-v"))
+                .unwrap_or(false)
+        })
+        .max_by_key(|r| parse_semver(r.tag_name.as_deref().unwrap_or("0.0.0")));
+
+    let Some(rel) = best else {
+        return json!({
+            "ok": true,
+            "installedVersion": installed_version,
+            "latestVersion": installed_version,
+            "latestTag": format!("windows-v{installed_version}"),
+            "hasUpdate": false,
+            "releaseUrl": releases_url,
+            "downloadUrl": releases_url,
+            "publishedAt": Value::Null,
+            "notes": "",
+        });
+    };
+
+    let latest_tag = rel.tag_name.unwrap_or_default();
+    let latest_ver = latest_tag
+        .strip_prefix("windows-v")
+        .or_else(|| latest_tag.strip_prefix("WINDOWS-V"))
+        .or_else(|| latest_tag.strip_prefix('v'))
+        .unwrap_or(&latest_tag)
+        .to_string();
+    let has_update = parse_semver(&latest_ver) > parse_semver(installed_version);
+
+    let html_url = rel.html_url.unwrap_or_else(|| releases_url.clone());
+    let win_asset_url = rel
+        .assets
+        .unwrap_or_default()
+        .into_iter()
+        .find(|a| {
+            a.name
+                .as_deref()
+                .map(|n| n.to_ascii_lowercase().ends_with(".exe"))
+                .unwrap_or(false)
+        })
+        .and_then(|a| a.browser_download_url);
+
+    let notes: String = rel
+        .body
+        .unwrap_or_default()
+        .chars()
+        .take(600)
+        .collect();
+
+    json!({
+        "ok": true,
+        "installedVersion": installed_version,
+        "latestVersion": if latest_ver.is_empty() { installed_version.to_string() } else { latest_ver },
+        "latestTag": if latest_tag.is_empty() { format!("windows-v{installed_version}") } else { latest_tag },
+        "hasUpdate": has_update,
+        "releaseUrl": html_url,
+        "downloadUrl": win_asset_url.unwrap_or(html_url),
+        "publishedAt": rel.published_at,
+        "notes": notes,
+    })
+}
+
+// ============================================================================
+// SUBSCRIPTION REFRESH HELPER
+// ============================================================================
+async fn refresh_single_source_impl(
+    app: &AppHandle,
+    rt: &Arc<AppRuntime>,
+    source_id: &str,
+) -> Value {
+    let source_opt = rt
+        .persisted
+        .lock()
+        .ok()
+        .and_then(|p| p.sources.iter().find(|s| s.id == source_id).cloned());
+
+    let Some(src) = source_opt else {
+        return json!({ "ok": false, "error": "Source not found." });
+    };
+    if src.source_type != "sub" || src.url.is_empty() {
+        return json!({ "ok": false, "error": "Only URL subscriptions can be refreshed." });
+    }
+
+    let fetch_res = async {
+        let clean = validate_subscription_url(&src.url)?;
+        fetch_subscription(clean.as_str()).await
+    }
+    .await;
+
+    match fetch_res {
+        Ok(body) => {
+            let mut new_nodes = parse_subscription_content(&body, &src.id);
+            if new_nodes.is_empty() {
+                if let Ok(mut p) = rt.persisted.lock() {
+                    if let Some(s) = p.sources.iter_mut().find(|s| s.id == source_id) {
+                        s.last_error = Some("No valid configs in response".into());
+                    }
+                }
+                rt.save_and_emit_state(app);
+                return json!({ "ok": false, "error": "No valid configs in response" });
+            }
+
+            let count = new_nodes.len();
+            if let Ok(mut p) = rt.persisted.lock() {
+                let old_by_raw: HashMap<String, ProxyConfig> = p
+                    .configs
+                    .iter()
+                    .filter(|c| c.source_id == src.id)
+                    .map(|c| (c.raw.clone(), c.clone()))
+                    .collect();
+
+                for node in &mut new_nodes {
+                    if let Some(prev) = old_by_raw.get(&node.raw) {
+                        node.id = prev.id.clone();
+                        node.ping_ms = prev.ping_ms;
+                        node.verified = prev.verified;
+                        node.last_tested_at = prev.last_tested_at;
+                    }
+                }
+
+                p.configs.retain(|c| c.source_id != src.id);
+                p.configs.extend(new_nodes);
+                if let Some(s) = p.sources.iter_mut().find(|s| s.id == source_id) {
+                    s.updated_at = now_ms();
+                    s.last_error = None;
+                }
+            }
+            rt.save_and_emit_state(app);
+            rt.add_log(
+                app,
+                "app",
+                "info",
+                &format!("Refreshed \"{}\": {} configs.", src.name, count),
+            );
+            json!({ "ok": true, "count": count })
+        }
+        Err(msg) => {
+            if let Ok(mut p) = rt.persisted.lock() {
+                if let Some(s) = p.sources.iter_mut().find(|s| s.id == source_id) {
+                    s.last_error = Some(msg.clone());
+                }
+            }
+            rt.save_and_emit_state(app);
+            rt.add_log(
+                app,
+                "app",
+                "error",
+                &format!("Refresh \"{}\" failed: {msg}", src.name),
+            );
+            json!({ "ok": false, "error": msg })
+        }
+    }
+}
+
+// ============================================================================
+// TAURI IPC COMMANDS
+// ============================================================================
+#[tauri::command]
+fn win_minimize(window: WebviewWindow) {
+    let _ = window.minimize();
+}
+
+#[tauri::command]
+fn win_maximize(window: WebviewWindow) -> bool {
+    let currently_max = window.is_maximized().unwrap_or(false);
+    if currently_max {
+        let _ = window.unmaximize();
+        false
+    } else {
+        let _ = window.maximize();
+        true
+    }
+}
+
+#[tauri::command]
+fn win_close(app: AppHandle, window: WebviewWindow) {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let min_to_tray = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.minimize_to_tray)
+        .unwrap_or(true);
+    if min_to_tray {
+        let _ = window.hide();
+    } else {
+        rt.is_quitting.store(true, Ordering::SeqCst);
+        let app_clone = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let rt_arc = app_clone.state::<Arc<AppRuntime>>().inner().clone();
+            let _ = disconnect_vpn_impl(&app_clone, &rt_arc, true).await;
+            app_clone.exit(0);
+        });
+    }
+}
+
+#[tauri::command]
+fn open_external(app: AppHandle, url: String) -> bool {
+    let trimmed = url.trim();
+    if trimmed.to_ascii_lowercase().starts_with("https://")
+        || trimmed.to_ascii_lowercase().starts_with("http://")
+    {
+        app.opener().open_url(trimmed, None::<&str>).is_ok()
+    } else {
+        false
+    }
+}
+
+#[tauri::command]
+fn open_data_dir(app: AppHandle) -> bool {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let _ = fs::create_dir_all(&rt.data_dir);
+    app.opener()
+        .open_path(rt.data_dir.to_string_lossy().as_ref(), None::<&str>)
+        .is_ok()
+}
+
+#[tauri::command]
+fn get_initial_state(app: AppHandle) -> PublicState {
+    let rt = app.state::<Arc<AppRuntime>>();
+    rt.public_state(&app)
+}
+
+#[tauri::command]
+fn get_network_info(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let settings = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.clone())
+        .unwrap_or_default();
+    json!({
+        "localIp": detect_local_ipv4(),
+        "ifaceName": "LAN",
+        "dns": settings.dns_server,
+        "socksPort": settings.socks_port,
+        "httpPort": settings.http_port,
+    })
+}
+
+#[tauri::command]
+fn get_app_info(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let version = app.package_info().version.to_string();
+    json!({
+        "version": version,
+        "runtime": "Tauri 2 · Rust",
+        "tauri": tauri::VERSION,
+        "platform": std::env::consts::OS,
+        "arch": std::env::consts::ARCH,
+        "xrayInstalled": rt.xray.has_binary(),
+        "xrayPath": rt.xray.get_binary_path().to_string_lossy(),
+        "userData": rt.data_dir.to_string_lossy(),
+    })
+}
+
+#[tauri::command]
+async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+
+    let (prev, next, xray_relevant_changed) = {
+        let Ok(mut guard) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        let prev = guard.settings.clone();
+        let s = &mut guard.settings;
+
+        if let Some(v) = patch.theme {
+            if matches!(v.as_str(), "obsidian" | "paper" | "system") {
+                s.theme = v;
+            }
+        }
+        if let Some(v) = patch.accent {
+            if matches!(
+                v.as_str(),
+                "materialYou" | "blue" | "emerald" | "violet" | "rose"
+            ) {
+                s.accent = v;
+            }
+        }
+        if let Some(v) = patch.language {
+            if matches!(v.as_str(), "en" | "fa") {
+                s.language = v;
+            }
+        }
+        if let Some(v) = patch.system_proxy {
+            s.system_proxy = v;
+        }
+        if let Some(v) = patch.minimize_to_tray {
+            s.minimize_to_tray = v;
+        }
+        if let Some(v) = patch.autostart {
+            s.autostart = v;
+        }
+        if let Some(v) = patch.allow_lan {
+            s.allow_lan = v;
+        }
+        if let Some(v) = patch.bypass_lan {
+            s.bypass_lan = v;
+        }
+        if let Some(v) = patch.socks_port {
+            s.socks_port = v;
+        }
+        if let Some(v) = patch.http_port {
+            s.http_port = v;
+        }
+        if let Some(v) = patch.dns_server {
+            s.dns_server = v;
+        }
+        if let Some(v) = patch.scan_method {
+            if matches!(v.as_str(), "https" | "tcp") {
+                s.scan_method = v;
+            }
+        }
+        if let Some(v) = patch.scan_mode {
+            if matches!(v.as_str(), "warm" | "cold") {
+                s.scan_mode = v;
+            }
+        }
+        if let Some(v) = patch.scan_concurrency {
+            s.scan_concurrency = v;
+        }
+        if let Some(v) = patch.scan_timeout_ms {
+            s.scan_timeout_ms = v;
+        }
+        if let Some(v) = patch.scan_test_url {
+            s.scan_test_url = v;
+        }
+
+        s.sanitize();
+
+        let xray_changed = prev.socks_port != s.socks_port
+            || prev.http_port != s.http_port
+            || prev.allow_lan != s.allow_lan
+            || prev.bypass_lan != s.bypass_lan
+            || prev.dns_server != s.dns_server;
+
+        (prev, s.clone(), xray_changed)
+    };
+
+    // Sync Windows autostart if changed
+    if prev.autostart != next.autostart {
+        let auto = app.autolaunch();
+        let res = if next.autostart {
+            auto.enable()
+        } else {
+            auto.disable()
+        };
+        if let Err(e) = res {
+            rt.add_log(
+                &app,
+                "app",
+                "warn",
+                &format!("Failed updating autostart setting: {e}"),
+            );
+            if let Ok(mut guard) = rt.persisted.lock() {
+                guard.settings.autostart = prev.autostart;
+            }
+        }
+    }
+
+    let is_connected = rt
+        .vpn_status
+        .lock()
+        .map(|v| v.state == "connected")
+        .unwrap_or(false);
+    let active_config_id = rt.vpn_status.lock().ok().and_then(|v| v.config_id.clone());
+
+    let mut reconnected = false;
+    let mut live_error: Option<String> = None;
+
+    if is_connected && xray_relevant_changed {
+        rt.save_and_emit_state(&app);
+        let conn_res = connect_vpn_impl(&app, &rt, active_config_id).await;
+        reconnected = conn_res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+        if !reconnected {
+            live_error = conn_res
+                .get("error")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+        }
+    } else if is_connected && prev.system_proxy != next.system_proxy {
+        let mut vpn = rt.vpn_status.lock().map(|g| g.clone()).unwrap_or_default();
+        if next.system_proxy {
+            match proxy::enable_windows_system_proxy(&rt.proxy_backup_path, next.http_port) {
+                Ok(ok) => {
+                    vpn.system_proxy_active = ok;
+                    if ok {
+                        rt.add_log(
+                            &app,
+                            "app",
+                            "info",
+                            &format!(
+                                "Windows system proxy enabled -> 127.0.0.1:{}",
+                                next.http_port
+                            ),
+                        );
+                    }
+                }
+                Err(e) => {
+                    vpn.system_proxy_active = false;
+                    live_error = Some(e);
+                }
+            }
+        } else {
+            let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            vpn.system_proxy_active = false;
+            rt.add_log(
+                &app,
+                "app",
+                "info",
+                "Restored previous Windows system proxy (toggle-off)",
+            );
+        }
+        rt.set_vpn_status(&app, vpn);
+        rt.save_and_emit_state(&app);
+    } else {
+        rt.save_and_emit_state(&app);
+    }
+
+    let final_settings = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.clone())
+        .unwrap_or(next);
+
+    json!({
+        "ok": live_error.is_none(),
+        "error": live_error,
+        "reconnected": reconnected,
+        "settings": final_settings,
+    })
+}
+
+#[tauri::command]
+async fn vpn_connect(app: AppHandle, config_id: Option<String>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    connect_vpn_impl(&app, &rt, config_id).await
+}
+
+#[tauri::command]
+async fn vpn_disconnect(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    disconnect_vpn_impl(&app, &rt, false).await
+}
+
+#[tauri::command]
+fn config_select(app: AppHandle, config_id: Option<String>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.selected_config_id = config_id.filter(|s| !s.is_empty());
+    }
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn proxy_restore(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    match proxy::restore_windows_system_proxy(&rt.proxy_backup_path) {
+        Ok(restored) => {
+            if restored {
+                rt.add_log(
+                    &app,
+                    "app",
+                    "info",
+                    "Restored previous Windows system proxy (manual-restore)",
+                );
+                if let Ok(mut vpn) = rt.vpn_status.lock() {
+                    vpn.system_proxy_active = false;
+                    let clone = vpn.clone();
+                    drop(vpn);
+                    rt.set_vpn_status(&app, clone);
+                }
+            }
+            rt.save_and_emit_state(&app);
+            json!({ "ok": true, "restored": restored })
+        }
+        Err(e) => {
+            rt.add_log(
+                &app,
+                "app",
+                "error",
+                &format!("Manual proxy restore failed: {e}"),
+            );
+            json!({ "ok": false, "restored": false, "error": e })
+        }
+    }
+}
+
+#[tauri::command]
+async fn xray_ensure(app: AppHandle, force_redownload: Option<bool>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let app_dl = app.clone();
+    match rt
+        .xray
+        .ensure_binary(
+            move |prog| {
+                let _ = app_dl.emit("event:xrayDownload", &prog);
+            },
+            force_redownload.unwrap_or(false),
+        )
+        .await
+    {
+        Ok(bin) => {
+            let _ = app.emit(
+                "event:xrayDownload",
+                &XrayDownloadProgress {
+                    stage: "ready".into(),
+                    percent: 100,
+                    message: String::new(),
+                    tag: None,
+                    mb_rec: None,
+                    mb_tot: None,
+                },
+            );
+            json!({ "ok": true, "path": bin.to_string_lossy() })
+        }
+        Err(msg) => {
+            let _ = app.emit(
+                "event:xrayDownload",
+                &XrayDownloadProgress {
+                    stage: "error".into(),
+                    percent: 0,
+                    message: msg.clone(),
+                    tag: None,
+                    mb_rec: None,
+                    mb_tot: None,
+                },
+            );
+            rt.add_log(&app, "app", "error", &format!("Xray download failed: {msg}"));
+            json!({ "ok": false, "error": msg })
+        }
+    }
+}
+
+#[tauri::command]
+async fn source_add_sub(app: AppHandle, name: Option<String>, url: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let clean_url = match validate_subscription_url(&url) {
+        Ok(u) => u.to_string(),
+        Err(e) => {
+            rt.add_log(&app, "app", "error", &format!("Add subscription failed: {e}"));
+            return json!({ "ok": false, "error": e });
+        }
+    };
+
+    let source_name = name
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(60).collect::<String>())
+        .unwrap_or_else(|| infer_source_name(&clean_url));
+
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!("Fetching subscription \"{source_name}\" from {clean_url}..."),
+    );
+
+    let body = match fetch_subscription(&clean_url).await {
+        Ok(b) => b,
+        Err(e) => {
+            rt.add_log(&app, "app", "error", &format!("Add subscription failed: {e}"));
+            return json!({ "ok": false, "error": e });
+        }
+    };
+
+    let source_id = make_id("src");
+    let parsed_nodes = parse_subscription_content(&body, &source_id);
+    if parsed_nodes.is_empty() {
+        return json!({
+            "ok": false,
+            "error": "Subscription downloaded, but no supported vmess/vless/trojan/ss/hysteria2 configs were found."
+        });
+    }
+
+    let count = parsed_nodes.len();
+    let source = SourceItem {
+        id: source_id,
+        name: source_name.clone(),
+        source_type: "sub".into(),
+        badge: None,
+        url: clean_url,
+        updated_at: now_ms(),
+        last_error: None,
+    };
+
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.sources.insert(0, source.clone());
+        let first_id = parsed_nodes.first().map(|c| c.id.clone());
+        p.configs.extend(parsed_nodes);
+        if p.selected_config_id.is_none() {
+            p.selected_config_id = first_id;
+        }
+    }
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!("Added subscription \"{source_name}\" with {count} configs."),
+    );
+    json!({ "ok": true, "source": source, "count": count })
+}
+
+#[tauri::command]
+async fn source_import_file(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let (tx, rx) = tokio::sync::oneshot::channel();
+
+    app.dialog()
+        .file()
+        .set_title("Import Configs (.txt, .json, .yaml, .yml)")
+        .add_filter("Config Files", &["txt", "json", "yaml", "yml", "conf"])
+        .add_filter("All Files", &["*"])
+        .pick_file(move |file_path| {
+            let _ = tx.send(file_path);
+        });
+
+    let picked = match rx.await {
+        Ok(Some(fp)) => fp,
+        _ => return json!({ "ok": false, "canceled": true }),
+    };
+
+    let path = match picked.into_path() {
+        Ok(p) => p,
+        Err(e) => return json!({ "ok": false, "error": format!("Invalid file path: {e}") }),
+    };
+
+    let meta = match fs::metadata(&path) {
+        Ok(m) => m,
+        Err(e) => return json!({ "ok": false, "error": format!("Cannot read file: {e}") }),
+    };
+    if meta.len() as usize > MAX_SUB_BYTES {
+        let mb = (meta.len() as f64 / 1024.0 / 1024.0).round() as u64;
+        return json!({
+            "ok": false,
+            "error": format!("File exceeds 10 MB safety limit ({mb} MB).")
+        });
+    }
+
+    let content = match fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": format!("Failed to read file: {e}") }),
+    };
+
+    let source_id = make_id("src");
+    let parsed_nodes = parse_subscription_content(&content, &source_id);
+    if parsed_nodes.is_empty() {
+        return json!({ "ok": false, "error": "No supported proxy configs found in that file." });
+    }
+
+    let base_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("Imported")
+        .to_string();
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .map(|s| s.to_ascii_uppercase())
+        .unwrap_or_else(|| "FILE".into());
+    let file_name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("file")
+        .to_string();
+
+    let count = parsed_nodes.len();
+    let source = SourceItem {
+        id: source_id,
+        name: base_name,
+        source_type: "file".into(),
+        badge: Some(ext),
+        url: path.to_string_lossy().into_owned(),
+        updated_at: now_ms(),
+        last_error: None,
+    };
+
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.sources.insert(0, source.clone());
+        let first_id = parsed_nodes.first().map(|c| c.id.clone());
+        p.configs.extend(parsed_nodes);
+        if p.selected_config_id.is_none() {
+            p.selected_config_id = first_id;
+        }
+    }
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!("Imported {count} configs from {file_name}."),
+    );
+    json!({ "ok": true, "source": source, "count": count })
+}
+
+#[tauri::command]
+fn source_add_manual(app: AppHandle, raw_text: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let text = raw_text.trim();
+    if text.is_empty() {
+        return json!({ "ok": false, "error": "Paste at least one config link." });
+    }
+
+    let manual_source_id = {
+        let Ok(mut p) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        if let Some(existing) = p.sources.iter().find(|s| s.source_type == "manual") {
+            existing.id.clone()
+        } else {
+            let new_src = SourceItem {
+                id: make_id("src"),
+                name: "Manual".into(),
+                source_type: "manual".into(),
+                badge: Some("URI".into()),
+                url: String::new(),
+                updated_at: now_ms(),
+                last_error: None,
+            };
+            let id = new_src.id.clone();
+            p.sources.insert(0, new_src);
+            id
+        }
+    };
+
+    let parsed_nodes = parse_subscription_content(text, &manual_source_id);
+    if parsed_nodes.is_empty() {
+        return json!({
+            "ok": false,
+            "error": "Could not parse any valid vmess://, vless://, trojan://, ss://, or hy2:// link."
+        });
+    }
+
+    let count = parsed_nodes.len();
+    let first_id = parsed_nodes[0].id.clone();
+    if let Ok(mut p) = rt.persisted.lock() {
+        if let Some(s) = p.sources.iter_mut().find(|s| s.id == manual_source_id) {
+            s.updated_at = now_ms();
+        }
+        let mut combined = parsed_nodes;
+        combined.append(&mut p.configs);
+        p.configs = combined;
+        if p.selected_config_id.is_none() {
+            p.selected_config_id = Some(first_id.clone());
+        }
+    }
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!("Added {count} manual config(s)."),
+    );
+    json!({ "ok": true, "count": count, "firstId": first_id })
+}
+
+#[tauri::command]
+fn source_rename(app: AppHandle, source_id: String, name: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let clean: String = name.trim().chars().take(60).collect();
+    if clean.is_empty() {
+        return json!({ "ok": false, "error": "Name cannot be empty." });
+    }
+    let found = if let Ok(mut p) = rt.persisted.lock() {
+        if let Some(src) = p.sources.iter_mut().find(|s| s.id == source_id) {
+            src.name = clean;
+            true
+        } else {
+            false
+        }
+    } else {
+        false
+    };
+    if !found {
+        return json!({ "ok": false, "error": "Source not found." });
+    }
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn source_refresh(app: AppHandle, source_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    refresh_single_source_impl(&app, &rt, &source_id).await
+}
+
+#[tauri::command]
+async fn source_refresh_all(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let subs: Vec<(String, String)> = rt
+        .persisted
+        .lock()
+        .map(|p| {
+            p.sources
+                .iter()
+                .filter(|s| s.source_type == "sub" && !s.url.is_empty())
+                .map(|s| (s.id.clone(), s.name.clone()))
+                .collect()
+        })
+        .unwrap_or_default();
+
+    if subs.is_empty() {
+        return json!({ "ok": true, "refreshed": 0, "errors": [] });
+    }
+
+    let mut refreshed = 0usize;
+    let mut errors: Vec<String> = Vec::new();
+    for (id, name) in subs {
+        let r = refresh_single_source_impl(&app, &rt, &id).await;
+        if r.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            refreshed += 1;
+        } else {
+            let err = r
+                .get("error")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Refresh failed");
+            errors.push(format!("{name}: {err}"));
+        }
+    }
+    json!({
+        "ok": errors.is_empty(),
+        "refreshed": refreshed,
+        "errors": errors,
+    })
+}
+
+#[tauri::command]
+async fn source_delete(app: AppHandle, source_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let (removed_ids, removed_count) = {
+        let Ok(mut p) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        let ids: HashSet<String> = p
+            .configs
+            .iter()
+            .filter(|c| c.source_id == source_id)
+            .map(|c| c.id.clone())
+            .collect();
+        let count = ids.len();
+        p.sources.retain(|s| s.id != source_id);
+        p.configs.retain(|c| c.source_id != source_id);
+        if p.selected_config_id
+            .as_ref()
+            .map(|sel| ids.contains(sel))
+            .unwrap_or(false)
+        {
+            p.selected_config_id = p.configs.first().map(|c| c.id.clone());
+        }
+        (ids, count)
+    };
+
+    let need_disconnect = rt
+        .vpn_status
+        .lock()
+        .map(|v| {
+            v.state != "disconnected"
+                && v.config_id
+                    .as_ref()
+                    .map(|id| removed_ids.contains(id))
+                    .unwrap_or(false)
+        })
+        .unwrap_or(false);
+
+    if need_disconnect {
+        disconnect_vpn_impl(&app, &rt, false).await;
+    }
+
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!("Deleted source and {removed_count} configs."),
+    );
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn config_delete(app: AppHandle, config_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.configs.retain(|c| c.id != config_id);
+        if p.selected_config_id.as_deref() == Some(config_id.as_str()) {
+            p.selected_config_id = p.configs.first().map(|c| c.id.clone());
+        }
+    }
+
+    let need_disconnect = rt
+        .vpn_status
+        .lock()
+        .map(|v| v.state != "disconnected" && v.config_id.as_deref() == Some(config_id.as_str()))
+        .unwrap_or(false);
+    if need_disconnect {
+        disconnect_vpn_impl(&app, &rt, false).await;
+    }
+
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn country_toggle_pin(app: AppHandle, country_code: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let cc = country_code.trim().to_ascii_uppercase();
+    if cc.is_empty() {
+        return json!({ "ok": false });
+    }
+    let pinned = if let Ok(mut p) = rt.persisted.lock() {
+        if let Some(pos) = p.pinned_countries.iter().position(|x| x == &cc) {
+            p.pinned_countries.remove(pos);
+        } else {
+            p.pinned_countries.push(cc);
+        }
+        p.pinned_countries.clone()
+    } else {
+        Vec::new()
+    };
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true, "pinnedCountries": pinned })
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScanFilter {
+    source_id: Option<String>,
+    country_code: Option<String>,
+}
+
+#[tauri::command]
+async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let already_running = rt.scan_state.lock().map(|s| s.running).unwrap_or(false);
+    if already_running {
+        return json!({ "ok": false, "error": "A scan is already running." });
+    }
+
+    let (mut targets, settings) = {
+        let Ok(p) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        (p.configs.clone(), p.settings.clone())
+    };
+
+    if let Some(f) = filter {
+        if let Some(ref sid) = f.source_id {
+            targets.retain(|c| c.source_id == *sid);
+        }
+        if let Some(ref cc) = f.country_code {
+            targets.retain(|c| c.country_code == *cc);
+        }
+    }
+
+    if targets.is_empty() {
+        return json!({ "ok": false, "error": "No configs to scan." });
+    }
+
+    let xray_bin_path = if settings.scan_method == "https" {
+        let app_dl = app.clone();
+        match rt
+            .xray
+            .ensure_binary(
+                move |prog| {
+                    let _ = app_dl.emit("event:xrayDownload", &prog);
+                },
+                false,
+            )
+            .await
+        {
+            Ok(bin) => {
+                let _ = app.emit(
+                    "event:xrayDownload",
+                    &XrayDownloadProgress {
+                        stage: "ready".into(),
+                        percent: 100,
+                        message: String::new(),
+                        tag: None,
+                        mb_rec: None,
+                        mb_tot: None,
+                    },
+                );
+                Some(bin)
+            }
+            Err(e) => {
+                let msg = format!("Cannot run HTTPS scan without Xray-core: {e}");
+                rt.add_log(&app, "app", "error", &msg);
+                return json!({ "ok": false, "error": msg });
+            }
+        }
+    } else {
+        None
+    };
+
+    let total = targets.len();
+    let (cancel_tx, cancel_rx) = watch::channel(false);
+    if let Ok(mut slot) = rt.scan_cancel.lock() {
+        *slot = Some(cancel_tx);
+    }
+
+    let initial_scan = ScanState {
+        running: true,
+        completed: 0,
+        total,
+        verified: 0,
+        current_id: None,
+    };
+    if let Ok(mut s) = rt.scan_state.lock() {
+        *s = initial_scan.clone();
+    }
+    let _ = app.emit("event:scanProgress", &initial_scan);
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!(
+            "Starting {} ({}) scan of {} configs (concurrency {})...",
+            settings.scan_method.to_ascii_uppercase(),
+            settings.scan_mode,
+            total,
+            settings.scan_concurrency
+        ),
+    );
+
+    let app_cb = app.clone();
+    let rt_cb = rt.clone();
+    scan_configs(
+        targets,
+        ScanOptions {
+            method: settings.scan_method,
+            mode: settings.scan_mode,
+            concurrency: settings.scan_concurrency as usize,
+            timeout_ms: settings.scan_timeout_ms,
+            test_url: settings.scan_test_url,
+            xray_bin_path,
+            temp_dir: rt.data_dir.join("scan-tmp"),
+        },
+        cancel_rx,
+        move |res| {
+            if let Ok(mut p) = rt_cb.persisted.lock() {
+                if let Some(cfg) = p.configs.iter_mut().find(|c| c.id == res.config_id) {
+                    cfg.verified = res.ok;
+                    cfg.ping_ms = if res.ok { res.latency_ms } else { None };
+                    cfg.last_tested_at = Some(now_ms());
+                }
+            }
+            let (prog_snapshot, should_emit_state) = {
+                if let Ok(mut s) = rt_cb.scan_state.lock() {
+                    s.completed += 1;
+                    if res.ok {
+                        s.verified += 1;
+                    }
+                    s.current_id = Some(res.config_id.clone());
+                    let emit = s.completed % 6 == 0 || s.completed == s.total;
+                    (s.clone(), emit)
+                } else {
+                    (ScanState::default(), false)
+                }
+            };
+            let _ = app_cb.emit("event:scanProgress", &prog_snapshot);
+            if should_emit_state {
+                rt_cb.emit_state_only(&app_cb);
+            }
+        },
+    )
+    .await;
+
+    let (verified, final_total) = {
+        if let Ok(mut slot) = rt.scan_cancel.lock() {
+            *slot = None;
+        }
+        if let Ok(mut s) = rt.scan_state.lock() {
+            s.running = false;
+            s.current_id = None;
+            let snap = s.clone();
+            drop(s);
+            let _ = app.emit("event:scanProgress", &snap);
+            (snap.verified, snap.total)
+        } else {
+            (0, total)
+        }
+    };
+
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        &format!("Scan finished: {verified}/{final_total} verified."),
+    );
+    json!({ "ok": true, "verified": verified, "total": final_total })
+}
+
+#[tauri::command]
+async fn scan_single(app: AppHandle, config_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let (cfg_opt, settings) = {
+        let Ok(p) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        (
+            p.configs.iter().find(|c| c.id == config_id).cloned(),
+            p.settings.clone(),
+        )
+    };
+
+    let Some(cfg) = cfg_opt else {
+        return json!({ "ok": false, "error": "Config not found." });
+    };
+
+    let xray_bin_path = if settings.scan_method == "https" {
+        let app_dl = app.clone();
+        match rt
+            .xray
+            .ensure_binary(
+                move |prog| {
+                    let _ = app_dl.emit("event:xrayDownload", &prog);
+                },
+                false,
+            )
+            .await
+        {
+            Ok(bin) => {
+                let _ = app.emit(
+                    "event:xrayDownload",
+                    &XrayDownloadProgress {
+                        stage: "ready".into(),
+                        percent: 100,
+                        message: String::new(),
+                        tag: None,
+                        mb_rec: None,
+                        mb_tot: None,
+                    },
+                );
+                Some(bin)
+            }
+            Err(e) => return json!({ "ok": false, "error": e }),
+        }
+    } else {
+        None
+    };
+
+    let (_tx, rx) = watch::channel(false);
+    let captured = Arc::new(StdMutex::new(None));
+    let cap_cb = captured.clone();
+    let rt_cb = rt.clone();
+
+    scan_configs(
+        vec![cfg],
+        ScanOptions {
+            method: settings.scan_method,
+            mode: settings.scan_mode,
+            concurrency: 1,
+            timeout_ms: settings.scan_timeout_ms,
+            test_url: settings.scan_test_url,
+            xray_bin_path,
+            temp_dir: rt.data_dir.join("scan-tmp"),
+        },
+        rx,
+        move |res| {
+            if let Ok(mut p) = rt_cb.persisted.lock() {
+                if let Some(c) = p.configs.iter_mut().find(|c| c.id == res.config_id) {
+                    c.verified = res.ok;
+                    c.ping_ms = if res.ok { res.latency_ms } else { None };
+                    c.last_tested_at = Some(now_ms());
+                }
+            }
+            if let Ok(mut g) = cap_cb.lock() {
+                *g = Some(res);
+            }
+        },
+    )
+    .await;
+
+    rt.save_and_emit_state(&app);
+    let result = captured.lock().ok().and_then(|g| g.clone());
+    match result {
+        Some(r) => serde_json::to_value(r).unwrap_or_else(|_| json!({ "ok": false })),
+        None => json!({ "ok": false, "latencyMs": Value::Null, "error": "No result" }),
+    }
+}
+
+#[tauri::command]
+fn scan_stop(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    if let Ok(guard) = rt.scan_cancel.lock() {
+        if let Some(ref tx) = *guard {
+            let _ = tx.send(true);
+            rt.add_log(&app, "app", "info", "Scan cancelled by user.");
+        }
+    }
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn logs_get(app: AppHandle) -> Vec<LogEntry> {
+    let rt = app.state::<Arc<AppRuntime>>();
+    rt.logs.lock().map(|g| g.clone()).unwrap_or_default()
+}
+
+#[tauri::command]
+fn logs_clear(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    if let Ok(mut logs) = rt.logs.lock() {
+        logs.clear();
+    }
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn app_check_updates(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let installed = app.package_info().version.to_string();
+    rt.add_log(
+        &app,
+        "app",
+        "info",
+        "Checking GitHub Releases (windows-v*) for updates...",
+    );
+    let res = check_github_updates_impl(&installed).await;
+    if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+        let latest = res
+            .get("latestVersion")
+            .and_then(|v| v.as_str())
+            .unwrap_or(&installed);
+        rt.add_log(
+            &app,
+            "app",
+            "info",
+            &format!("Latest Windows release: v{latest} (installed: v{installed})"),
+        );
+    } else {
+        let err = res
+            .get("error")
+            .and_then(|v| v.as_str())
+            .unwrap_or("Unknown error");
+        rt.add_log(&app, "app", "warn", &format!("Update check failed: {err}"));
+    }
+    res
+}
+
+// ============================================================================
+// TAURI APPLICATION BOOTSTRAP
+// ============================================================================
+pub fn run() {
+    let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            None,
+        ))
+        .setup(|app| {
+            let app_handle = app.handle().clone();
+            let data_dir = app
+                .path()
+                .app_data_dir()
+                .unwrap_or_else(|_| std::env::temp_dir().join("arminng-windows"));
+            let _ = fs::create_dir_all(&data_dir);
+
+            let state_path = data_dir.join("state.json");
+            let proxy_backup_path = data_dir.join("proxy-backup.json");
+            let xray_dir = data_dir.join("xray");
+
+            let mut startup_logs: Vec<(&'static str, String)> = Vec::new();
+
+            // Crash recovery: restore previous Windows system proxy if left behind by an unclean exit
+            if proxy_backup_path.exists() {
+                startup_logs.push((
+                    "warn",
+                    "Detected leftover system proxy state from an unclean exit — restoring previous Windows proxy...".into(),
+                ));
+                match proxy::restore_windows_system_proxy(&proxy_backup_path) {
+                    Ok(true) => startup_logs.push((
+                        "info",
+                        "Restored previous Windows system proxy (crash-recovery)".into(),
+                    )),
+                    Ok(false) => {}
+                    Err(e) => startup_logs.push((
+                        "error",
+                        format!("Failed to restore Windows system proxy on startup: {e}"),
+                    )),
+                }
+            }
+
+            let mut persisted = match load_state(&state_path) {
+                Ok(s) => s,
+                Err(e) => {
+                    startup_logs.push((
+                        "warn",
+                        format!("Failed to load saved state, using defaults: {e}"),
+                    ));
+                    PersistedState::default()
+                }
+            };
+
+            // Sync autostart toggle state with actual OS status
+            if let Ok(enabled) = app.autolaunch().is_enabled() {
+                persisted.settings.autostart = enabled;
+            }
+
+            let log_handle = app_handle.clone();
+            let on_xray_log: xray::LogCallback = Arc::new(move |level, line| {
+                if let Some(rt) = log_handle.try_state::<Arc<AppRuntime>>() {
+                    rt.add_log(&log_handle, "xray", level, line);
+                }
+            });
+
+            let exit_handle = app_handle.clone();
+            let on_xray_exit: xray::UnexpectedExitCallback = Arc::new(move |code| {
+                let h = exit_handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Some(rt) = h.try_state::<Arc<AppRuntime>>() {
+                        let active = rt
+                            .vpn_status
+                            .lock()
+                            .map(|v| v.state == "connected" || v.state == "connecting")
+                            .unwrap_or(false);
+                        if active {
+                            let code_str = code
+                                .map(|c| c.to_string())
+                                .unwrap_or_else(|| "unknown".into());
+                            rt.add_log(
+                                &h,
+                                "xray",
+                                "error",
+                                &format!("Xray exited unexpectedly (code={code_str})"),
+                            );
+                            let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+                            let prev_cfg_id =
+                                rt.vpn_status.lock().ok().and_then(|v| v.config_id.clone());
+                            let prev_snap = rt
+                                .vpn_status
+                                .lock()
+                                .ok()
+                                .and_then(|v| v.active_config_snapshot.clone());
+                            rt.set_vpn_status(
+                                &h,
+                                VpnStatus {
+                                    state: "error".into(),
+                                    config_id: prev_cfg_id,
+                                    active_config_snapshot: prev_snap,
+                                    ping_ms: None,
+                                    error: Some(format!(
+                                        "Xray core exited unexpectedly (code {code_str})"
+                                    )),
+                                    system_proxy_active: false,
+                                    connected_at: None,
+                                },
+                            );
+                        }
+                    }
+                });
+            });
+
+            let xray_mgr = Arc::new(XrayManager::new(xray_dir, on_xray_log, on_xray_exit));
+            let runtime = Arc::new(AppRuntime {
+                data_dir,
+                state_path,
+                proxy_backup_path,
+                persisted: StdMutex::new(persisted),
+                vpn_status: StdMutex::new(VpnStatus::default()),
+                scan_state: StdMutex::new(ScanState::default()),
+                logs: StdMutex::new(Vec::new()),
+                scan_cancel: StdMutex::new(None),
+                is_quitting: AtomicBool::new(false),
+                connect_gen: AtomicU64::new(0),
+                xray: xray_mgr,
+            });
+
+            app.manage(runtime.clone());
+            setup_tray(&app_handle, &runtime)?;
+
+            for (lvl, msg) in startup_logs {
+                runtime.add_log(&app_handle, "app", lvl, &msg);
+            }
+
+            let ver = app.package_info().version.to_string();
+            runtime.add_log(
+                &app_handle,
+                "app",
+                "info",
+                &format!(
+                    "ArminNg v{ver} (Tauri 2 + Rust) ready on {} ({}).",
+                    std::env::consts::OS,
+                    std::env::consts::ARCH
+                ),
+            );
+
+            Ok(())
+        })
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } => {
+                let app = window.app_handle();
+                if let Some(rt) = app.try_state::<Arc<AppRuntime>>() {
+                    let quitting = rt.is_quitting.load(Ordering::SeqCst);
+                    let min_to_tray = rt
+                        .persisted
+                        .lock()
+                        .map(|p| p.settings.minimize_to_tray)
+                        .unwrap_or(true);
+                    if !quitting && min_to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
+                }
+            }
+            WindowEvent::Resized(_) => {
+                let maximized = window.is_maximized().unwrap_or(false);
+                let _ = window
+                    .app_handle()
+                    .emit("event:windowState", json!({ "maximized": maximized }));
+            }
+            WindowEvent::ThemeChanged(theme) => {
+                let dark = matches!(theme, Theme::Dark);
+                let _ = window
+                    .app_handle()
+                    .emit("event:systemTheme", json!({ "dark": dark }));
+            }
+            _ => {}
+        })
+        .invoke_handler(tauri::generate_handler![
+            win_minimize,
+            win_maximize,
+            win_close,
+            open_external,
+            open_data_dir,
+            get_initial_state,
+            get_network_info,
+            get_app_info,
+            update_settings,
+            vpn_connect,
+            vpn_disconnect,
+            config_select,
+            proxy_restore,
+            xray_ensure,
+            source_add_sub,
+            source_import_file,
+            source_add_manual,
+            source_rename,
+            source_refresh,
+            source_refresh_all,
+            source_delete,
+            config_delete,
+            country_toggle_pin,
+            scan_start,
+            scan_single,
+            scan_stop,
+            logs_get,
+            logs_clear,
+            app_check_updates,
+        ]);
+
+    let app = builder
+        .build(tauri::generate_context!())
+        .expect("error while building ArminNg Tauri application");
+
+    app.run(|app_handle, event| {
+        if matches!(event, RunEvent::ExitRequested { .. } | RunEvent::Exit) {
+            if let Some(rt) = app_handle.try_state::<Arc<AppRuntime>>() {
+                if let Ok(guard) = rt.scan_cancel.lock() {
+                    if let Some(ref tx) = *guard {
+                        let _ = tx.send(true);
+                    }
+                }
+                rt.xray.stop_sync();
+                let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            }
+        }
+    });
+}

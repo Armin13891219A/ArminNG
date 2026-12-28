@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self';"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost;"
   />
   <title>ArminNg</title>
   <style>
@@ -2414,14 +2414,15 @@
       animation: panePulse 0.65s ease;
     }
   </style>
-</head><body>
+</head>
+<body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
-    <header class="titlebar">
-      <div class="titlebar-left">
-        <div class="titlebar-brand">
-          <div class="titlebar-icon">
-            <svg viewBox="0 0 100 100" width="18" height="18" xmlns="http://www.w3.org/2000/svg">
+    <header class="titlebar" id="appTitlebar" data-tauri-drag-region>
+      <div class="titlebar-left" data-tauri-drag-region>
+        <div class="titlebar-brand" data-tauri-drag-region>
+          <div class="titlebar-icon" data-tauri-drag-region>
+            <svg viewBox="0 0 100 100" width="18" height="18" xmlns="http://www.w3.org/2000/svg" style="pointer-events:none">
               <rect width="100" height="100" rx="22" fill="#0B0C0E" />
               <rect x="46.2" y="10" width="7.6" height="15" rx="1.2" fill="#F5C518" />
               <rect x="46.2" y="75" width="7.6" height="15" rx="1.2" fill="#F5C518" />
@@ -2431,7 +2432,7 @@
               <circle cx="50" cy="50" r="8.2" fill="#F4F1E8" />
             </svg>
           </div>
-          <span>ArminNg</span>
+          <span data-tauri-drag-region>ArminNg</span>
         </div>
 
         <!-- Wide-mode (>=900px) minimal top-left Logs & Settings triggers -->
@@ -2727,10 +2728,17 @@
                   </div>
                   <button class="m3-switch" id="swMinimizeToTray" role="switch" aria-checked="true"></button>
                 </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-row-title" data-i18n="launchAtStartup">Start with Windows</div>
+                    <div class="setting-row-desc" data-i18n="launchAtStartupDesc">Launch ArminNg automatically when you sign in</div>
+                  </div>
+                  <button class="m3-switch" id="swAutostart" role="switch" aria-checked="false"></button>
+                </div>
                 <div class="setting-row" style="padding-bottom:0">
                   <div>
                     <div class="setting-row-title" data-i18n="dataFolder">App data &amp; Xray folder</div>
-                    <div class="setting-row-desc" data-i18n="dataFolderDesc">Open userData directory in Windows Explorer</div>
+                    <div class="setting-row-desc" data-i18n="dataFolderDesc">Open app data directory in Windows Explorer</div>
                   </div>
                   <button class="tonal-btn" id="btnOpenDataDir" style="height:34px;padding:0 12px;font-size:12px" data-i18n="open">Open</button>
                 </div>
@@ -2740,7 +2748,7 @@
             <div class="settings-col">
               <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
               <div class="m3-card settings-card">
-                <div class="updates-title" id="updatesInstalledTitle">Installed: v1.0.1</div>
+                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.0</div>
                 <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg Windows builds.</div>
                 <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -2759,7 +2767,7 @@
                 <div class="setting-row" style="padding-top:0">
                   <div>
                     <div class="setting-row-title">ArminNg for Windows</div>
-                    <div class="setting-row-desc mono" id="aboutRuntimeInfo">v1.0.1 · Xray-core</div>
+                    <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.0.0 · Tauri 2 · Rust</div>
                   </div>
                   <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
                 </div>
@@ -3046,6 +3054,95 @@
       'use strict';
 
       // ======================================================================
+      // 0. TAURI 2 IPC BRIDGE (Replaces Electron preload.js with identical API)
+      // ======================================================================
+      const tauriApi = window.__TAURI__ || {};
+      const tauriInvoke = (cmd, args) => {
+        if (!tauriApi.core || typeof tauriApi.core.invoke !== 'function') {
+          return Promise.reject(new Error('Tauri runtime unavailable'));
+        }
+        return tauriApi.core.invoke(cmd, args);
+      };
+
+      function tauriSubscribe(eventName, callback) {
+        if (typeof callback !== 'function' || !tauriApi.event || typeof tauriApi.event.listen !== 'function') {
+          return () => {};
+        }
+        let unlistenFn = null;
+        let disposed = false;
+        tauriApi.event.listen(eventName, (event) => {
+          if (!disposed) callback(event.payload);
+        }).then((fn) => {
+          if (disposed) fn();
+          else unlistenFn = fn;
+        });
+        return () => {
+          disposed = true;
+          if (unlistenFn) unlistenFn();
+        };
+      }
+
+      const arminBridge = {
+        // Window & shell
+        winMinimize: () => tauriInvoke('win_minimize'),
+        winMaximize: () => tauriInvoke('win_maximize'),
+        winClose: () => tauriInvoke('win_close'),
+        startDragging: () => {
+          if (tauriApi.window && typeof tauriApi.window.getCurrentWindow === 'function') {
+            return tauriApi.window.getCurrentWindow().startDragging().catch(() => {});
+          }
+          return Promise.resolve();
+        },
+        openExternal: (url) => tauriInvoke('open_external', { url }),
+        openDataDir: () => tauriInvoke('open_data_dir'),
+
+        // State, info & settings
+        getInitialState: () => tauriInvoke('get_initial_state'),
+        updateSettings: (patch) => tauriInvoke('update_settings', { patch }),
+        getNetworkInfo: () => tauriInvoke('get_network_info'),
+        getAppInfo: () => tauriInvoke('get_app_info'),
+
+        // VPN & Xray
+        connect: (configId) => tauriInvoke('vpn_connect', { configId: configId || null }),
+        disconnect: () => tauriInvoke('vpn_disconnect'),
+        selectConfig: (configId) => tauriInvoke('config_select', { configId: configId || null }),
+        restoreSystemProxy: () => tauriInvoke('proxy_restore'),
+        ensureXray: (forceRedownload) => tauriInvoke('xray_ensure', { forceRedownload: Boolean(forceRedownload) }),
+
+        // Sources & Configs
+        addSubscription: (name, url) => tauriInvoke('source_add_sub', { name: name || null, url }),
+        importFile: () => tauriInvoke('source_import_file'),
+        addManualConfig: (rawText) => tauriInvoke('source_add_manual', { rawText }),
+        renameSource: (sourceId, name) => tauriInvoke('source_rename', { sourceId, name }),
+        refreshSource: (sourceId) => tauriInvoke('source_refresh', { sourceId }),
+        refreshAllSources: () => tauriInvoke('source_refresh_all'),
+        deleteSource: (sourceId) => tauriInvoke('source_delete', { sourceId }),
+        deleteConfig: (configId) => tauriInvoke('config_delete', { configId }),
+        togglePinCountry: (countryCode) => tauriInvoke('country_toggle_pin', { countryCode }),
+
+        // Scanner
+        scanAll: (filter) => tauriInvoke('scan_start', { filter: filter || null }),
+        scanSingle: (configId) => tauriInvoke('scan_single', { configId }),
+        stopScan: () => tauriInvoke('scan_stop'),
+
+        // Logs & Updates
+        getLogs: () => tauriInvoke('logs_get'),
+        clearLogs: () => tauriInvoke('logs_clear'),
+        checkUpdates: () => tauriInvoke('app_check_updates'),
+
+        // Push events
+        onVpnStatus: (cb) => tauriSubscribe('event:vpnStatus', cb),
+        onScanProgress: (cb) => tauriSubscribe('event:scanProgress', cb),
+        onStateUpdated: (cb) => tauriSubscribe('event:stateUpdated', cb),
+        onLog: (cb) => tauriSubscribe('event:log', cb),
+        onXrayDownload: (cb) => tauriSubscribe('event:xrayDownload', cb),
+        onSystemTheme: (cb) => tauriSubscribe('event:systemTheme', cb),
+        onWindowState: (cb) => tauriSubscribe('event:windowState', cb),
+      };
+
+      window.armin = arminBridge;
+
+      // ======================================================================
       // 1. EXACT ANDROID THEME ENGINE (from Theme.kt)
       // ======================================================================
       const M3_PRESETS = {
@@ -3262,8 +3359,10 @@
           desktopAndTray: 'Desktop & Tray',
           minimizeToTray: 'Minimize to tray on close',
           minimizeToTrayDesc: 'Keep ArminNg running in the Windows notification area',
+          launchAtStartup: 'Start with Windows',
+          launchAtStartupDesc: 'Launch ArminNg automatically when you sign in',
           dataFolder: 'App data & Xray folder',
-          dataFolderDesc: 'Open userData directory in Windows Explorer',
+          dataFolderDesc: 'Open app data directory in Windows Explorer',
           open: 'Open',
           appUpdates: 'App updates',
           installedVersion: 'Installed: v{v}',
@@ -3414,6 +3513,8 @@
           desktopAndTray: 'دسکتاپ و نوار سیستم',
           minimizeToTray: 'کوچک‌سازی در سینی سیستم',
           minimizeToTrayDesc: 'با بستن پنجره، ArminNg در پس‌زمینه فعال می‌ماند',
+          launchAtStartup: 'اجرا هنگام ورود به ویندوز',
+          launchAtStartupDesc: 'اجرای خودکار ArminNg پس از روشن شدن ویندوز',
           dataFolder: 'پوشه داده‌ها و Xray',
           dataFolderDesc: 'باز کردن پوشه داده‌های برنامه در ویندوز',
           open: 'باز کردن',
@@ -3567,7 +3668,9 @@
 
         if (map[c]) return map[c];
         return `<span>${c === 'XX' ? '🌐' : c}</span>`;
-      }// ======================================================================
+      }
+
+      // ======================================================================
       // 4. APPLICATION STATE & DOM REFERENCES
       // ======================================================================
       let state = {
@@ -3577,6 +3680,7 @@
           language: 'en',
           systemProxy: true,
           minimizeToTray: true,
+          autostart: false,
           allowLan: false,
           bypassLan: true,
           socksPort: 10808,
@@ -4030,7 +4134,8 @@
         }
         if (cachedAppInfo) {
           $('updatesInstalledTitle').textContent = t('installedVersion', { v: cachedAppInfo.version });
-          $('aboutRuntimeInfo').textContent = `v${cachedAppInfo.version} · Electron ${cachedAppInfo.electron}`;
+          const runtimeLabel = cachedAppInfo.runtime || `Tauri ${cachedAppInfo.tauri || '2'}`;
+          $('aboutRuntimeInfo').textContent = `v${cachedAppInfo.version} · ${runtimeLabel}`;
           $('xrayBinaryStatus').textContent = cachedAppInfo.xrayInstalled ? t('xrayInstalled') : t('xrayMissing');
         }
       }
@@ -4564,6 +4669,7 @@
       function renderSettings() {
         const s = state.settings;
         setSwitchState('swMinimizeToTray', s.minimizeToTray);
+        setSwitchState('swAutostart', s.autostart);
         setSwitchState('swSystemProxy', s.systemProxy);
         setSwitchState('swBypassLan', s.bypassLan);
         setSwitchState('swAllowLan', s.allowLan);
@@ -4743,6 +4849,17 @@
         document.addEventListener('visibilitychange', syncHeroAnimation);
         window.addEventListener('online', refreshAppAndNetInfo);
         window.addEventListener('offline', refreshAppAndNetInfo);
+
+        // Frameless titlebar drag & double-click maximize (Tauri 2)
+        $('appTitlebar').addEventListener('mousedown', async (e) => {
+          if (e.button !== 0 || e.target.closest('button')) return;
+          if (e.detail === 2) {
+            const isMax = await window.armin.winMaximize();
+            updateMaximizeButton(isMax);
+          } else {
+            window.armin.startDragging();
+          }
+        });
 
         // Window buttons
         $('btnWinMin').addEventListener('click', () => window.armin.winMinimize());
@@ -5038,6 +5155,9 @@
         $('swMinimizeToTray').addEventListener('click', () => {
           window.armin.updateSettings({ minimizeToTray: !state.settings.minimizeToTray });
         });
+        $('swAutostart').addEventListener('click', () => {
+          window.armin.updateSettings({ autostart: !state.settings.autostart });
+        });
         $('swSystemProxy').addEventListener('click', async () => {
           const res = await window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
           if (res && !res.ok && res.error) showToast(res.error, 3800);
@@ -5058,7 +5178,7 @@
 
         $('btnOpenDataDir').addEventListener('click', () => window.armin.openDataDir());
         $('btnOpenRepo').addEventListener('click', () => {
-          window.armin.openExternal('https://github.com/ArminDevA/ArminNG');
+          window.armin.openExternal('https://github.com/Armin13891219A/ArminNG');
         });
 
         $('btnInstallXray').addEventListener('click', async () => {

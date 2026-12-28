@@ -1,71 +1,22 @@
 {
   "name": "arminng-windows",
   "productName": "ArminNg",
-  "version": "1.0.1",
-  "description": "ArminNg VPN & Subscription Scanner for Windows — Material You Expressive desktop client powered by Xray-core",
-  "main": "main.js",
+  "version": "2.0.0",
+  "description": "ArminNg VPN & Subscription Scanner for Windows — Material You Expressive desktop client powered by Tauri 2, Rust, and Xray-core",
   "author": "ArminNg Contributors",
   "license": "GPL-3.0-or-later",
-  "homepage": "https://github.com/ArminDevA/ArminNG",
+  "homepage": "https://github.com/Armin13891219A/ArminNG",
   "repository": {
     "type": "git",
-    "url": "https://github.com/ArminDevA/ArminNG.git"
+    "url": "https://github.com/Armin13891219A/ArminNG.git"
   },
   "scripts": {
-    "start": "electron .",
-    "dist:win": "electron-builder --win --x64 --publish never",
-    "dist:win-portable": "electron-builder --win portable --x64 --publish never",
-    "dist:win-nsis": "electron-builder --win nsis --x64 --publish never"
+    "tauri": "tauri",
+    "dev": "tauri dev",
+    "build": "tauri build --target x86_64-pc-windows-msvc --bundles nsis"
   },
   "dependencies": {},
   "devDependencies": {
-    "electron": "^45.8.2",
-    "electron-builder": "^26.18.0"
-  },
-  "build": {
-    "appId": "app.arminng.windows",
-    "productName": "ArminNg",
-    "artifactName": "${productName}-${version}-win-${arch}-setup.${ext}",
-    "directories": {
-      "output": "dist",
-      "buildResources": "build"
-    },
-    "files": [
-      "main.js",
-      "preload.js",
-      "core/**/*",
-      "renderer/**/*",
-      "assets/**/*",
-      "package.json"
-    ],
-    "win": {
-      "icon": "build/icon.png",
-      "target": [
-        {
-          "target": "nsis",
-          "arch": [
-            "x64"
-          ]
-        },
-        {
-          "target": "portable",
-          "arch": [
-            "x64"
-          ]
-        }
-      ],
-      "requestedExecutionLevel": "asInvoker"
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true,
-      "createDesktopShortcut": true,
-      "createStartMenuShortcut": true,
-      "shortcutName": "ArminNg"
-    },
-    "portable": {
-      "artifactName": "${productName}-${version}-win-${arch}-portable.${ext}"
-    }
+    "@tauri-apps/cli": "^2.2.5"
   }
 }
