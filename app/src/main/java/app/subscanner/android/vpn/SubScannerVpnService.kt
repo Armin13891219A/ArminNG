@@ -4,19 +4,22 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.service.quicksettings.TileService
 import androidx.core.app.NotificationCompat
 import app.subscanner.android.MainActivity
 import app.subscanner.android.R
+import app.subscanner.android.core.AppLanguage
 import app.subscanner.android.core.ConnectProbe
 import app.subscanner.android.core.FailoverPolicy
+import app.subscanner.android.core.LogLevel
 import app.subscanner.android.core.SpeedTest
 import app.subscanner.android.core.SpeedTestPhase
-import app.subscanner.android.core.LogLevel
 import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.VpnStatus
@@ -39,10 +42,9 @@ import kotlinx.coroutines.withContext
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.Collections
-
-import android.content.ComponentName
-import android.service.quicksettings.TileService
 
 class SubScannerVpnService : VpnService() {
 
@@ -71,48 +73,21 @@ class SubScannerVpnService : VpnService() {
     private val failedKeys: MutableSet<String> = Collections.synchronizedSet(HashSet())
     private val coreLock = Any()
 
-    /**
-     * Serializes start/switch/stop bodies. Previously each intent
-     * launched an independent coroutine and stop ran synchronously on
-     * the main thread, so a disconnect during connect raced the connect:
-     * the connect could establish the TUN and claim CONNECTED after the
-     * user had already disconnected (resurrected VPN), and two switches
-     * could interleave core restarts on the same TUN.
-     */
     private val lifecycleMutex = Mutex()
     private val submitLock = Any()
     private var lifecycleJob: Job? = null
 
-    // Bumped synchronously on every start/switch/stop submission so a
-    // stale operation can never resurrect CONNECTED, power Firefox on,
-    // establish a TUN or start the core after being superseded.
     private val generation = GenerationGuard()
 
-    /** Node whose connect/switch is in flight (not yet [activeNode]). */
     @Volatile
     private var connectingNode: VerifiedNode? = null
 
-    /**
-     * True from just before a Firefox power-on call until power-off
-     * completes. Set before the call because a cancel landing mid-call
-     * can still leave Firefox powered; teardown/switch-away must then
-     * power it off even though no Firefox node ever became active.
-     */
     @Volatile
     private var firefoxPoweredOn = false
 
-    /** Consecutive missed health checks; reset on any successful (re)connect/switch. */
     @Volatile
     private var consecutiveHealthFails = 0
 
-    /**
-     * Queues a lifecycle operation (start/switch/stop/reload/next).
-     * The new operation supersedes the previous one: its generation is
-     * bumped synchronously (stale side effects are gated on it), the
-     * previous job is cancelled and joined, and bodies run one at a
-     * time under [lifecycleMutex] — so a disconnect during connect
-     * unwinds the connect first, then tears down whatever it built.
-     */
     private fun submitLifecycle(block: suspend (Int) -> Unit) {
         synchronized(submitLock) {
             val gen = generation.next()
@@ -122,8 +97,7 @@ class SubScannerVpnService : VpnService() {
                     prev?.cancelAndJoin()
                     lifecycleMutex.withLock { block(gen) }
                 } catch (_: CancellationException) {
-                    // Superseded by a newer operation, which owns state
-                    // and teardown from here.
+                    // Superseded by a newer operation.
                 }
             }
         }
@@ -131,6 +105,7 @@ class SubScannerVpnService : VpnService() {
 
     override fun onCreate() {
         super.onCreate()
+        ScanManager.init(this)
         ensureChannel()
         runCatching { Libv2ray.initCoreEnv(applicationContext.filesDir.absolutePath, "") }
     }
@@ -148,8 +123,6 @@ class SubScannerVpnService : VpnService() {
             }
             ACTION_RELOAD -> {
                 submitLifecycle { gen ->
-                    // Resolve at body time: a reload queued behind a
-                    // connect must reload the node that actually landed.
                     val cur = activeNode ?: connectingNode
                     if (cur != null) {
                         VpnManager.logVpn("Reloading tunnel with updated options…", LogLevel.INFO)
@@ -198,13 +171,15 @@ class SubScannerVpnService : VpnService() {
                 } else {
                     VpnManager.pickBestCandidate()
                 }
+                // Always satisfy Android 12+ startForegroundService contract before any early stopSelf()
+                startForegroundCompat(buildNotification(node, 0, 0L, 0L, connecting = true))
                 if (node == null) {
                     VpnManager.resetDisconnected("No verified or pinned node available")
                     requestTileRefresh()
+                    stopForeground(STOP_FOREGROUND_REMOVE)
                     stopSelf()
                     return START_NOT_STICKY
                 }
-                startForegroundCompat(buildNotification(node, 0, 0L, 0L, connecting = true))
                 submitLifecycle { gen -> establishAndStartLocked(gen, node) }
                 return START_STICKY
             }
@@ -293,13 +268,28 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
-    /**
-     * Full (re)connect body. Runs only under [lifecycleMutex] via
-     * [submitLifecycle]; [gen] gates every side effect so a superseded
-     * connect (disconnect/switch landed while a blocking call was in
-     * flight) cannot power Firefox on, establish a TUN, start the core
-     * or claim CONNECTED.
-     */
+    private fun isPortAvailable(port: Int): Boolean {
+        return runCatching {
+            ServerSocket(port, 1, InetAddress.getByName("127.0.0.1")).use { true }
+        }.getOrDefault(false)
+    }
+
+    private fun allocateEphemeralPort(exclude: Int = -1): Int {
+        repeat(5) {
+            val port = runCatching {
+                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+            }.getOrDefault(-1)
+            if (port > 1024 && port != exclude) return port
+        }
+        return -1
+    }
+
+    private fun resolveLocalProxyPorts(): Pair<Int, Int> {
+        val socks = if (isPortAvailable(10808)) 10808 else allocateEphemeralPort()
+        val http = if (isPortAvailable(10809) && socks != 10809) 10809 else allocateEphemeralPort(exclude = socks)
+        return socks to http
+    }
+
     private suspend fun establishAndStartLocked(gen: Int, node: VerifiedNode) {
         if (!generation.isCurrent(gen)) return
         speedTestJob?.cancel()
@@ -319,6 +309,10 @@ class SubScannerVpnService : VpnService() {
 
             val settings = ScanManager.state.value.settings
             val safeMtu = settings.vpnMtu.coerceIn(1280, 1500)
+            val (localSocks, localHttp) = if (settings.enableLocalProxy) resolveLocalProxyPorts() else (10808 to 10809)
+            if (settings.enableLocalProxy && (localSocks != 10808 || localHttp != 10809)) {
+                VpnManager.logVpn("Local proxy fallback ports: SOCKS5 $localSocks, HTTP $localHttp", LogLevel.INFO)
+            }
             var bridgeConfigJson: String? = null
             var effectiveNode = node
 
@@ -337,8 +331,6 @@ class SubScannerVpnService : VpnService() {
                     return
                 }
                 if (!generation.isCurrent(gen)) return
-                // Flag before the call: a cancel mid-call can still
-                // leave Firefox powered, and teardown must know.
                 firefoxPoweredOn = true
                 val powerResult = app.subscanner.android.firefox.FirefoxCoreManager.setPower(true)
                 if (powerResult.isFailure) {
@@ -371,28 +363,31 @@ class SubScannerVpnService : VpnService() {
                     speedTestPort = VpnManager.speedTestEndpoint.port,
                     speedTestUser = VpnManager.speedTestEndpoint.username,
                     speedTestPass = VpnManager.speedTestEndpoint.password,
+                    localSocksPort = localSocks,
+                    localHttpPort = localHttp,
                 )
             } else if (firefoxPoweredOn) {
-                // Switching away from Firefox: power it off instead of
-                // leaving it running behind the new Xray tunnel.
                 powerOffFirefoxIfNeeded()
                 if (!generation.isCurrent(gen)) return
             }
 
-            // Build Android TUN interface with configurable MTU, DNS, and Bypass/Allow-Only Split Tunneling
+            // Dual-stack IPv4 + IPv6 TUN + DNS so neither IPv6 traffic nor IPv6 DNS can leak outside the VPN
             val builder = Builder()
                 .setSession("ArminNg VPN")
                 .setMtu(safeMtu)
                 .addAddress("10.0.85.1", 30)
                 .addRoute("0.0.0.0", 0)
-                // 1.2.7: capture IPv6 too — uncaptured IPv6 let apps
-                // (Instagram/Meta prefer it) stall on dead/filtered v6
-                // paths outside the VPN, and leaked. DNS stays UseIPv4;
-                // sniffed domains still dial by name through the proxy.
-                .addAddress("fd00:85::1", 128)
-                .addRoute("::", 0)
                 .addDnsServer(settings.dnsPreset.ip)
                 .addDnsServer(if (settings.dnsPreset.ip == "1.1.1.1") "8.8.8.8" else "1.1.1.1")
+
+            runCatching {
+                builder.addAddress("fd00:85::1", 128)
+                builder.addRoute("::", 0)
+                builder.addDnsServer(settings.dnsPreset.ipv6)
+                builder.addDnsServer(
+                    if (settings.dnsPreset.ipv6 == "2606:4700:4700::1111") "2001:4860:4860::8888" else "2606:4700:4700::1111",
+                )
+            }
 
             if (settings.splitTunnelMode == app.subscanner.android.core.SplitTunnelMode.ALLOW_ONLY) {
                 var added = 0
@@ -403,9 +398,6 @@ class SubScannerVpnService : VpnService() {
                     }
                 }
                 if (SplitTunnelPolicy.shouldAbortAllowOnly(added)) {
-                    // Zero allowed apps would route EVERY app through
-                    // the VPN — the opposite of allow-only. Abort
-                    // honestly instead of silently widening the tunnel.
                     stopVpnLocked(
                         gen,
                         "Split tunnel (allow only): none of the selected apps could be allowed — pick at least one installed app",
@@ -413,7 +405,7 @@ class SubScannerVpnService : VpnService() {
                     return
                 }
             } else {
-                // Critical: never route Sub Scanner's own outbound proxy sockets (or libarmancore.so) back through TUN!
+                // Critical: never route ArminNg's own outbound proxy sockets (or libarmancore.so) back through TUN!
                 runCatching { builder.addDisallowedApplication(packageName) }
                 for (pkg in settings.splitTunnelPackages) {
                     if (pkg.isNotBlank() && pkg != packageName) {
@@ -432,15 +424,12 @@ class SubScannerVpnService : VpnService() {
             runCatching { oldFd?.close() }
 
             if (!generation.isCurrent(gen)) return
-            if (!startXrayOnCurrentTun(effectiveNode, bridgeConfigJson)) {
-                // startXrayOnCurrentTun already set the honest ERROR.
+            if (!startXrayOnCurrentTun(effectiveNode, bridgeConfigJson, localSocks, localHttp)) {
                 stopVpnLocked(gen, error = "")
                 return
             }
 
-            // Honest state: startLoop returning only means the core process
-            // is up; traffic flows seconds later. Stay CONNECTING until the
-            // first real probe through the tunnel succeeds.
+            // Honest state: stay CONNECTING until the first real probe through the tunnel succeeds.
             updateNotification(effectiveNode, 0, 0L, 0L, connecting = true)
             val readyMs = awaitTunnelReady(gen)
             if (!generation.isCurrent(gen)) return
@@ -477,17 +466,15 @@ class SubScannerVpnService : VpnService() {
                 add(settings.routingMode.name)
                 add(settings.dnsPreset.label)
                 add("MTU:$safeMtu")
+                add("IPv4+v6")
                 if (settings.blockQuic) add("noQUIC")
                 if (settings.tlsFragment && effectiveNode.details.protocol != "firefox") add("Frag")
-                if (settings.enableLocalProxy) add("SOCKS/HTTP")
+                if (settings.enableLocalProxy) add("SOCKS:$localSocks/HTTP:$localHttp")
             }.joinToString("/")
             VpnManager.logVpn("VPN connected ($flags) -> ${effectiveNode.countryCode} ${effectiveNode.exitIp}", LogLevel.OK)
             updateNotification(effectiveNode, readyMs.toInt(), 0L, 0L)
             startMonitorLoop()
         } catch (ce: CancellationException) {
-            // Superseded: the newer operation owns state and teardown.
-            // (The generic catch below used to swallow this and run
-            // error teardown over a disconnect/switch.)
             throw ce
         } catch (e: Exception) {
             if (generation.isCurrent(gen)) {
@@ -498,7 +485,12 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
-    private fun startXrayOnCurrentTun(node: VerifiedNode, configOverride: String? = null): Boolean {
+    private fun startXrayOnCurrentTun(
+        node: VerifiedNode,
+        configOverride: String? = null,
+        localSocksPort: Int = 10808,
+        localHttpPort: Int = 10809,
+    ): Boolean {
         val pfd = vpnInterface ?: return false
         val settings = ScanManager.state.value.settings
         val configJson = configOverride ?: XrayConfigBuilder.buildVpnConfig(
@@ -514,6 +506,8 @@ class SubScannerVpnService : VpnService() {
             speedTestPort = VpnManager.speedTestEndpoint.port,
             speedTestUser = VpnManager.speedTestEndpoint.username,
             speedTestPass = VpnManager.speedTestEndpoint.password,
+            localSocksPort = localSocksPort,
+            localHttpPort = localHttpPort,
         ) ?: run {
             VpnManager.resetDisconnected("Unsupported config for Xray v26")
             return false
@@ -538,19 +532,8 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
-    /**
-     * Switch body; runs only under [lifecycleMutex] via [submitLifecycle].
-     * Xray-to-Xray reuses the TUN. Anything involving Firefox goes
-     * through the full establish path: switching TO Firefox used to feed
-     * the placeholder node to the Xray config builder, fail with
-     * "Unsupported config" and kill the VPN, and switching AWAY left
-     * Firefox powered behind the new tunnel.
-     */
     private suspend fun switchCoreNodeLocked(gen: Int, next: VerifiedNode, isFailover: Boolean) {
         if (!generation.isCurrent(gen)) return
-        // Hard guard (1.2.3): an automatic switch is impossible while the
-        // «تعویض خودکار کانفیگ» setting is off, even if a health check
-        // started before the user turned it off. Manual switches pass.
         if (isFailover && !ScanManager.state.value.settings.autoFailover) {
             VpnManager.logVpn("Auto-switch is off in Settings — staying on the chosen config", LogLevel.INFO)
             return
@@ -566,8 +549,6 @@ class SubScannerVpnService : VpnService() {
         speedTestJob = null
         connectingNode = next
         if (firefoxPoweredOn) {
-            // Powered but not the active node (e.g. an interrupted
-            // Firefox connect): never leave it running behind Xray.
             powerOffFirefoxIfNeeded()
             if (!generation.isCurrent(gen)) return
         }
@@ -580,9 +561,9 @@ class SubScannerVpnService : VpnService() {
         }
         requestTileRefresh()
         if (!generation.isCurrent(gen)) return
-        if (startXrayOnCurrentTun(next)) {
-            // Same honesty rule as initial connect: CONNECTING/RECONNECTING
-            // until the new node really carries traffic.
+        val settings = ScanManager.state.value.settings
+        val (localSocks, localHttp) = if (settings.enableLocalProxy) resolveLocalProxyPorts() else (10808 to 10809)
+        if (startXrayOnCurrentTun(next, null, localSocks, localHttp)) {
             val readyMs = awaitTunnelReady(gen)
             if (!generation.isCurrent(gen)) return
             if (readyMs == null) {
@@ -592,9 +573,6 @@ class SubScannerVpnService : VpnService() {
             }
             activeNode = next
             connectingNode = null
-            // A successful switch (manual or failover) proves the tunnel
-            // healthy again; stale fail counts must not trigger an
-            // immediate second failover.
             consecutiveHealthFails = 0
             VpnManager.updateState {
                 it.copy(
@@ -612,12 +590,10 @@ class SubScannerVpnService : VpnService() {
             updateNotification(next, readyMs.toInt(), snap.rxBytesPerSec, snap.txBytesPerSec)
             if (monitorJob?.isActive != true) startMonitorLoop()
         } else {
-            // startXrayOnCurrentTun already set the honest ERROR.
             stopVpnLocked(gen, error = "")
         }
     }
 
-    /** First successful through-tunnel probe delay, or null on timeout/cancel. */
     private suspend fun awaitTunnelReady(gen: Int): Long? =
         ConnectProbe.awaitReady(isCancelled = { !generation.isCurrent(gen) }) {
             val ctrl = synchronized(coreLock) { controller } ?: return@awaitReady -1L
@@ -667,14 +643,6 @@ class SubScannerVpnService : VpnService() {
                         updateNotification(curNode, snap.pingMs, dRx, dTx)
                     }
 
-                    // Periodic health check. It always refreshes the honest
-                    // ping, but it may only SWITCH configs when the user
-                    // enabled «تعویض خودکار کانفیگ» (auto-failover, default
-                    // OFF since 1.2.3). When off we stay on the chosen
-                    // config and just report the missed check. Firefox is
-                    // probed too (through the Xray SOCKS bridge): it used
-                    // to be exempt, so a dead Firefox tunnel showed
-                    // CONNECTED forever.
                     if (VpnManager.state.value.status == VpnStatus.CONNECTED && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null) {
                         val delayMs = runCatching { ctrl.measureDelay(DELAY_PROBE_URL) }.getOrDefault(-1L)
                         if (delayMs > 0L) {
@@ -688,11 +656,6 @@ class SubScannerVpnService : VpnService() {
                             when {
                                 curNode.details.protocol == "firefox" -> {
                                     if (TunnelHealthPolicy.isFirefoxTunnelDead(fails)) {
-                                        // No failover candidate exists for
-                                        // Firefox (auto-switching would
-                                        // change the engine silently), so
-                                        // the honest outcome is ERROR —
-                                        // even with auto-switch off.
                                         VpnManager.logVpn(
                                             "Firefox VPN tunnel stopped responding ($fails missed health checks) — disconnecting",
                                             LogLevel.ERR,
@@ -716,8 +679,6 @@ class SubScannerVpnService : VpnService() {
                                     VpnManager.logVpn("VPN health check missed ($fails/${FailoverPolicy.FAIL_THRESHOLD}) — auto-switching config", LogLevel.WARN)
                                     val currentKey = curNode.details.dedupKey()
                                     failedKeys.add(currentKey)
-                                    // Current node excluded unconditionally,
-                                    // not just via the failed set.
                                     val fallback = VpnManager.pickBestCandidate(
                                         excludeKeys = FailoverExclusions.forFailover(failedKeys, currentKey),
                                     )
@@ -726,10 +687,6 @@ class SubScannerVpnService : VpnService() {
                                             switchCoreNodeLocked(gen, fallback, isFailover = true)
                                         }
                                     } else {
-                                        // No fallback: reset the counter so
-                                        // we do not retry (and re-log) on
-                                        // every single health tick, and
-                                        // start a fresh exclusion cycle.
                                         consecutiveHealthFails = 0
                                         failedKeys.clear()
                                         VpnManager.updateState { it.copy(pingMs = 0) }
@@ -738,8 +695,6 @@ class SubScannerVpnService : VpnService() {
                                     }
                                 }
                                 !failoverEnabled -> {
-                                    // Honest state, no silent switch: ping is
-                                    // unknown/dead, config stays the user's pick.
                                     VpnManager.updateState { it.copy(pingMs = 0) }
                                     VpnManager.logVpn("VPN health check missed — auto-switch is off, staying on the chosen config", LogLevel.WARN)
                                     requestTileRefresh()
@@ -775,13 +730,6 @@ class SubScannerVpnService : VpnService() {
         runCatching { pfd?.close() }
     }
 
-    /**
-     * Awaits Firefox power-off if this service powered it on (active or
-     * merely connecting). Non-cancellable: a disconnect must not be
-     * dropped halfway by a superseding operation or service destroy,
-     * which used to leave Firefox powered with no tunnel. The flag is
-     * cleared first so a duplicate call is a no-op.
-     */
     private suspend fun powerOffFirefoxIfNeeded() {
         if (!firefoxPoweredOn) return
         firefoxPoweredOn = false
@@ -790,14 +738,6 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
-    /**
-     * Teardown body; runs only under [lifecycleMutex] via
-     * [submitLifecycle] (or directly from a locked establish/switch
-     * body). [error] null = clean disconnect, "" = keep the ERROR state
-     * already set by the failing step, anything else = that ERROR.
-     * A stale generation does nothing: the superseding operation owns
-     * state, foreground and teardown.
-     */
     private suspend fun stopVpnLocked(gen: Int, error: String? = null) {
         if (!generation.isCurrent(gen)) return
         speedTestJob?.cancel()
@@ -810,8 +750,6 @@ class SubScannerVpnService : VpnService() {
         connectingNode = null
         consecutiveHealthFails = 0
         powerOffFirefoxIfNeeded()
-        // A newer start may have been submitted while power-off was
-        // awaited; it owns the UI state and foreground from here.
         if (!generation.isCurrent(gen)) return
         when {
             error == null -> {
@@ -819,7 +757,7 @@ class SubScannerVpnService : VpnService() {
                 VpnManager.logVpn("VPN disconnected", LogLevel.INFO)
             }
             error.isNotEmpty() -> VpnManager.resetDisconnected(error)
-            else -> Unit // keep the ERROR already set
+            else -> Unit
         }
         stopForeground(STOP_FOREGROUND_REMOVE)
         requestTileRefresh()
@@ -846,9 +784,6 @@ class SubScannerVpnService : VpnService() {
     override fun onDestroy() {
         generation.invalidate()
         if (firefoxPoweredOn) {
-            // The service scope is about to be cancelled; power off on
-            // the Firefox manager's own non-cancellable scope instead
-            // of dropping it.
             firefoxPoweredOn = false
             app.subscanner.android.firefox.FirefoxCoreManager.powerOffInBackground()
         }
@@ -892,12 +827,17 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
-    private fun updateNotification(node: VerifiedNode, pingMs: Int, rxBps: Long, txBps: Long, connecting: Boolean = false) {
+    private fun updateNotification(node: VerifiedNode?, pingMs: Int, rxBps: Long, txBps: Long, connecting: Boolean = false) {
         val nm = getSystemService(NotificationManager::class.java)
         nm.notify(NOTIF_ID, buildNotification(node, pingMs, rxBps, txBps, connecting))
     }
 
-    private fun buildNotification(node: VerifiedNode, pingMs: Int, rxBps: Long, txBps: Long, connecting: Boolean = false): Notification {
+    private fun buildNotification(node: VerifiedNode?, pingMs: Int, rxBps: Long, txBps: Long, connecting: Boolean = false): Notification {
+        val isFa = ScanManager.state.value.settings.language == AppLanguage.FA
+        val nextLabel = if (isFa) "نود بعدی" else "Next"
+        val disconnectLabel = if (isFa) "قطع اتصال" else "Disconnect"
+        val connectingLabel = if (isFa) "در حال اتصال…" else "Connecting…"
+
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -916,20 +856,31 @@ class SubScannerVpnService : VpnService() {
             Intent(this, SubScannerVpnService::class.java).apply { action = ACTION_STOP },
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val label = SubParser.extractRemark(node.rawConfig).ifBlank { node.exitIp }.take(28)
-        val title = "${node.countryCode} · $label" + if (pingMs > 0) " (${pingMs}ms)" else ""
-        val speedText = if (connecting) "Connecting…" else "↓ ${formatRate(rxBps)}  ↑ ${formatRate(txBps)}"
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
+        val title = if (node != null) {
+            val label = SubParser.extractRemark(node.rawConfig).ifBlank { node.exitIp }.take(28)
+            "${node.countryCode} · $label" + if (pingMs > 0) " (${pingMs}ms)" else ""
+        } else {
+            "ArminNg · $connectingLabel"
+        }
+        val speedText = if (connecting || node == null) {
+            connectingLabel
+        } else {
+            "↓ ${formatRate(rxBps)}  ↑ ${formatRate(txBps)}"
+        }
+
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_stat_scan)
             .setContentTitle(title)
             .setContentText(speedText)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setContentIntent(openIntent)
-            .addAction(0, "Next", switchIntent)
-            .addAction(0, "Disconnect", stopIntent)
-            .build()
+        if (node != null && node.details.protocol != "firefox") {
+            builder.addAction(0, nextLabel, switchIntent)
+        }
+        builder.addAction(0, disconnectLabel, stopIntent)
+        return builder.build()
     }
 
     private fun formatRate(bytesPerSec: Long): String = when {

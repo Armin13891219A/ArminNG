@@ -100,12 +100,13 @@ class XrayEngine {
                 }
                 emptyList()
             } else {
-                val portReady = waitForPort(activeEntries.first().first, maxWaitMs = 2000L, isCancelled = isCancelled)
-                // A listening SOCKS port is not proof the core survived
-                // startup: it can die right after binding (bad outbound,
-                // geo data) and every probe then fails opaquely. Require
-                // the core to still report running before probing.
-                val ready = portReady && runCatching { controller.isRunning }.getOrDefault(false)
+                // Verify ALL batch SOCKS ports are open (prevents ECONNREFUSED on large batches)
+                val portsReady = waitForAllPorts(
+                    ports = activeEntries.map { it.first },
+                    maxWaitMs = 2600L,
+                    isCancelled = isCancelled,
+                )
+                val ready = portsReady && runCatching { controller.isRunning }.getOrDefault(false)
                 if (!ready || isCancelled()) {
                     startFailed = !isCancelled()
                     if (startFailed && activeEntries.size == 1 && onDiagnostic != null) {
@@ -130,14 +131,6 @@ class XrayEngine {
                                         onError = { err -> firstProbeErr.compareAndSet(null, err) },
                                     )
                                     if (geo != null) {
-                                        // TCP delay type: exit IP/country are
-                                        // still verified through the tunnel
-                                        // above; only the reported delay is
-                                        // the direct TCP connect time to the
-                                        // node. Hysteria2 is UDP, so it keeps
-                                        // the HTTPS delay, and a failed TCP
-                                        // connect never un-verifies a node
-                                        // whose tunnel just worked.
                                         val tcpMs = if (delayType == DelayTestType.TCP &&
                                             node.details.protocol != "hysteria2"
                                         ) {
@@ -185,10 +178,6 @@ class XrayEngine {
                     activeController = null
                 }
             }
-            // NonCancellable: when the batch job is cancelled, a plain
-            // withContext here throws immediately and the core keeps
-            // running orphaned, holding its SOCKS ports and the TUN-less
-            // outbound sockets. Stopping must always run to completion.
             withContext(NonCancellable + Dispatchers.IO) {
                 runCatching {
                     if (controller.isRunning) controller.stopLoop()
@@ -206,11 +195,6 @@ class XrayEngine {
         return result
     }
 
-    /**
-     * Direct TCP handshake time (SYN -> SYN/ACK) to the node, DNS included
-     * in the measurement start only after resolution so the number stays a
-     * connect time. Rounded to nearest ms; null on any failure.
-     */
     private fun tcpConnectMs(host: String, port: Int, timeoutMs: Int): Int? {
         val cleanHost = host.trim().trim('[', ']')
         if (cleanHost.isEmpty() || port !in 1..65535) return null
@@ -249,6 +233,18 @@ class XrayEngine {
             sockets.forEach { runCatching { it.close() } }
         }
     }
+
+    private suspend fun waitForAllPorts(ports: List<Int>, maxWaitMs: Long, isCancelled: () -> Boolean): Boolean =
+        coroutineScope {
+            if (ports.isEmpty()) return@coroutineScope false
+            if (!waitForPort(ports.first(), maxWaitMs, isCancelled)) return@coroutineScope false
+            if (ports.size == 1) return@coroutineScope true
+            ports.drop(1).map { port ->
+                async(Dispatchers.IO) {
+                    waitForPort(port, maxWaitMs = 900L, isCancelled = isCancelled)
+                }
+            }.awaitAll().all { it }
+        }
 
     private suspend fun waitForPort(port: Int, maxWaitMs: Long, isCancelled: () -> Boolean): Boolean =
         withContext(Dispatchers.IO) {

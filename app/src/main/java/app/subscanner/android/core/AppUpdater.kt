@@ -8,19 +8,20 @@ import android.provider.Settings
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -125,10 +126,6 @@ object AppUpdater {
 
     const val GITHUB_REPO = "ArminDevA/ArminNG"
     const val RELEASES_URL = "https://github.com/$GITHUB_REPO/releases"
-    // List endpoint, NOT /releases/latest: the repo also ships Windows
-    // releases (windows-vX.Y.Z) that can hold the Latest slot, which
-    // would hide the Android release from the updater. The newest
-    // Android vX.Y.Z tag is selected from this list instead.
     const val RELEASES_API_URL = "https://api.github.com/repos/$GITHUB_REPO/releases?per_page=20"
     const val MANIFEST_ASSET_NAME = "version-release.json"
 
@@ -144,10 +141,6 @@ object AppUpdater {
         "objects.githubusercontent.com",
         "release-assets.githubusercontent.com",
     )
-    // Google Drive mirror hosts. drive.google.com/docs.google.com serve the
-    // uc?export=download entry point; drive.usercontent.google.com is where
-    // Drive redirects the actual file bytes. Redirects are still followed
-    // manually and every hop must stay on this allowlist.
     private val DRIVE_HOSTS = setOf(
         "drive.google.com",
         "docs.google.com",
@@ -155,11 +148,6 @@ object AppUpdater {
     )
     private val ALLOWED_HOSTS = GITHUB_HOSTS + DRIVE_HOSTS
 
-    // Stable Drive file IDs: each release replaces these files in place, so
-    // the IDs (and therefore the download URLs) never change. They are the
-    // bootstrap fallback when GitHub is slow/unreachable before any signed
-    // manifest could be fetched; the manifest/APK fetched through them is
-    // verified exactly like the GitHub copy (Ed25519 + SHA-256 + signer pin).
     const val DRIVE_MANIFEST_FILE_ID = "1joVLi0C-MUgOwnTnwIgEp05veSDD1D_Q"
     val DRIVE_APK_FILE_IDS = mapOf(
         "arm64-v8a" to "1RNGcxCAurIqF21AU9e1WURzBcwoVpTeP",
@@ -170,9 +158,7 @@ object AppUpdater {
         "armeabi-v7a" to "1x9_figSBsSuTevRxHvqT1Mi23fmPhd_d",
     )
 
-    /** GitHub gets this head start before the Drive manifest check starts. */
     const val MANIFEST_GITHUB_HEAD_START_MS = 4_000L
-    /** A monitored download slower than this over the window is abandoned. */
     const val DOWNLOAD_MIN_BYTES_PER_SEC = 50L * 1024L
     const val DOWNLOAD_SLOW_WINDOW_MS = 8_000L
     const val DOWNLOAD_STALL_MS = 10_000L
@@ -182,9 +168,6 @@ object AppUpdater {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    // Redirects are followed manually (executeFollowingRedirects) so every
-    // hop can be checked against ALLOWED_HOSTS; OkHttp's automatic following
-    // would happily leave the allowlist (and downgrade https -> http).
     private val manifestClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
@@ -236,48 +219,26 @@ object AppUpdater {
 
     val DRIVE_MANIFEST_URL: String get() = driveDownloadUrl(DRIVE_MANIFEST_FILE_ID)
 
-    /**
-     * Drive mirror URL for an APK: the signed manifest's driveUrl wins; the
-     * embedded stable file ID is the bootstrap fallback for manifests that
-     * predate driveUrl. Null when neither exists (unknown ABI).
-     */
     fun driveFallbackUrlForApk(abi: String, artifact: ApkArtifact): String? =
         artifact.driveUrl?.takeIf { isDriveUpdateUrl(it) }
             ?: DRIVE_APK_FILE_IDS[abi]?.let { driveDownloadUrl(it) }
 
-    /** Same as [driveFallbackUrlForApk], for a delta artifact. */
     fun driveFallbackUrlForDelta(abi: String, delta: DeltaArtifact): String? =
         delta.driveUrl?.takeIf { isDriveUpdateUrl(it) }
             ?: DRIVE_DELTA_FILE_IDS[abi]?.let { driveDownloadUrl(it) }
 
-    /**
-     * Pure race policy: start the Drive manifest check when GitHub failed
-     * outright, or when it still has not finished after the head start.
-     */
     fun shouldStartDriveFallback(
         githubElapsedMs: Long,
         githubFinished: Boolean,
         githubFailed: Boolean,
     ): Boolean = githubFailed || (!githubFinished && githubElapsedMs >= MANIFEST_GITHUB_HEAD_START_MS)
 
-    /**
-     * Pure race policy: a Drive manifest that is newer than the installed
-     * version is accepted immediately (it is Ed25519-verified). A Drive
-     * manifest that is NOT newer might just be a stale mirror while GitHub
-     * already published something newer, so it is only accepted once the
-     * GitHub check has finished (failed) too.
-     */
     fun shouldAcceptDriveManifest(
         driveVersionCode: Int,
         currentVersionCode: Int,
         githubFinished: Boolean,
     ): Boolean = githubFinished || driveVersionCode > currentVersionCode
 
-    /**
-     * Download order: the source that served the manifest goes first (if
-     * GitHub was too slow for the manifest it is probably too slow for the
-     * APK too), the other mirror is the fallback. Duplicates/nulls dropped.
-     */
     fun orderedDownloadUrls(
         githubUrl: String?,
         driveUrl: String?,
@@ -295,12 +256,6 @@ object AppUpdater {
         return ordered.distinctBy { it.second }
     }
 
-    /**
-     * After GitHub was abandoned for slowness and the Drive mirror then
-     * failed (e.g. stale mirror -> SHA-256 mismatch during the publish
-     * window), one final unmonitored GitHub attempt is worthwhile. Never
-     * loop: at most one such retry, and only in that exact situation.
-     */
     fun shouldRetryGitHubAfterDriveFailure(
         firstSource: UpdateSource,
         firstAbortedForSlowness: Boolean,
@@ -309,14 +264,6 @@ object AppUpdater {
     ): Boolean = firstSource == UpdateSource.GITHUB && firstAbortedForSlowness &&
         driveFailed && !alreadyRetried
 
-    /**
-     * Pure throughput/stall monitor for one download attempt. Feed it byte
-     * counts; [shouldAbort] is true when no byte arrived for
-     * [DOWNLOAD_STALL_MS], or the average rate over the last
-     * [DOWNLOAD_SLOW_WINDOW_MS] stayed below [DOWNLOAD_MIN_BYTES_PER_SEC].
-     * Never aborts in the last 5% of a known-size download (restarting
-     * would waste more than finishing slowly).
-     */
     class DownloadSpeedMonitor(
         private val startMs: Long,
         private val minBytesPerSec: Long = DOWNLOAD_MIN_BYTES_PER_SEC,
@@ -334,7 +281,6 @@ object AppUpdater {
                 lastByteMs = nowMs
             }
             samples.addLast(nowMs to bytesRead)
-            // Keep the newest sample at or before the window start, drop older.
             while (samples.size > 2 && samples[1].first <= nowMs - slowWindowMs) {
                 samples.removeFirst()
             }
@@ -349,14 +295,6 @@ object AppUpdater {
         }
     }
 
-
-    /**
-     * Structural/security validation of a parsed manifest. Returns null when
-     * valid, else a rejection reason. Enforces 64-hex SHA-256 values and,
-     * when [requirePinnedSigner] (release builds), that the manifest signer
-     * is exactly the pinned release certificate. [allowEmptyApkSha] exists
-     * only for the debug-only unsigned fallback manifest, which has no hashes.
-     */
     fun validateManifest(
         manifest: UpdateManifest,
         requirePinnedSigner: Boolean,
@@ -400,18 +338,9 @@ object AppUpdater {
         return null
     }
 
-    /**
-     * Tag binding: the GitHub release tag must be exactly "v" + the signed
-     * manifest's versionName, so a manifest signed for one release cannot be
-     * replayed under another release's tag/assets.
-     */
     fun isTagBoundToManifest(tagName: String, manifest: UpdateManifest): Boolean =
         tagName.trim() == "v" + manifest.versionName.trim()
 
-    /**
-     * Verifies an Ed25519-signed manifest envelope (`format = "subscanner-signed-manifest"`,
-     * `payloadB64`, `signatureEd25519`) against [pubKeyHex] before parsing the manifest.
-     */
     fun parseAndVerifySignedManifest(
         envelopeJsonText: String,
         pubKeyHex: String = MANIFEST_ED25519_PUBKEY_HEX,
@@ -427,8 +356,6 @@ object AppUpdater {
                 return null
             }
             val parsed = parseManifest(String(payloadBytes, Charsets.UTF_8)) ?: return null
-            // A valid signature over a malformed/wrong-signer manifest is
-            // still a rejection: 64-hex hashes + pinned signer required.
             if (validateManifest(parsed, requirePinnedSigner = true) != null) return null
             parsed
         }.getOrNull()
@@ -454,8 +381,6 @@ object AppUpdater {
                 val sha256 = item.optString("sha256", "").trim().lowercase()
                 val sizeBytes = item.optLong("sizeBytes", 0L).coerceAtLeast(0L)
                 val resolvedUrl = url.takeIf { isAllowedUpdateUrl(it) } ?: continue
-                // Optional signed Drive mirror; a non-Drive value is dropped
-                // (never trusted as a fallback), the GitHub URL still works.
                 val driveUrl = item.optString("driveUrl", "").trim()
                     .takeIf { isDriveUpdateUrl(it) }
 
@@ -519,15 +444,9 @@ object AppUpdater {
         for (abi in supportedAbis) {
             manifest.apks[abi]?.let { return abi to it }
         }
-        // No ABI match: never offer another ABI's APK (it cannot install/run
-        // correctly); the caller reports "no compatible APK".
         return null
     }
 
-    /**
-     * Selects a delta ONLY when base versionCode, base APK SHA-256, AND signer fingerprint all match.
-     * Prevents cross-key deltas (e.g. debug -> release migration must use full install + backup restore).
-     */
     fun selectMatchingDelta(
         artifact: ApkArtifact,
         installedVersionCode: Int,
@@ -536,10 +455,6 @@ object AppUpdater {
         manifestSignerSha256: String = "",
     ): DeltaArtifact? {
         if (installedBaseSha256.isNullOrBlank()) return null
-        // Fail closed on signer identity: a delta is only usable when the
-        // installed signer, the manifest signer, and the delta's declared
-        // base signer are all present and identical. Blank anywhere means
-        // "unknown signer" -> full APK, never a delta.
         if (installedSignerSha256.isNullOrBlank() || manifestSignerSha256.isBlank()) return null
         if (!installedSignerSha256.equals(manifestSignerSha256, ignoreCase = true)) {
             return null
@@ -554,8 +469,6 @@ object AppUpdater {
         }
     }
 
-
-    /** Compares dotted version names ("1.1.9" > "1.1.8"); non-numeric suffixes ignored. */
     fun compareVersionNames(a: String, b: String): Int {
         fun parts(v: String) = v.trim().removePrefix("v").removePrefix("V")
             .split('.').map { it.takeWhile { c -> c.isDigit() }.toIntOrNull() ?: 0 }
@@ -576,21 +489,9 @@ object AppUpdater {
         val fallbackManifest: UpdateManifest?,
     )
 
-    /**
-     * Parses one GitHub release object. Finds the signed manifest asset;
-     * also builds a fallback manifest (versionCode = -1, full APK only, signer pin
-     * still hard-checked before install) from APK assets when no manifest is attached.
-     */
     fun parseGitHubRelease(jsonText: String): GitHubRelease? =
         runCatching { parseGitHubReleaseObject(JSONObject(jsonText)) }.getOrNull()
 
-    /**
-     * Parses the releases LIST and returns the newest Android release:
-     * only plain vX.Y.Z tags count (windows-vX.Y.Z and any other prefixed
-     * tags are ignored), drafts and prereleases are skipped, and the
-     * highest version wins regardless of list order or which release
-     * GitHub currently marks as Latest.
-     */
     fun parseLatestAndroidRelease(jsonText: String): GitHubRelease? {
         return runCatching {
             val arr = JSONArray(jsonText)
@@ -666,8 +567,6 @@ object AppUpdater {
         ) : ManifestFetchResult()
     }
 
-    /** Returns body text, or null + a concrete error (HTTP status surfaced,
-     * never a generic "timeout" for an HTTP failure). */
     private suspend fun fetchUpdateText(
         url: String,
         maxBytes: Int,
@@ -696,11 +595,6 @@ object AppUpdater {
         }
     }
 
-    /** GitHub pipeline: releases list -> newest Android vX.Y.Z release
-     * -> signed manifest asset -> verify.
-     * Fail-closed exactly as before: a manifest asset that fails to fetch or
-     * verify, or no manifest asset at all in release, is a Failure (the
-     * caller may then try the Drive mirror of the same signed manifest). */
     private suspend fun fetchGitHubManifest(
         currentVersionName: String,
         isDebug: Boolean,
@@ -716,8 +610,6 @@ object AppUpdater {
         val release = parseLatestAndroidRelease(releaseJson)
             ?: return ManifestFetchResult.Failure("Invalid GitHub release data", UpdateSource.GITHUB)
         if (release.manifestAssetUrl != null) {
-            // A manifest asset exists: fetch/verify failure is a hard error
-            // for this source. Never fall back to the unsigned APK list.
             val (bodyText, fetchError) =
                 fetchUpdateText(release.manifestAssetUrl, MAX_MANIFEST_BYTES, currentVersionName)
             if (bodyText == null) {
@@ -729,8 +621,6 @@ object AppUpdater {
             val manifest = if (!isDebug) {
                 parseAndVerifySignedManifest(bodyText)
             } else {
-                // Debug builds may use an unsigned manifest asset for local
-                // testing, but still never the asset fallback.
                 parseAndVerifySignedManifest(bodyText) ?: parseManifest(bodyText)
             } ?: return ManifestFetchResult.Failure(
                 "Manifest signature verification failed (Ed25519)",
@@ -739,7 +629,6 @@ object AppUpdater {
             return ManifestFetchResult.Success(manifest, UpdateSource.GITHUB, tagName = release.tagName)
         }
         if (!isDebug) {
-            // No signed manifest at all: fail closed in release.
             return ManifestFetchResult.Failure(
                 "Latest Android release has no signed update manifest; refusing unsigned update",
                 UpdateSource.GITHUB,
@@ -756,9 +645,6 @@ object AppUpdater {
         )
     }
 
-    /** Drive mirror pipeline: the same signed manifest file, replaced in
-     * place at a stable file ID. Ed25519 verification is identical; there
-     * is no release tag to bind to on this transport. */
     private suspend fun fetchDriveManifest(
         currentVersionName: String,
         isDebug: Boolean,
@@ -795,17 +681,12 @@ object AppUpdater {
         activeJob = scope.launch {
             try {
                 val isDebug = app.subscanner.android.BuildConfig.DEBUG
-                // Race: GitHub is primary and gets a head start. The Drive
-                // mirror check starts only if GitHub failed outright or is
-                // still unfinished after MANIFEST_GITHUB_HEAD_START_MS, so a
-                // fast GitHub behaves exactly as before (no Drive traffic).
                 val accepted: ManifestFetchResult.Success? = coroutineScope {
                     val github = async { fetchGitHubManifest(currentVersionName, isDebug) }
                     val headStart = withTimeoutOrNull(MANIFEST_GITHUB_HEAD_START_MS) { github.await() }
                     if (headStart is ManifestFetchResult.Success) {
                         return@coroutineScope headStart
                     }
-                    // GitHub failed fast or is slow: bring in the mirror.
                     _state.value = UpdateUiState.Checking(UpdateSource.DRIVE)
                     val drive = async { fetchDriveManifest(currentVersionName, isDebug) }
                     var githubResult: ManifestFetchResult? = headStart
@@ -833,11 +714,8 @@ object AppUpdater {
                                     githubFinished = githubResult != null,
                                 )
                             if (accept) winner = result
-                            // A not-newer Drive manifest while GitHub is still
-                            // pending may be a stale mirror: keep waiting.
                         }
                     }
-                    // Cancel whichever source lost / is still running.
                     github.cancel()
                     drive.cancel()
                     winner
@@ -853,11 +731,8 @@ object AppUpdater {
                             null
                         }
                 }
-                if (accepted == null) return@launch // Failed state already set
+                if (accepted == null) return@launch
                 val manifest = accepted.manifest
-                // Tag binding only applies to the GitHub transport, where a
-                // release tag exists; the Drive copy is bound by its Ed25519
-                // signature + pinned signer instead.
                 if (accepted.tagName != null && !isTagBoundToManifest(accepted.tagName, manifest)) {
                     _state.value = UpdateUiState.Failed(
                         "Release tag ${accepted.tagName} does not match signed manifest version ${manifest.versionName}",
@@ -928,6 +803,7 @@ object AppUpdater {
                     current.manifest,
                     current.abi,
                     current.artifact,
+                    source = current.source,
                 )
             }
             return
@@ -961,7 +837,7 @@ object AppUpdater {
             val updatesDir = File(appCtx.filesDir, "updates").apply { mkdirs() }
             updatesDir.listFiles()?.forEach { runCatching { it.delete() } }
             val safeVer = manifest.versionName.replace(Regex("[^A-Za-z0-9._-]"), "_")
-            val finalFile = File(updatesDir, "SubScanner-v$safeVer.apk")
+            val finalFile = File(updatesDir, "ArminNg-v$safeVer.apk")
             val partFile = File(updatesDir, "pending.part")
             val installedCode = runCatching {
                 val pInfo = appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
@@ -972,7 +848,6 @@ object AppUpdater {
             }.getOrDefault(app.subscanner.android.BuildConfig.VERSION_CODE.toLong())
 
             try {
-                // Attempt tiny delta patch first when available and signer matches; fall back to full APK on patch mismatch.
                 var builtFromDelta = false
                 var deliveredSource = preferredSource
                 if (delta != null) {
@@ -1053,7 +928,6 @@ object AppUpdater {
                     val verifyErr = verifyApkArchive(appCtx, partFile, manifest.versionCode, installedCode)
                     if (verifyErr != null) {
                         partFile.delete()
-                        // Hard stop — never allow launching installer on signer/version mismatch!
                         _state.value = UpdateUiState.Failed(verifyErr)
                         return@launch
                     }
@@ -1063,7 +937,8 @@ object AppUpdater {
                     }
                 }
 
-                val launch = launchInstaller(appCtx, finalFile)
+                // Launch installer on Main thread; keep ReadyToInstall even if background launch is restricted
+                val launch = withContext(Dispatchers.Main) { launchInstaller(appCtx, finalFile) }
                 _state.value = when (launch) {
                     InstallLaunchResult.Launched -> UpdateUiState.ReadyToInstall(
                         manifest, abi, artifact, finalFile,
@@ -1073,8 +948,9 @@ object AppUpdater {
                         manifest, abi, artifact, finalFile,
                         needsUnknownSources = true, source = deliveredSource,
                     )
-                    is InstallLaunchResult.Error -> UpdateUiState.Failed(
-                        launch.message, manifest, abi, artifact, delta, deliveredSource,
+                    is InstallLaunchResult.Error -> UpdateUiState.ReadyToInstall(
+                        manifest, abi, artifact, finalFile,
+                        needsUnknownSources = false, source = deliveredSource,
                     )
                 }
             } catch (_: CancellationException) {
@@ -1096,23 +972,10 @@ object AppUpdater {
         data class Failed(
             val message: String,
             val abortedForSlowness: Boolean = false,
-            /** Fatal failures (size cap) are identical on every mirror. */
             val fatal: Boolean = false,
         ) : DownloadAttemptOutcome()
     }
 
-    /**
-     * Downloads [githubUrl] (primary) with the Drive mirror [driveUrl] as
-     * automatic fallback, or Drive first when the manifest itself came from
-     * Drive ([preferredSource]). The first attempt is speed-monitored when a
-     * fallback exists: sustained <50 KB/s over 8s or a 10s stall aborts it
-     * and restarts from the other mirror (no resume; SHA-256 is verified on
-     * whichever copy completes, so a stale mirror can never install). If
-     * GitHub was abandoned for slowness and Drive then fails, one final
-     * unmonitored GitHub attempt runs. Returns the source that delivered a
-     * verified file, or null (Failed state set unless [isDelta], whose
-     * failure silently falls back to the full APK).
-     */
     private suspend fun downloadFileWithProgress(
         githubUrl: String?,
         driveUrl: String?,
@@ -1161,8 +1024,6 @@ object AppUpdater {
                 }
             }
         }
-        // GitHub abandoned for slowness + Drive mirror failed (stale mirror
-        // during the publish window?): one last unmonitored GitHub attempt.
         if (attempts.size > 1 && lastFailure?.fatal != true &&
             shouldRetryGitHubAfterDriveFailure(
                 firstSource = attempts[0].first,
@@ -1200,10 +1061,6 @@ object AppUpdater {
         return null
     }
 
-    /** One download attempt from one mirror. When [monitored], a watchdog
-     * cancels the OkHttp call if throughput/stall limits are breached —
-     * including before headers arrive, since the monitor starts at attempt
-     * start and the watchdog holds the in-flight call. */
     private suspend fun downloadAttempt(
         url: String,
         source: UpdateSource,
@@ -1248,7 +1105,7 @@ object AppUpdater {
                 try {
                     val (resp, fetchError) = executeFollowingRedirects(
                         downloadClient,
-                        Request.Builder().url(url).header("User-Agent", "SubScannerAndroid").build(),
+                        Request.Builder().url(url).header("User-Agent", "ArminNg").build(),
                         onCallStarted = { activeCall.set(it) },
                     )
                     if (resp == null) {
@@ -1344,11 +1201,6 @@ object AppUpdater {
         }
     }
 
-    /**
-     * Returns null when valid, or a non-null rejection reason (hard stop before installer).
-     * Enforces: matching packageName, versionCode STRICTLY greater than installed, AND
-     * pinned release signing certificate SHA-256 match on release builds.
-     */
     private fun verifyApkArchive(
         appCtx: Context,
         apkFile: File,
@@ -1414,7 +1266,6 @@ object AppUpdater {
         }
     }
 
-    /** Reads at most [maxBytes]; returns null if the body is larger (no silent truncation). */
     private fun readLimitedString(resp: Response, maxBytes: Int): String? {
         val stream = resp.body?.byteStream() ?: return ""
         val buf = ByteArray(8192)
@@ -1430,13 +1281,6 @@ object AppUpdater {
         return out.toString(Charsets.UTF_8.name())
     }
 
-    /**
-     * Executes [initialRequest] following redirects manually: at most
-     * [MAX_REDIRECT_HOPS] hops, and every hop target must stay https on an
-     * allowlisted host. Returns the final response, or null + a concrete
-     * error message (network failure, blocked redirect, too many hops).
-     * The caller owns/closes a non-null response.
-     */
     private suspend fun executeFollowingRedirects(
         client: OkHttpClient,
         initialRequest: Request,

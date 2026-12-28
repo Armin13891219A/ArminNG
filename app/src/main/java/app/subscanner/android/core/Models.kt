@@ -59,12 +59,15 @@ data class NodeDetails(
     val serviceName: String = "",
     val pcs: String = "",
     val vcn: String = "",
+    val obfs: String = "",
+    val obfsPassword: String = "",
+    val portHopping: String = "",
 ) {
     /**
      * Identity of the *behavior* of this node: every field that changes how
      * the tunnel is built. Two configs differing only in e.g. ss method,
-     * flow, Host header, gRPC serviceName, reality sid/spx or alpn are
-     * different nodes and must not deduplicate into one. Display-only data
+     * flow, Host header, gRPC serviceName, reality sid/spx, alpn, or hy2 obfs
+     * are different nodes and must not deduplicate into one. Display-only data
      * (remark) is not part of [NodeDetails], so it never splits a key.
      */
     fun dedupKey(): String {
@@ -95,6 +98,9 @@ data class NodeDetails(
             serviceName,
             pcs,
             vcn,
+            obfs.lowercase(),
+            obfsPassword,
+            portHopping,
         ).joinToString("|")
     }
 }
@@ -139,11 +145,11 @@ enum class RoutingMode {
     BYPASS_IRAN,
 }
 
-enum class DnsPreset(val label: String, val dohUrl: String, val ip: String) {
-    CLOUDFLARE("1.1.1.1", "https://1.1.1.1/dns-query", "1.1.1.1"),
-    GOOGLE("8.8.8.8", "https://8.8.8.8/dns-query", "8.8.8.8"),
-    QUAD9("9.9.9.9", "https://9.9.9.9/dns-query", "9.9.9.9"),
-    ADGUARD("AdGuard", "https://94.140.14.14/dns-query", "94.140.14.14"),
+enum class DnsPreset(val label: String, val dohUrl: String, val ip: String, val ipv6: String) {
+    CLOUDFLARE("1.1.1.1", "https://1.1.1.1/dns-query", "1.1.1.1", "2606:4700:4700::1111"),
+    GOOGLE("8.8.8.8", "https://8.8.8.8/dns-query", "8.8.8.8", "2001:4860:4860::8888"),
+    QUAD9("9.9.9.9", "https://9.9.9.9/dns-query", "9.9.9.9", "2620:fe::fe"),
+    ADGUARD("AdGuard", "https://94.140.14.14/dns-query", "94.140.14.14", "2a10:50c0::ad1:ff"),
 }
 
 enum class SplitTunnelMode {
@@ -182,7 +188,7 @@ data class ScanSettings(
     val concurrency: Int = 100,
     val timeoutSec: Int = 3,
     val autoIntervalMin: Int = 0, // 0 = single run (off)
-    val allowInsecureTls: Boolean = false, // Secure by default
+    val allowInsecureTls: Boolean = false, // Deprecated in Xray v26+; retained for backup compatibility
     val skipPrivateHosts: Boolean = true,
     // 1.2.3: OFF by default — auto-switching changed the exit IP without
     // the user asking; opt-in via Settings «تعویض خودکار کانفیگ».

@@ -3,20 +3,19 @@ package app.subscanner.android.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -40,7 +39,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -52,7 +50,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -93,7 +90,6 @@ import app.subscanner.android.ui.components.PulseIcon
 import app.subscanner.android.ui.components.ReticleIcon
 import app.subscanner.android.ui.components.SignalBars
 import app.subscanner.android.ui.components.TelemetryHorizonGauge
-import app.subscanner.android.ui.components.countryFlagEmoji
 import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
@@ -135,7 +131,6 @@ fun HomeScreen(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val reducedMotion = LocalReducedMotion.current
-    val opticalBg = app.subscanner.android.ui.components.LocalOpticalBgBackdrop.current
     var mode by rememberSaveable { mutableStateOf(HomeMode.VPN) }
 
     val isConnected = vpnState.status == VpnStatus.CONNECTED
@@ -181,7 +176,6 @@ fun HomeScreen(
             .fillMaxSize()
             .background(Color.Transparent),
     ) {
-        // Clean Inspora-style top bar: bare status dot + label, quiet sliding capsule toggle
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -199,8 +193,6 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    // Fixed slot + phase-preserving morph speed: the badge
-                    // width no longer jumps 11dp <-> 7dp on status change.
                     Box(modifier = Modifier.size(11.dp), contentAlignment = Alignment.Center) {
                         if (isConnected || isBusy) {
                             app.subscanner.android.ui.components.MorphingExpressiveBadge(
@@ -259,8 +251,6 @@ fun HomeScreen(
                     onToggleVpn = onToggleVpn,
                     onRetestPing = onRetestPing,
                     onNextNode = onNextNode,
-                    onAutoBest = onAutoBest,
-                    onCancelAutoBest = onCancelAutoBest,
                     onSpeedTest = onSpeedTest,
                     onCopyExitIp = onCopyExitIp,
                     onOpenCountries = onOpenCountries,
@@ -290,8 +280,6 @@ private fun VpnCockpitView(
     onToggleVpn: () -> Unit,
     onRetestPing: () -> Unit,
     onNextNode: () -> Unit,
-    onAutoBest: () -> Unit,
-    onCancelAutoBest: () -> Unit,
     onSpeedTest: () -> Unit,
     onCopyExitIp: (String) -> Unit,
     onOpenCountries: () -> Unit,
@@ -300,20 +288,17 @@ private fun VpnCockpitView(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val reducedMotion = LocalReducedMotion.current
-    val opticalBg = app.subscanner.android.ui.components.LocalOpticalBgBackdrop.current
-
 
     val isFirefox = state.settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isBusy = vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING
     val isError = vpnState.status == VpnStatus.ERROR
     val canConnect = if (isFirefox) {
-        isConnected || isBusy || fxState.hasAccount || true // tapping opens login if no account
+        true // Tapping opens Firefox sign-in if no account is present yet
     } else {
         isConnected || isBusy || state.countries.isNotEmpty() || state.pinnedNodes.isNotEmpty()
     }
 
-    // Sub/txt configs compete here too, merged by country like the rest.
     val fastestScanned = remember(state) {
         state.mergedCountries().flatMap { it.items }.minByOrNull { it.rankMs }
     }
@@ -351,7 +336,7 @@ private fun VpnCockpitView(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // 1. Clean centered Power Control hero with live AGSL Liquid Glass lens housing
+        // 1. Centered Power Control Hero
         item {
             Column(
                 modifier = Modifier
@@ -481,7 +466,7 @@ private fun VpnCockpitView(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                         textAlign = TextAlign.Center,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
                     if (isBusy) {
@@ -512,7 +497,7 @@ private fun VpnCockpitView(
             }
         }
 
-        // 2. Classic VPN Server Location Selector Card
+        // 2. Server Location Selector Card
         item {
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -563,7 +548,7 @@ private fun VpnCockpitView(
                             previewNode.countryCode.ifBlank { "GL" }
                         } else "GL"
                         app.subscanner.android.ui.components.CountryCodeBadge(
-                            code = if (badgeCode == "FX") "FX" else badgeCode,
+                            code = badgeCode,
                             size = 42.dp,
                             highlighted = isConnected,
                         )
@@ -659,8 +644,7 @@ private fun VpnCockpitView(
             }
         }
 
-
-        // 3. Unified Live Telemetry & Controls Card (live AGSL Liquid Glass!)
+        // 3. Unified Live Telemetry & Controls Card
         item {
             AnimatedVisibility(
                 visible = isConnected || isBusy,
@@ -707,7 +691,11 @@ private fun VpnCockpitView(
                                     vpnState.pingMs > 0 -> "${vpnState.pingMs} ms"
                                     else -> "—"
                                 },
-                                sub = if (vpnState.failoverCount > 0) "FO:${vpnState.failoverCount}" else "XRAY",
+                                sub = when {
+                                    vpnState.failoverCount > 0 -> "FO:${vpnState.failoverCount}"
+                                    isFirefox -> "FX"
+                                    else -> "XRAY"
+                                },
                                 color = when {
                                     vpnState.isTestingPing -> c.signalAmber
                                     vpnState.pingMs in 1..159 -> c.statusGreen
@@ -761,39 +749,37 @@ private fun VpnCockpitView(
                                     )
                                 }
                             }
-                            Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(38.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable(enabled = isConnected, onClick = onNextNode),
-                                shape = RoundedCornerShape(10.dp),
-                                color = c.surfaceElevated,
-                                border = BorderStroke(1.dp, c.hairline),
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
+                            if (!isFirefox) {
+                                Surface(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(enabled = isConnected, onClick = onNextNode),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = c.surfaceElevated,
+                                    border = BorderStroke(1.dp, c.hairline),
                                 ) {
-                                    NextNodeIcon(color = c.statusGreen, size = 14.dp)
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = s.nextNode,
-                                        fontFamily = VazirmatnFontFamily,
-                                        color = c.inkPrimary,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center,
+                                    ) {
+                                        NextNodeIcon(color = c.statusGreen, size = 14.dp)
+                                        Spacer(Modifier.width(6.dp))
+                                        Text(
+                                            text = s.nextNode,
+                                            fontFamily = VazirmatnFontFamily,
+                                            color = c.inkPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                        )
+                                    }
                                 }
                             }
                         }
 
                         // Real through-tunnel speed test, beside ping.
-                        // NOTE: this Row must stay a sibling of the
-                        // retest/next-node Row above, not a child of it —
-                        // nesting it squeezed the speed row and exploded
-                        // the telemetry card height (1.2.0 device bug).
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
@@ -814,7 +800,9 @@ private fun VpnCockpitView(
                                     horizontalArrangement = Arrangement.Center,
                                 ) {
                                     PulseIcon(
-                                        color = if (vpnState.speedPhase == app.subscanner.android.core.SpeedTestPhase.DOWNLOADING || vpnState.speedPhase == app.subscanner.android.core.SpeedTestPhase.UPLOADING) c.signalAmber else c.statusGreen,
+                                        color = if (vpnState.speedPhase == app.subscanner.android.core.SpeedTestPhase.DOWNLOADING ||
+                                            vpnState.speedPhase == app.subscanner.android.core.SpeedTestPhase.UPLOADING
+                                        ) c.signalAmber else c.statusGreen,
                                         size = 14.dp,
                                     )
                                     Spacer(Modifier.width(6.dp))
@@ -868,7 +856,7 @@ private fun VpnCockpitView(
             }
         }
 
-        // 5. Compact Scanner Bridge Row (live AGSL Liquid Glass!)
+        // 4. Compact Scanner Bridge Row
         item {
             val scanPct = (state.progress * 100f).roundToInt().coerceIn(0, 100)
             MachinedCard(
@@ -970,7 +958,6 @@ private fun ScannerCockpitView(
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 4.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Horizon telemetry gauge card
         item {
             MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 22.dp) {
                 Column(modifier = Modifier.padding(18.dp)) {
@@ -1026,7 +1013,6 @@ private fun ScannerCockpitView(
             }
         }
 
-        // Primary CTA + export/share/clear
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 PrimaryPillButton(
@@ -1063,7 +1049,6 @@ private fun ScannerCockpitView(
             }
         }
 
-        // Sleek #1 Fastest region card (crisp emerald rim instead of muddy beige slab)
         if (fastestGroup != null) {
             item {
                 val topNode = fastestGroup.items.firstOrNull()
@@ -1214,11 +1199,6 @@ private fun PowerReticleButton(
     val isBusy = status == VpnStatus.CONNECTING || status == VpnStatus.RECONNECTING
     val isError = status == VpnStatus.ERROR
 
-    // One-shot bursts. They run in the composition scope (not LaunchedEffect)
-    // so a fast status change cannot cancel and freeze them mid-flight, and
-    // nothing ever snapTo()s: a snap is a one-frame cut, which is exactly the
-    // "badly cut GIF" feel. The tap ripple has a single trigger (the tap);
-    // previously CONNECTING restarted it from radius 0 mid-animation.
     val tapBurst = remember { androidx.compose.animation.core.Animatable(1f) }
     val connectedBurst = remember { androidx.compose.animation.core.Animatable(1f) }
     val buttonPunch = remember { androidx.compose.animation.core.Animatable(1f) }
@@ -1280,10 +1260,6 @@ private fun PowerReticleButton(
         label = "vpnPowerScale",
     )
 
-    // Continuous living motion: every animation is ALWAYS composed with a
-    // fixed spec, and status only drives fade envelopes. Previously each
-    // animation existed only in its own status, so entering/leaving a status
-    // restarted phases from 0 and snapped values to 0/1 in one frame.
     val inf = rememberInfiniteTransition(label = "vpnHeroMotion")
     val spinDeg by inf.animateFloat(
         initialValue = 0f,
@@ -1383,7 +1359,6 @@ private fun PowerReticleButton(
         isConnected -> 5200
         else -> 8800
     }
-    // min(), not product: press (0.95) x punch used to compound to ~0.77 in one frame.
     val combinedScale = minOf(pressScale, buttonPunch.value)
 
     Box(
@@ -1403,14 +1378,12 @@ private fun PowerReticleButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        // Layer 1: Expressive vector shockwaves, radar pulses, orbiting micro-dots & 18-spark connect burst
         Canvas(modifier = Modifier.fillMaxSize()) {
             val cx = size.width * 0.5f
             val cy = size.height * 0.5f
             val maxR = size.minDimension * 0.49f
             val baseR = 48.dp.toPx()
 
-            // A) Echoing layered contour polygon when CONNECTED (pure vector depth, zero blur)
             if (connectedAlpha > 0.01f) {
                 val echoPath = app.subscanner.android.ui.components.buildExpressivePolygonPath(
                     cx = cx,
@@ -1439,7 +1412,6 @@ private fun PowerReticleButton(
                     style = Stroke(width = 1.1.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round),
                 )
 
-                // 8 orbiting micro-dots gliding around the connected polygon
                 val dotOrbitR = 93.dp.toPx()
                 for (i in 0 until 8) {
                     val ang = (orbitDeg + i * 45f) * (PI.toFloat() / 180f)
@@ -1454,12 +1426,10 @@ private fun PowerReticleButton(
                 }
             }
 
-            // B) Continuous dual radar pulse polygons + counter-rotating arcs while CONNECTING
             if (busyAlpha > 0.01f) {
                 for (k in 0..1) {
                     val p = (radarPhase + k * 0.5f) % 1f
-                    // Two-sided envelope: waves fade in instead of popping in at full alpha.
-                    val alpha = (kotlin.math.sin(PI.toFloat() * p).let { it * it }) * 0.55f * busyAlpha
+                    val alpha = (sin(PI.toFloat() * p).let { it * it }) * 0.55f * busyAlpha
                     val r = baseR + p * (maxR - baseR)
                     val wavePath = app.subscanner.android.ui.components.buildCookiePath(
                         cx = cx,
@@ -1497,11 +1467,10 @@ private fun PowerReticleButton(
                 )
             }
 
-            // C) One-shot tap shockwave polygon ripple
             val tb = tapBurst.value
             if (tb < 0.999f) {
                 val r1 = baseR + tb * (maxR - baseR)
-                val a1 = ((1f - tb) * (1f - tb)) * 0.85f * kotlin.math.sin(minOf(tb / 0.14f, 1f) * PI.toFloat() / 2f)
+                val a1 = ((1f - tb) * (1f - tb)) * 0.85f * sin(minOf(tb / 0.14f, 1f) * PI.toFloat() / 2f)
                 val tapColor = if (isConnected) c.statusRed else c.accent
                 val ripple = app.subscanner.android.ui.components.buildCookiePath(
                     cx = cx,
@@ -1518,7 +1487,6 @@ private fun PowerReticleButton(
                 )
             }
 
-            // D) Celebratory CONNECTED burst: 3 staggered shockwave rings + 18 crisp radial spark particles!
             val cb = connectedBurst.value
             if (cb < 0.999f) {
                 for (ring in 0..2) {
@@ -1526,7 +1494,7 @@ private fun PowerReticleButton(
                     val local = ((cb - start) / (1f - start)).coerceIn(0f, 1f)
                     if (local > 0f && local < 1f) {
                         val r = baseR + local * (maxR * 1.04f - baseR)
-                        val alpha = ((1f - local) * (1f - local)) * (0.90f - ring * 0.18f) * kotlin.math.sin(minOf(local / 0.16f, 1f) * PI.toFloat() / 2f)
+                        val alpha = ((1f - local) * (1f - local)) * (0.90f - ring * 0.18f) * sin(minOf(local / 0.16f, 1f) * PI.toFloat() / 2f)
                         val ringColor = when (ring) {
                             0 -> c.statusGreen
                             1 -> c.accent
@@ -1548,7 +1516,6 @@ private fun PowerReticleButton(
                     }
                 }
 
-                // 18 radial capsule sparks flying outward with swirl & tapering length
                 val sparkCount = 18
                 for (i in 0 until sparkCount) {
                     val angle = (i.toFloat() / sparkCount) * (2f * PI.toFloat()) + cb * 0.28f
@@ -1556,7 +1523,7 @@ private fun PowerReticleButton(
                     val headR = baseR + 10.dp.toPx() + (cb * (maxR - baseR) * speedMul)
                     val lenPx = (14.dp.toPx() * (1f - abs(cb - 0.35f).coerceIn(0f, 0.65f) / 0.65f)).coerceAtLeast(1.5f)
                     val tailR = (headR - lenPx).coerceAtLeast(baseR * 0.9f)
-                    val sparkAlpha = (((1f - cb) * (1f - cb) * 1.15f) * kotlin.math.sin(minOf(cb / 0.15f, 1f) * PI.toFloat() / 2f)).coerceIn(0f, 1f)
+                    val sparkAlpha = (((1f - cb) * (1f - cb) * 1.15f) * sin(minOf(cb / 0.15f, 1f) * PI.toFloat() / 2f)).coerceIn(0f, 1f)
                     val sparkColor = when (i % 3) {
                         0 -> c.statusGreen
                         1 -> c.accent
@@ -1573,7 +1540,6 @@ private fun PowerReticleButton(
             }
         }
 
-        // Layer 2: Outer breathing morphing Material 3 Expressive rounded polygon
         app.subscanner.android.ui.components.MorphingExpressiveBadge(
             size = 152.dp,
             fillColor = outerPolygonFill,
@@ -1583,9 +1549,6 @@ private fun PowerReticleButton(
             modifier = Modifier.scale(breatheScale * (0.94f + 0.06f * combinedScale)),
         )
 
-        // Layer 3: Inner Material 3 Expressive rounded cookie power button with spring overshoot
-        // Fixed lobe count; depth/rotation interpolate instead of the whole
-        // silhouette swapping in one frame at the exact moment of connection.
         val innerDepth by animateFloatAsState(
             targetValue = if (isConnected) 0.095f else if (isBusy) 0.075f else 0.065f,
             animationSpec = spring(dampingRatio = 0.85f, stiffness = 260f),

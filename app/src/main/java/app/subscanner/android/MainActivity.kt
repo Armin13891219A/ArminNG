@@ -31,30 +31,22 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.subscanner.android.core.AppUpdater
-import app.subscanner.android.core.CountryGroup
 import app.subscanner.android.core.ResultsExporter
 import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.VpnStatus
 import app.subscanner.android.scan.ScanManager
-import app.subscanner.android.vpn.VpnManager
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import app.subscanner.android.ui.ExportHelper
 import app.subscanner.android.ui.components.AppTab
 import app.subscanner.android.ui.components.BottomNavBar
+import app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator
 import app.subscanner.android.ui.screens.ConfigsScreen
 import app.subscanner.android.ui.screens.CountryDetailSheet
 import app.subscanner.android.ui.screens.FirefoxSheet
@@ -68,6 +60,10 @@ import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
 import app.subscanner.android.ui.theme.SubScannerTheme
+import app.subscanner.android.vpn.VpnManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     private val pendingOpenTxtUri = mutableStateOf<Uri?>(null)
@@ -164,25 +160,24 @@ private fun SubScannerRoot(
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
     val fxState by app.subscanner.android.firefox.FirefoxCoreManager.state.collectAsStateWithLifecycle()
 
-    var currentTab by remember { mutableStateOf(AppTab.HOME) }
-    var selectedCountry by remember { mutableStateOf<CountryGroup?>(null) }
+    var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var selectedCountryCode by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingSaveContent by remember { mutableStateOf<String?>(null) }
-    var splitTunnelOpen by remember { mutableStateOf(false) }
-    var firefoxSheetOpen by remember { mutableStateOf(false) }
-    var firefoxSheetTab by remember { mutableStateOf(FirefoxSheetTab.ACCOUNTS) }
+    var splitTunnelOpen by rememberSaveable { mutableStateOf(false) }
+    var firefoxSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var firefoxSheetTab by rememberSaveable { mutableStateOf(FirefoxSheetTab.ACCOUNTS) }
     var pendingVpnNode by remember { mutableStateOf<VerifiedNode?>(null) }
     var pendingAutoBest by remember { mutableStateOf(false) }
-    var backupDialogMode by remember { mutableStateOf<String?>(null) } // "export" or "import"
+    var backupDialogMode by rememberSaveable { mutableStateOf<String?>(null) } // "export" or "import"
     var backupPassphrase by remember { mutableStateOf("") }
     var backupPassphraseConfirm by remember { mutableStateOf("") }
     var backupBusy by remember { mutableStateOf(false) }
-    // Drive-by VIEW/SEND imports wait here for explicit user confirmation.
     var pendingImportUri by remember { mutableStateOf<Uri?>(null) }
     var pendingImportText by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     var backupEnvelopeToImport by remember { mutableStateOf<String?>(null) }
     var backupErrorText by remember { mutableStateOf("") }
-    var qrScanOpen by remember { mutableStateOf(false) }
+    var qrScanOpen by rememberSaveable { mutableStateOf(false) }
     val signerFingerprintHex = remember(context) {
         app.subscanner.android.core.SignerInfo.getInstalledSignerSha256(context)
     }
@@ -241,7 +236,6 @@ private fun SubScannerRoot(
                 notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        // Auto-start background Xray scan (keeping cached results visible) and ping Firefox servers simultaneously
         ScanManager.autoStartOnLaunch(context)
         launch {
             app.subscanner.android.firefox.FirefoxCoreManager.autoPingOnLaunch(context)
@@ -286,9 +280,7 @@ private fun SubScannerRoot(
         }
     }
 
-    // External "Open with -> Sub Scanner" / Share: NEVER auto-import (a
-    // drive-by VIEW/SEND intent could add subscriptions that get fetched).
-    // Park it and ask the user first; manual in-app import is unchanged.
+    // External "Open with -> ArminNg" / Share: wait for explicit user confirmation.
     LaunchedEffect(incomingTxtUri) {
         val uri = incomingTxtUri ?: return@LaunchedEffect
         onConsumeIncomingTxtUri()
@@ -300,14 +292,13 @@ private fun SubScannerRoot(
         pendingImportText = text
     }
 
-    // SAF save-as launcher (never requires WRITE_EXTERNAL_STORAGE!)
+    // SAF save-as launcher
     val saveLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri ->
         val content = pendingSaveContent
         pendingSaveContent = null
         if (uri != null && content != null) {
-            // File write (incl. encrypted backups) off the main thread.
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
@@ -321,8 +312,6 @@ private fun SubScannerRoot(
         }
     }
 
-    // SAF open-document launcher for importing config files (auto-detected:
-    // txt, Base64, JSON, Clash YAML, SIP008, sub-URL lists, …)
     val importTxtLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
@@ -335,8 +324,6 @@ private fun SubScannerRoot(
         ActivityResultContracts.OpenDocument(),
     ) { uri ->
         if (uri != null) {
-            // Read off the main thread with a hard size cap: a backup is a
-            // small JSON envelope; anything over 16MB is not one of ours.
             scope.launch {
                 val maxBytes = 16 * 1024 * 1024
                 val result = withContext(Dispatchers.IO) {
@@ -385,9 +372,9 @@ private fun SubScannerRoot(
         }
     }
 
-    // Keep open bottom sheet synced with live scan results
-    val activeSheetGroup = selectedCountry?.let { opened ->
-        state.mergedCountries().firstOrNull { it.code == opened.code } ?: opened
+    // Keep open bottom sheet synced with live scan results and survive rotation
+    val activeSheetGroup = selectedCountryCode?.let { code ->
+        state.mergedCountries().firstOrNull { it.code == code }
     }
 
     Box(
@@ -402,334 +389,331 @@ private fun SubScannerRoot(
             modifier = Modifier.fillMaxSize(),
             label = "tabFade",
         ) { tab ->
-                    when (tab) {
-                        AppTab.HOME -> HomeScreen(
-                            state = state,
-                            vpnState = vpnState,
-                            fxState = fxState,
-                            onSwitchEngine = { engine ->
-                                ScanManager.updateSettings { it.copy(vpnEngine = engine) }
-                            },
-                            onOpenFirefoxSheet = { tabToOpen ->
-                                firefoxSheetTab = tabToOpen
+            when (tab) {
+                AppTab.HOME -> HomeScreen(
+                    state = state,
+                    vpnState = vpnState,
+                    fxState = fxState,
+                    onSwitchEngine = { engine ->
+                        ScanManager.updateSettings { it.copy(vpnEngine = engine) }
+                    },
+                    onOpenFirefoxSheet = { tabToOpen ->
+                        firefoxSheetTab = tabToOpen
+                        firefoxSheetOpen = true
+                    },
+                    onToggleScan = ::startOrStop,
+                    onToggleVpn = {
+                        val isActive = vpnState.status == VpnStatus.CONNECTED ||
+                            vpnState.status == VpnStatus.CONNECTING ||
+                            vpnState.status == VpnStatus.RECONNECTING
+                        if (isActive) {
+                            VpnManager.stopVpn(context)
+                        } else if (state.settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX) {
+                            if (!fxState.hasAccount) {
+                                firefoxSheetTab = FirefoxSheetTab.ACCOUNTS
                                 firefoxSheetOpen = true
-                            },
-                            onToggleScan = ::startOrStop,
-                            onToggleVpn = {
-                                val isActive = vpnState.status == VpnStatus.CONNECTED ||
-                                    vpnState.status == VpnStatus.CONNECTING ||
-                                    vpnState.status == VpnStatus.RECONNECTING
-                                if (isActive) {
-                                    VpnManager.stopVpn(context)
-                                } else if (state.settings.vpnEngine == app.subscanner.android.core.VpnEngine.FIREFOX) {
-                                    if (!fxState.hasAccount) {
-                                        firefoxSheetTab = FirefoxSheetTab.ACCOUNTS
-                                        firefoxSheetOpen = true
-                                    } else {
-                                        requestConnectVpn(VpnManager.firefoxPlaceholderNode())
-                                    }
-                                } else {
-                                    val best = VpnManager.pickBestCandidate()
-                                    if (best != null) {
-                                        requestConnectVpn(best)
-                                    } else {
-                                        Toast.makeText(context, s.noNodeToConnect, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            onRetestPing = { VpnManager.retestPing(context) },
-                            onAutoBest = {
-                                app.subscanner.android.vpn.AutoBestManager.start(context) {
-                                    val prep = VpnManager.prepareVpnIntent(context)
-                                    if (prep != null) {
-                                        pendingAutoBest = true
-                                        vpnPermLauncher.launch(prep)
-                                    }
-                                }
-                            },
-                            onCancelAutoBest = {
-                                app.subscanner.android.vpn.AutoBestManager.cancel(context)
-                            },
-                            onSpeedTest = {
-                                val phase = vpnState.speedPhase
-                                if (phase == app.subscanner.android.core.SpeedTestPhase.DOWNLOADING ||
-                                    phase == app.subscanner.android.core.SpeedTestPhase.UPLOADING
-                                ) {
-                                    VpnManager.cancelSpeedTest(context)
-                                } else {
-                                    VpnManager.runSpeedTest(context)
-                                }
-                            },
-                            onNextNode = { VpnManager.nextNode(context) },
-                            onReloadVpn = {
-                                VpnManager.reloadVpn(context)
-                                Toast.makeText(context, s.reloadToast, Toast.LENGTH_SHORT).show()
-                            },
-                            onUpdateSettings = ScanManager::updateSettings,
-                            onOpenSplitTunnel = { splitTunnelOpen = true },
-                            onCopyExitIp = { ip ->
-                                if (ip.isNotBlank()) {
-                                    ExportHelper.copyText(context, "exit_ip", ip)
-                                    Toast.makeText(context, s.exitIpCopiedToast, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onExportAll = {
-                                if (state.countries.isNotEmpty()) {
-                                    pendingSaveContent = ExportHelper.formatAll(state.countries)
-                                    saveLauncher.launch("SubScanner_All_Countries.txt")
-                                }
-                            },
-                            onShareAll = {
-                                if (state.countries.isNotEmpty()) {
-                                    ExportHelper.shareTxtFile(
+                            } else {
+                                requestConnectVpn(VpnManager.firefoxPlaceholderNode())
+                            }
+                        } else {
+                            val best = VpnManager.pickBestCandidate()
+                            if (best != null) {
+                                requestConnectVpn(best)
+                            } else {
+                                Toast.makeText(context, s.noNodeToConnect, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onRetestPing = { VpnManager.retestPing(context) },
+                    onAutoBest = {
+                        app.subscanner.android.vpn.AutoBestManager.start(context) {
+                            val prep = VpnManager.prepareVpnIntent(context)
+                            if (prep != null) {
+                                pendingAutoBest = true
+                                vpnPermLauncher.launch(prep)
+                            }
+                        }
+                    },
+                    onCancelAutoBest = {
+                        app.subscanner.android.vpn.AutoBestManager.cancel(context)
+                    },
+                    onSpeedTest = {
+                        val phase = vpnState.speedPhase
+                        if (phase == app.subscanner.android.core.SpeedTestPhase.DOWNLOADING ||
+                            phase == app.subscanner.android.core.SpeedTestPhase.UPLOADING
+                        ) {
+                            VpnManager.cancelSpeedTest(context)
+                        } else {
+                            VpnManager.runSpeedTest(context)
+                        }
+                    },
+                    onNextNode = { VpnManager.nextNode(context) },
+                    onReloadVpn = {
+                        VpnManager.reloadVpn(context)
+                        Toast.makeText(context, s.reloadToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onUpdateSettings = ScanManager::updateSettings,
+                    onOpenSplitTunnel = { splitTunnelOpen = true },
+                    onCopyExitIp = { ip ->
+                        if (ip.isNotBlank()) {
+                            ExportHelper.copyText(context, "exit_ip", ip)
+                            Toast.makeText(context, s.exitIpCopiedToast, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onExportAll = {
+                        if (state.countries.isNotEmpty()) {
+                            pendingSaveContent = ExportHelper.formatAll(state.countries)
+                            saveLauncher.launch("ArminNg_All_Countries.txt")
+                        }
+                    },
+                    onShareAll = {
+                        if (state.countries.isNotEmpty()) {
+                            ExportHelper.shareTxtFile(
+                                context,
+                                "ArminNg_All_Countries.txt",
+                                ExportHelper.formatAll(state.countries),
+                                s.shareAll,
+                            )
+                        }
+                    },
+                    onClearAll = {
+                        ScanManager.clearAll()
+                        Toast.makeText(context, s.clearedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onOpenCountries = { currentTab = AppTab.CONFIGS },
+                    onSelectCountry = { selectedCountryCode = it.code },
+                )
+                AppTab.CONFIGS -> ConfigsScreen(
+                    state = state,
+                    pinnedIds = state.pinnedNodes.map { it.id }.toSet(),
+                    activeNodeKey = vpnState.activeNode?.details?.dedupKey()
+                        ?.takeIf { vpnState.status == VpnStatus.CONNECTED || vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING },
+                    onSelectCountry = { selectedCountryCode = it.code },
+                    onRefreshPrivateSub = { id ->
+                        ScanManager.refreshPrivateSub(id) { sub ->
+                            if (sub != null && sub.lastError.isEmpty()) {
+                                Toast.makeText(
+                                    context,
+                                    if (isFa) "به‌روز شد: ${sub.configCount} کانفیگ" else "Refreshed: ${sub.configCount} configs",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else if (sub != null) {
+                                Toast.makeText(context, sub.lastError, Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    onRefreshAllPrivateSubs = ScanManager::refreshAllPrivateSubs,
+                    onRemovePrivateSub = { id ->
+                        ScanManager.removePrivateSub(id)
+                    },
+                    onProbePrivateSub = { id ->
+                        ScanManager.probePrivateSubConfigs(id) { ok, total ->
+                            Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onConnectNode = { node -> requestConnectVpn(node) },
+                    onTogglePinNode = { node ->
+                        val added = ScanManager.togglePinNode(node)
+                        Toast.makeText(context, if (added) s.pinSavedToast else s.pinRemovedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onCopyRaw = { rawCfg ->
+                        ExportHelper.copyText(context, "config", rawCfg)
+                        Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onConnectPinned = { pinned ->
+                        pinned.toVerifiedNode()?.let(::requestConnectVpn)
+                    },
+                    onRePingPinned = { id ->
+                        ScanManager.probePinnedNode(id) { probed ->
+                            if (probed != null) {
+                                Toast.makeText(
+                                    context,
+                                    s.pingTestedToast(probed.countryCode, probed.lastPingMs),
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            } else {
+                                Toast.makeText(context, s.pingUnreachable, Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    },
+                    onScanAllPinned = {
+                        ScanManager.probeAllPinnedNodes { ok, total ->
+                            Toast.makeText(
+                                context,
+                                s.scanPinnedDoneToast(ok, total),
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }
+                    },
+                    onRemovePinned = { id ->
+                        ScanManager.removePinnedNode(id)
+                        Toast.makeText(context, s.pinRemovedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onPasteSingleConfig = {
+                        val raw = ExportHelper.readClipboardText(context)
+                        val rawConfigs = app.subscanner.android.core.SubParser.extractConfigLines(raw)
+                        val nonConfigText = raw.lineSequence()
+                            .filterNot { line ->
+                                val tx = line.trim()
+                                app.subscanner.android.core.SubParser.SUPPORTED_SCHEMES.any { tx.startsWith(it, ignoreCase = true) }
+                            }
+                            .joinToString("\n")
+                        val subUrls = if (rawConfigs.isEmpty()) {
+                            app.subscanner.android.core.SubParser.extractSubscriptionUrls(raw)
+                        } else {
+                            app.subscanner.android.core.SubParser.extractSubscriptionUrls(nonConfigText)
+                        }
+                        if (rawConfigs.isNotEmpty()) {
+                            val subName = if (isFa) "ساب چسبانده‌شده" else "Pasted configs"
+                            ScanManager.addPastedConfigsAsSub(subName, raw) { created ->
+                                if (created != null) {
+                                    Toast.makeText(
                                         context,
-                                        "SubScanner_All_Countries.txt",
-                                        ExportHelper.formatAll(state.countries),
-                                        s.shareAll,
-                                    )
+                                        if (isFa) {
+                                            "ساب «${created.displayName}» اضافه شد (${created.configCount} کانفیگ) · ${s.probingPing}"
+                                        } else {
+                                            "Sub «${created.displayName}» added (${created.configCount} configs) · ${s.probingPing}"
+                                        },
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                } else {
+                                    Toast.makeText(context, s.pasteConfigInvalid, Toast.LENGTH_SHORT).show()
                                 }
-                            },
-                            onClearAll = {
-                                ScanManager.clearAll()
-                                Toast.makeText(context, s.clearedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            onOpenCountries = { currentTab = AppTab.CONFIGS },
-                            onSelectCountry = { selectedCountry = it },
-                        )
-                        AppTab.CONFIGS -> ConfigsScreen(
-                            state = state,
-                            pinnedIds = state.pinnedNodes.map { it.id }.toSet(),
-                            activeNodeKey = vpnState.activeNode?.details?.dedupKey()
-                                ?.takeIf { vpnState.status == VpnStatus.CONNECTED || vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING },
-                            onSelectCountry = { selectedCountry = it },
-                            onRefreshPrivateSub = { id ->
-                                ScanManager.refreshPrivateSub(id) { sub ->
+                            }
+                        }
+                        if (subUrls.isNotEmpty()) {
+                            subUrls.forEach { subUrl ->
+                                ScanManager.addPrivateSub("", subUrl) { sub ->
                                     if (sub != null && sub.lastError.isEmpty()) {
                                         Toast.makeText(
                                             context,
-                                            if (isFa) "به‌روز شد: ${sub.configCount} کانفیگ" else "Refreshed: ${sub.configCount} configs",
+                                            if (isFa) {
+                                                "ساب «${sub.name}» اضافه شد (${sub.configCount} کانفیگ)"
+                                            } else {
+                                                "Imported ${sub.name} (${sub.configCount} configs)"
+                                            },
                                             Toast.LENGTH_SHORT,
                                         ).show()
                                     } else if (sub != null) {
                                         Toast.makeText(context, sub.lastError, Toast.LENGTH_LONG).show()
                                     }
                                 }
-                            },
-                            onRefreshAllPrivateSubs = ScanManager::refreshAllPrivateSubs,
-                            onRemovePrivateSub = { id ->
-                                ScanManager.removePrivateSub(id)
-                            },
-                            onProbePrivateSub = { id ->
-                                ScanManager.probePrivateSubConfigs(id) { ok, total ->
-                                    Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onConnectNode = { node -> requestConnectVpn(node) },
-                            onTogglePinNode = { node ->
-                                val added = ScanManager.togglePinNode(node)
-                                Toast.makeText(context, if (added) s.pinSavedToast else s.pinRemovedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            onCopyRaw = { rawCfg ->
-                                ExportHelper.copyText(context, "config", rawCfg)
-                                Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            onConnectPinned = { pinned ->
-                                pinned.toVerifiedNode()?.let(::requestConnectVpn)
-                            },
-                            onRePingPinned = { id ->
-                                ScanManager.probePinnedNode(id) { probed ->
-                                    if (probed != null) {
-                                        Toast.makeText(
-                                            context,
-                                            s.pingTestedToast(probed.countryCode, probed.lastPingMs),
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    } else {
-                                        Toast.makeText(context, s.pingUnreachable, Toast.LENGTH_SHORT).show()
-                                    }
-                                }
-                            },
-                            onScanAllPinned = {
-                                ScanManager.probeAllPinnedNodes { ok, total ->
-                                    Toast.makeText(
-                                        context,
-                                        s.scanPinnedDoneToast(ok, total),
-                                        Toast.LENGTH_SHORT,
-                                    ).show()
-                                }
-                            },
-                            onRemovePinned = { id ->
-                                ScanManager.removePinnedNode(id)
-                                Toast.makeText(context, s.pinRemovedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            onPasteSingleConfig = {
-                                // Everything is added sub-style (Armin,
-                                // 2026-12-27): pasted configs become a
-                                // local sub, a pasted URL a subscription.
-                                val raw = ExportHelper.readClipboardText(context)
-                                val rawConfigs = app.subscanner.android.core.SubParser.extractConfigLines(raw)
-                                val nonConfigText = raw.lineSequence()
-                                    .filterNot { line ->
-                                        val tx = line.trim()
-                                        app.subscanner.android.core.SubParser.SUPPORTED_SCHEMES.any { tx.startsWith(it, ignoreCase = true) }
-                                    }
-                                    .joinToString("\n")
-                                val subUrls = if (rawConfigs.isEmpty()) {
-                                    app.subscanner.android.core.SubParser.extractSubscriptionUrls(raw)
-                                } else {
-                                    app.subscanner.android.core.SubParser.extractSubscriptionUrls(nonConfigText)
-                                }
-                                if (rawConfigs.isNotEmpty()) {
-                                    val subName = if (isFa) "ساب چسبانده‌شده" else "Pasted configs"
-                                    ScanManager.addPastedConfigsAsSub(subName, raw) { created ->
-                                        if (created != null) {
-                                            Toast.makeText(
-                                                context,
-                                                if (isFa) {
-                                                    "ساب «${created.displayName}» اضافه شد (${created.configCount} کانفیگ) · ${s.probingPing}"
-                                                } else {
-                                                    "Sub «${created.displayName}» added (${created.configCount} configs) · ${s.probingPing}"
-                                                },
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
-                                        } else {
-                                            Toast.makeText(context, s.pasteConfigInvalid, Toast.LENGTH_SHORT).show()
-                                        }
-                                    }
-                                }
-                                if (subUrls.isNotEmpty()) {
-                                    subUrls.forEach { subUrl ->
-                                        ScanManager.addPrivateSub("", subUrl) { sub ->
-                                            if (sub != null && sub.lastError.isEmpty()) {
-                                                Toast.makeText(
-                                                    context,
-                                                    if (isFa) {
-                                                        "ساب «${sub.name}» اضافه شد (${sub.configCount} کانفیگ)"
-                                                    } else {
-                                                        "Imported ${sub.name} (${sub.configCount} configs)"
-                                                    },
-                                                    Toast.LENGTH_SHORT,
-                                                ).show()
-                                            } else if (sub != null) {
-                                                Toast.makeText(context, sub.lastError, Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    }
-                                    if (rawConfigs.isEmpty()) {
-                                        Toast.makeText(
-                                            context,
-                                            if (isFa) "در حال دریافت ${subUrls.size} ساب..." else "Importing ${subUrls.size} subscription(s)...",
-                                            Toast.LENGTH_SHORT,
-                                        ).show()
-                                    }
-                                }
-                                if (rawConfigs.isEmpty() && subUrls.isEmpty()) {
-                                    Toast.makeText(context, s.pasteConfigInvalid, Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onRenamePrivateSub = ScanManager::renamePrivateSub,
-                            onRenameImportedFile = ScanManager::renameImportedFile,
-                            onImportTxt = {
-                                importTxtLauncher.launch(
-                                    arrayOf(
-                                        "text/plain",
-                                        "text/*",
-                                        "application/json",
-                                        "application/yaml",
-                                        "application/x-yaml",
-                                        "text/yaml",
-                                        "application/octet-stream",
-                                        "*/*",
-                                    ),
-                                )
-                            },
-                            onScanQr = { qrScanOpen = true },
-                            onRemoveImportedFile = ScanManager::removeImportedFile,
-                            onProbeImportedFile = { id ->
-                                ScanManager.probeImportedFileConfigs(id) { ok, total ->
-                                    Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onScanNow = {
-                                if (!state.isRunning) ScanManager.startScan(context)
-                            },
-                        )
-                        AppTab.LOGS -> LogsScreen(
-                            state = state,
-                            onCopyLogs = {
-                                val text = state.logs.joinToString("\n") { "[${it.timestamp}] ${it.message}" }
-                                ExportHelper.copyText(context, "logs", text)
-                                Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            onExportSanitizedLogs = {
-                                val sanitized = app.subscanner.android.core.BackupManager.formatSanitizedLogs(
-                                    logs = state.logs,
-                                    versionName = BuildConfig.VERSION_NAME,
-                                    versionCode = BuildConfig.VERSION_CODE,
-                                )
-                                ExportHelper.shareTxtFile(
+                            }
+                            if (rawConfigs.isEmpty()) {
+                                Toast.makeText(
                                     context,
-                                    "SubScanner_BugReport_${BuildConfig.VERSION_NAME}.txt",
-                                    sanitized,
-                                    if (isFa) "گزارش باگ پاک‌سازی‌شده" else "Sanitized bug report",
-                                )
-                            },
-                            onClearLogs = ScanManager::clearLogsOnly,
+                                    if (isFa) "در حال دریافت ${subUrls.size} ساب..." else "Importing ${subUrls.size} subscription(s)...",
+                                    Toast.LENGTH_SHORT,
+                                ).show()
+                            }
+                        }
+                        if (rawConfigs.isEmpty() && subUrls.isEmpty()) {
+                            Toast.makeText(context, s.pasteConfigInvalid, Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onRenamePrivateSub = ScanManager::renamePrivateSub,
+                    onRenameImportedFile = ScanManager::renameImportedFile,
+                    onImportTxt = {
+                        importTxtLauncher.launch(
+                            arrayOf(
+                                "text/plain",
+                                "text/*",
+                                "application/json",
+                                "application/yaml",
+                                "application/x-yaml",
+                                "text/yaml",
+                                "application/octet-stream",
+                                "*/*",
+                            ),
                         )
-                        AppTab.SETTINGS -> SettingsScreen(
-                            state = state,
-                            updateState = updateState,
-                            fxState = fxState,
-                            onOpenFirefox = {
-                                firefoxSheetTab = FirefoxSheetTab.ACCOUNTS
-                                firefoxSheetOpen = true
-                            },
-                            onUpdateSettings = ScanManager::updateSettings,
-                            onOpenSplitTunnel = { splitTunnelOpen = true },
-                            onOpenSystemVpnSettings = {
-                                runCatching {
-                                    context.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
-                                }
-                            },
-                            onOpenBatterySettings = {
-                                runCatching {
-                                    context.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
-                                }
-                            },
-                            onCheckUpdate = {
-                                AppUpdater.checkForUpdate(
-                                    context = context,
-                                    currentVersionCode = BuildConfig.VERSION_CODE,
-                                    currentVersionName = BuildConfig.VERSION_NAME,
-                                )
-                            },
-                            onInstallUpdate = {
-                                AppUpdater.downloadAndInstall(context)
-                            },
-                            onOpenReleasesPage = {
-                                runCatching {
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_URL))
-                                    context.startActivity(intent)
-                                }
-                            },
-                            onExportBackup = {
-                                backupPassphrase = ""
-                                backupPassphraseConfirm = ""
-                                backupErrorText = ""
-                                backupDialogMode = "export"
-                            },
-                            onImportBackup = {
-                                importBackupLauncher.launch(arrayOf("*/*"))
-                            },
-                            signerFingerprint = signerFingerprintFormatted,
-                            onCopyFingerprint = {
-                                ExportHelper.copyText(context, "signer_sha256", signerFingerprintFormatted)
-                                Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
-                            },
-                            showMigrationBanner = BuildConfig.DEBUG,
+                    },
+                    onScanQr = { qrScanOpen = true },
+                    onRemoveImportedFile = ScanManager::removeImportedFile,
+                    onProbeImportedFile = { id ->
+                        ScanManager.probeImportedFileConfigs(id) { ok, total ->
+                            Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onScanNow = {
+                        if (!state.isRunning) ScanManager.startScan(context)
+                    },
+                )
+                AppTab.LOGS -> LogsScreen(
+                    state = state,
+                    onCopyLogs = {
+                        val text = state.logs.joinToString("\n") { "[${it.timestamp}] ${it.message}" }
+                        ExportHelper.copyText(context, "logs", text)
+                        Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    onExportSanitizedLogs = {
+                        val sanitized = app.subscanner.android.core.BackupManager.formatSanitizedLogs(
+                            logs = state.logs,
+                            versionName = BuildConfig.VERSION_NAME,
+                            versionCode = BuildConfig.VERSION_CODE,
                         )
-                    }
-                }
+                        ExportHelper.shareTxtFile(
+                            context,
+                            "ArminNg_BugReport_${BuildConfig.VERSION_NAME}.txt",
+                            sanitized,
+                            if (isFa) "گزارش باگ پاک‌سازی‌شده" else "Sanitized bug report",
+                        )
+                    },
+                    onClearLogs = ScanManager::clearLogsOnly,
+                )
+                AppTab.SETTINGS -> SettingsScreen(
+                    state = state,
+                    updateState = updateState,
+                    fxState = fxState,
+                    onOpenFirefox = {
+                        firefoxSheetTab = FirefoxSheetTab.ACCOUNTS
+                        firefoxSheetOpen = true
+                    },
+                    onUpdateSettings = ScanManager::updateSettings,
+                    onOpenSplitTunnel = { splitTunnelOpen = true },
+                    onOpenSystemVpnSettings = {
+                        runCatching {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_VPN_SETTINGS))
+                        }
+                    },
+                    onOpenBatterySettings = {
+                        runCatching {
+                            context.startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                        }
+                    },
+                    onCheckUpdate = {
+                        AppUpdater.checkForUpdate(
+                            context = context,
+                            currentVersionCode = BuildConfig.VERSION_CODE,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                        )
+                    },
+                    onInstallUpdate = {
+                        AppUpdater.downloadAndInstall(context)
+                    },
+                    onOpenReleasesPage = {
+                        runCatching {
+                            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_URL))
+                            context.startActivity(intent)
+                        }
+                    },
+                    onExportBackup = {
+                        backupPassphrase = ""
+                        backupPassphraseConfirm = ""
+                        backupErrorText = ""
+                        backupDialogMode = "export"
+                    },
+                    onImportBackup = {
+                        importBackupLauncher.launch(arrayOf("*/*"))
+                    },
+                    signerFingerprint = signerFingerprintFormatted,
+                    onCopyFingerprint = {
+                        ExportHelper.copyText(context, "signer_sha256", signerFingerprintFormatted)
+                        Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
+                    },
+                    showMigrationBanner = BuildConfig.DEBUG,
+                )
+            }
+        }
 
         // Layer 2: Floating sleek bottom navigation dock
         Box(modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
@@ -780,10 +764,10 @@ private fun SubScannerRoot(
             sourceTags = state.sourceTagsByNodeKey(),
             pinnedIds = pinnedIds,
             activeNodeKey = activeKey,
-            onDismiss = { selectedCountry = null },
+            onDismiss = { selectedCountryCode = null },
             onConnectNode = { node ->
                 requestConnectVpn(node)
-                selectedCountry = null
+                selectedCountryCode = null
             },
             onTogglePin = { node ->
                 val added = ScanManager.togglePinNode(node)
@@ -801,7 +785,7 @@ private fun SubScannerRoot(
                 val safe = ResultsExporter.safeCountryCode(activeSheetGroup.code)
                 ExportHelper.shareTxtFile(
                     context,
-                    "${safe}_SubScanner.txt",
+                    "${safe}_ArminNg.txt",
                     ExportHelper.formatCountry(activeSheetGroup),
                     activeSheetGroup.country,
                 )
@@ -809,11 +793,11 @@ private fun SubScannerRoot(
             onSaveFile = {
                 val safe = ResultsExporter.safeCountryCode(activeSheetGroup.code)
                 pendingSaveContent = ExportHelper.formatCountry(activeSheetGroup)
-                saveLauncher.launch("${safe}_SubScanner.txt")
+                saveLauncher.launch("${safe}_ArminNg.txt")
             },
             onDelete = {
                 ScanManager.deleteCountry(activeSheetGroup.code)
-                selectedCountry = null
+                selectedCountryCode = null
             },
         )
     }
@@ -832,6 +816,9 @@ private fun SubScannerRoot(
                     st.copy(splitTunnelPackages = next)
                 }
             },
+            onClearAll = {
+                ScanManager.updateSettings { it.copy(splitTunnelPackages = emptySet()) }
+            },
             onDismiss = { splitTunnelOpen = false },
         )
     }
@@ -845,7 +832,6 @@ private fun SubScannerRoot(
     }
 
     // Confirmation for drive-by VIEW/SEND imports (file or shared text).
-    // Nothing is read, imported, or fetched until the user confirms here.
     if (pendingImportUri != null || pendingImportText != null) {
         val sharedText = pendingImportText
         androidx.compose.material3.AlertDialog(
@@ -991,9 +977,12 @@ private fun SubScannerRoot(
                     androidx.compose.material3.OutlinedTextField(
                         value = backupPassphrase,
                         onValueChange = {
-                            backupPassphrase = it
-                            backupErrorText = ""
+                            if (!backupBusy) {
+                                backupPassphrase = it
+                                backupErrorText = ""
+                            }
                         },
+                        enabled = !backupBusy,
                         singleLine = true,
                         visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                         placeholder = {
@@ -1007,9 +996,12 @@ private fun SubScannerRoot(
                         androidx.compose.material3.OutlinedTextField(
                             value = backupPassphraseConfirm,
                             onValueChange = {
-                                backupPassphraseConfirm = it
-                                backupErrorText = ""
+                                if (!backupBusy) {
+                                    backupPassphraseConfirm = it
+                                    backupErrorText = ""
+                                }
                             },
+                            enabled = !backupBusy,
                             singleLine = true,
                             visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
                             placeholder = {
@@ -1018,6 +1010,15 @@ private fun SubScannerRoot(
                                     fontFamily = app.subscanner.android.ui.theme.VazirmatnFontFamily,
                                 )
                             },
+                        )
+                    }
+                    if (backupBusy) {
+                        WavyIndeterminateProgressIndicator(
+                            color = c.accent,
+                            trackColor = c.surfaceElevated,
+                            strokeWidth = 3.2.dp,
+                            wavelength = 22.dp,
+                            amplitude = 2.2.dp,
                         )
                     }
                     AnimatedVisibility(
@@ -1043,10 +1044,6 @@ private fun SubScannerRoot(
                             return@TextButton
                         }
                         if (dialogMode == "export") {
-                            // New backups: minimum length + confirmation, so a
-                            // typo cannot lock the user out of their own backup.
-                            // (Restore accepts any non-empty passphrase: older
-                            // backups may have shorter ones.)
                             if (pw.length < 8) {
                                 backupErrorText = if (isFa) {
                                     "رمز عبور باید حداقل ۸ نویسه باشد."
@@ -1063,10 +1060,9 @@ private fun SubScannerRoot(
                                 }
                                 return@TextButton
                             }
-                            // PBKDF2 (600k iterations) + AES-GCM on IO, not Main.
                             backupBusy = true
                             scope.launch {
-                                val encrypted = withContext(Dispatchers.IO) {
+                                val encrypted = withContext(Dispatchers.Default) {
                                     runCatching {
                                         app.subscanner.android.core.BackupManager.exportEncrypted(
                                             payload = ScanManager.buildBackupPayload(),
@@ -1084,7 +1080,7 @@ private fun SubScannerRoot(
                                     backupPassphraseConfirm = ""
                                     backupErrorText = ""
                                     saveLauncher.launch(
-                                        "SubScanner_Backup_v${BuildConfig.VERSION_NAME}.ssbackup.txt",
+                                        "ArminNg_Backup_v${BuildConfig.VERSION_NAME}.ssbackup.txt",
                                     )
                                 }.onFailure { e ->
                                     backupErrorText = e.message ?: "Export failed"
@@ -1094,7 +1090,7 @@ private fun SubScannerRoot(
                             val env = backupEnvelopeToImport.orEmpty()
                             backupBusy = true
                             scope.launch {
-                                val restored = withContext(Dispatchers.IO) {
+                                val restored = withContext(Dispatchers.Default) {
                                     runCatching {
                                         app.subscanner.android.core.BackupManager.importEncrypted(env, pw)
                                     }

@@ -1,6 +1,8 @@
 package app.subscanner.android.ui.screens
 
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -9,14 +11,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import android.content.pm.PackageManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -28,9 +28,11 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -42,14 +44,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.subscanner.android.ui.components.MachinedCard
 import app.subscanner.android.ui.components.PrimaryPillButton
+import app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator
 import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
@@ -70,11 +75,13 @@ fun SplitTunnelSheet(
     onChangeMode: (app.subscanner.android.core.SplitTunnelMode) -> Unit,
     selectedPackages: Set<String>,
     onTogglePackage: (String) -> Unit,
+    onClearAll: () -> Unit = {},
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val c = LocalSubColors.current
     val s = LocalStrings.current
+    val isFa = LocalLayoutDirection.current == LayoutDirection.Rtl
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
@@ -94,7 +101,15 @@ fun SplitTunnelSheet(
         val loadedApps = withContext(Dispatchers.IO) {
             val pm = context.packageManager
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val resolved = pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            val resolved = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.queryIntentActivities(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.queryIntentActivities(intent, PackageManager.MATCH_ALL)
+            }
             resolved
                 .map { it.activityInfo.packageName to it.loadLabel(pm).toString() }
                 .distinctBy { it.first }
@@ -157,9 +172,26 @@ fun SplitTunnelSheet(
                         )
                     }
                 }
+                if (selectedPackages.isNotEmpty()) {
+                    Surface(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable(onClick = onClearAll),
+                        shape = RoundedCornerShape(99.dp),
+                        color = c.surfaceElevated,
+                    ) {
+                        Text(
+                            text = s.clearAll,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             }
 
-            // Bypass / Allow-only sliding Liquid Glass capsule toggle
             app.subscanner.android.ui.components.SlidingGlassSegmentedControl(
                 options = listOf(
                     app.subscanner.android.core.SplitTunnelMode.BYPASS to s.splitModeBypass,
@@ -206,59 +238,82 @@ fun SplitTunnelSheet(
                     modifier = Modifier.fillMaxWidth().height(340.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(text = "…", color = c.inkMuted, fontSize = 20.sp)
+                    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                        WavyIndeterminateProgressIndicator(
+                            color = c.accent,
+                            trackColor = c.surfaceElevated,
+                            strokeWidth = 3.4.dp,
+                            wavelength = 24.dp,
+                            amplitude = 2.4.dp,
+                            modifier = Modifier.padding(horizontal = 48.dp),
+                        )
+                    }
                 }
-            } else LazyColumn(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(340.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                items(filtered, key = { it.packageName }) { app ->
-                    val checked = app.packageName in selectedPackages
-                    val rowBg by animateColorAsState(
-                        targetValue = if (checked) c.accentContainer else c.surfaceElevated,
-                        animationSpec = tween(200, easing = FastOutSlowInEasing),
-                        label = "splitRowBg",
+            } else if (filtered.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(340.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = if (isFa) "برنامه‌ای با این نام پیدا نشد" else "No matching apps found",
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 13.sp,
                     )
-                    Row(
-                        modifier = Modifier
-                            .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(rowBg)
-                            .clickable { onTogglePackage(app.packageName) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = app.label,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.inkPrimary,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                text = app.packageName,
-                                color = c.inkMuted,
-                                fontSize = 10.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(340.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    items(filtered, key = { it.packageName }) { app ->
+                        val checked = app.packageName in selectedPackages
+                        val rowBg by animateColorAsState(
+                            targetValue = if (checked) c.accentContainer else c.surfaceElevated,
+                            animationSpec = tween(200, easing = FastOutSlowInEasing),
+                            label = "splitRowBg",
+                        )
+                        Row(
+                            modifier = Modifier
+                                .animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140))
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(rowBg)
+                                .clickable { onTogglePackage(app.packageName) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = app.label,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.inkPrimary,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = app.packageName,
+                                    color = c.inkMuted,
+                                    fontSize = 10.5.sp,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            Checkbox(
+                                checked = checked,
+                                onCheckedChange = { onTogglePackage(app.packageName) },
+                                colors = CheckboxDefaults.colors(
+                                    checkedColor = c.accent,
+                                    checkmarkColor = c.accentInk,
+                                    uncheckedColor = c.inkMuted,
+                                ),
                             )
                         }
-                        Checkbox(
-                            checked = checked,
-                            onCheckedChange = { onTogglePackage(app.packageName) },
-                            colors = CheckboxDefaults.colors(
-                                checkedColor = c.accent,
-                                checkmarkColor = c.accentInk,
-                                uncheckedColor = c.inkMuted,
-                            ),
-                        )
                     }
                 }
             }

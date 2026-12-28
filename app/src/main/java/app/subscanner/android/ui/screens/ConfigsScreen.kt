@@ -25,7 +25,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
@@ -40,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,20 +59,18 @@ import app.subscanner.android.core.PinnedNode
 import app.subscanner.android.core.ScanUiState
 import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.VerifiedNode
-import app.subscanner.android.core.XrayConfigBuilder
 import app.subscanner.android.ui.components.AviationChip
 import app.subscanner.android.ui.components.BookmarkIcon
 import app.subscanner.android.ui.components.CopyIcon
+import app.subscanner.android.ui.components.CountryCodeBadge
 import app.subscanner.android.ui.components.FileTxtIcon
-import app.subscanner.android.ui.components.PlusIcon
-import app.subscanner.android.ui.components.QrIcon
 import app.subscanner.android.ui.components.MachinedCard
 import app.subscanner.android.ui.components.MinimalEmptyState
+import app.subscanner.android.ui.components.PlusIcon
 import app.subscanner.android.ui.components.PowerIcon
+import app.subscanner.android.ui.components.QrIcon
 import app.subscanner.android.ui.components.ShareIcon
-import app.subscanner.android.ui.components.SignalBars
 import app.subscanner.android.ui.components.TrashIcon
-import app.subscanner.android.ui.components.countryFlagEmoji
 import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
 import app.subscanner.android.ui.theme.LocalSubColors
@@ -80,13 +78,10 @@ import app.subscanner.android.ui.theme.VazirmatnFontFamily
 import kotlinx.coroutines.launch
 
 /**
- * «کانفیگ‌ها» / Configs tab (Armin, 2026-12-27): ONE unified list and NO
- * sources section at all. Subs (personal + imported .txt) are plain rows
- * at the top; tapping a sub opens its configs in a sheet. Sub configs
- * also merge into the normal country lists below, each carrying a tag
- * with its sub's name. Scan is global: one «اسکن همه» scans everything
- * (every sub incl. the default, txt files, pasted subs). Adding happens from the
- * Add button's sheet. Then pinned, fastest, and country groups.
+ * «کانفیگ‌ها» / Configs tab: ONE unified list. Subs (personal + imported .txt)
+ * are plain rows at the top; tapping a sub opens its configs in a sheet. Sub
+ * configs also merge into the normal country lists below, each carrying a tag
+ * with its sub's name. Scan is global: one «اسکن همه» scans everything.
  */
 @Composable
 fun ConfigsScreen(
@@ -117,12 +112,10 @@ fun ConfigsScreen(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val isFa = state.settings.language == app.subscanner.android.core.AppLanguage.FA
-    var query by remember { mutableStateOf("") }
-    // Personal subs expand/collapse inline, configs directly below the card.
-    var addSheetOpen by remember { mutableStateOf(false) }
-    var selectedSubId by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var addSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var selectedSubId by rememberSaveable { mutableStateOf<String?>(null) }
 
-    // Scan results + verified sub/txt configs, merged by country.
     val mergedCountries = remember(state) { state.mergedCountries() }
     val filtered = remember(mergedCountries, query) {
         if (query.isBlank()) mergedCountries
@@ -172,73 +165,73 @@ fun ConfigsScreen(
                         fontWeight = FontWeight.Bold,
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (state.privateSubs.isNotEmpty()) {
+                        if (state.privateSubs.isNotEmpty()) {
+                            Surface(
+                                modifier = Modifier
+                                    .height(34.dp)
+                                    .clip(RoundedCornerShape(99.dp))
+                                    .clickable(onClick = onRefreshAllPrivateSubs),
+                                shape = RoundedCornerShape(99.dp),
+                                color = c.accentContainer,
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 11.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    app.subscanner.android.ui.components.RefreshIcon(color = c.accentOnContainer, size = 14.dp)
+                                }
+                            }
+                        }
                         Surface(
                             modifier = Modifier
                                 .height(34.dp)
                                 .clip(RoundedCornerShape(99.dp))
-                                .clickable(onClick = onRefreshAllPrivateSubs),
+                                .clickable(enabled = !state.isRunning, onClick = onScanNow),
                             shape = RoundedCornerShape(99.dp),
-                            color = c.accentContainer,
+                            color = if (state.isRunning) c.surface else c.primaryPill,
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
-                                app.subscanner.android.ui.components.RefreshIcon(color = c.accentOnContainer, size = 14.dp)
+                                PowerIcon(
+                                    color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
+                                    size = 12.dp,
+                                )
+                                Text(
+                                    text = s.scanNow,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
                             }
                         }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .clickable(enabled = !state.isRunning, onClick = onScanNow),
-                        shape = RoundedCornerShape(99.dp),
-                        color = if (state.isRunning) c.surface else c.primaryPill,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 11.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        Surface(
+                            modifier = Modifier
+                                .height(34.dp)
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable { addSheetOpen = true },
+                            shape = RoundedCornerShape(99.dp),
+                            color = c.accent,
                         ) {
-                            PowerIcon(
-                                color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
-                                size = 12.dp,
-                            )
-                            Text(
-                                text = s.scanNow,
-                                fontFamily = VazirmatnFontFamily,
-                                color = if (state.isRunning) c.inkMuted else c.primaryPillInk,
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 13.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                PlusIcon(color = c.accentInk, size = 13.dp)
+                                Text(
+                                    text = s.addSourceBtn,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.accentInk,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .height(34.dp)
-                            .clip(RoundedCornerShape(99.dp))
-                            .clickable { addSheetOpen = true },
-                        shape = RoundedCornerShape(99.dp),
-                        color = c.accent,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 13.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        ) {
-                            PlusIcon(color = c.accentInk, size = 13.dp)
-                            Text(
-                                text = s.addSourceBtn,
-                                fontFamily = VazirmatnFontFamily,
-                                color = c.accentInk,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
-                        }
-                    }
                     }
                 }
                 Spacer(Modifier.height(10.dp))
@@ -276,8 +269,7 @@ fun ConfigsScreen(
             }
         }
 
-        // Subs as plain tappable rows (NO sources section, NO scan links):
-        // tap opens the sub's configs; rename lives in that sheet.
+        // Subs as plain tappable rows
         items(filteredSubs, key = { "psub:${it.id}" }) { sub ->
             val results = state.privateSubNodeResults[sub.id].orEmpty()
             val reachable = results.values.count { it.pingMs > 0 }
@@ -396,7 +388,7 @@ fun ConfigsScreen(
             }
         }
 
-        // Saved & Pinned configs + Scan All + 1-tap Paste (supports raw configs AND private subscription URLs!)
+        // Saved & Pinned configs
         if (query.isBlank() || filteredPinned.isNotEmpty()) {
             item {
                 Row(
@@ -517,7 +509,7 @@ fun ConfigsScreen(
                                     .padding(horizontal = 12.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                app.subscanner.android.ui.components.CountryCodeBadge(
+                                CountryCodeBadge(
                                     code = pinned.countryCode,
                                     size = 36.dp,
                                     highlighted = isActive,
@@ -611,7 +603,7 @@ fun ConfigsScreen(
             }
         }
 
-        // FocusFlight peeking region card carousel with flag & relative speed bar
+        // Peeking fastest region card carousel with crisp vector flag & relative speed bar
         if (fastest.isNotEmpty() && query.isBlank()) {
             item {
                 LazyRow(
@@ -640,7 +632,11 @@ fun ConfigsScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(countryFlagEmoji(group.code), fontSize = 20.sp)
+                                    CountryCodeBadge(
+                                        code = group.code,
+                                        size = 30.dp,
+                                        highlighted = isBest,
+                                    )
                                     AviationChip(text = group.code, highlighted = isBest)
                                 }
                                 Spacer(Modifier.height(10.dp))
@@ -704,7 +700,6 @@ fun ConfigsScreen(
                 }
             }
         }
-
     }
 
     if (addSheetOpen) {
@@ -799,8 +794,10 @@ fun CountryDetailSheet(
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
     var closing by remember { mutableStateOf(false) }
-    // Programmatic dismissal must run the Material3 hide animation first;
-    // flipping the parent state directly removed the sheet in one frame.
+    val distinctItems = remember(group.items) {
+        group.items.distinctBy { it.details.dedupKey() }
+    }
+
     fun closeAnimated(after: () -> Unit = {}) {
         if (closing) return
         closing = true
@@ -835,7 +832,7 @@ fun CountryDetailSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    app.subscanner.android.ui.components.CountryCodeBadge(
+                    CountryCodeBadge(
                         code = group.code,
                         size = 44.dp,
                         highlighted = true,
@@ -852,7 +849,7 @@ fun CountryDetailSheet(
                             AviationChip(text = group.code, highlighted = true)
                         }
                         Text(
-                            "${group.count} ${s.nodesUnit} · best ${group.bestPingMs}ms",
+                            "${distinctItems.size} ${s.nodesUnit} · best ${group.bestPingMs}ms",
                             style = TextStyle(
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkMuted,
@@ -888,10 +885,10 @@ fun CountryDetailSheet(
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height((group.items.size * 78).coerceIn(130, 360).dp),
+                    .height((distinctItems.size * 78).coerceIn(130, 360).dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(group.items, key = { "${it.exitIp}:${it.rawConfig.hashCode()}" }) { node ->
+                items(distinctItems, key = { it.details.dedupKey() }) { node ->
                     val nodeKey = node.details.dedupKey()
                     val isPinned = nodeKey in pinnedIds
                     val isActive = nodeKey == activeNodeKey
@@ -1026,12 +1023,6 @@ private fun SheetActionButton(
     }
 }
 
-
-/**
- * Add sheet (Armin, 2026-12-27): EVERYTHING is added sub-style — paste
- * configs (local sub) or a sub URL (subscription), or import a .txt
- * file (local sub). No scan links, no raw link editor.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun AddSheet(
@@ -1046,8 +1037,7 @@ private fun AddSheet(
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
     var closing by remember { mutableStateOf(false) }
-    // Programmatic dismissal must run the Material3 hide animation first;
-    // flipping the parent state directly removed the sheet in one frame.
+
     fun closeAnimated(after: () -> Unit = {}) {
         if (closing) return
         closing = true
@@ -1084,7 +1074,6 @@ private fun AddSheet(
                 fontWeight = FontWeight.Bold,
             )
 
-            // 1) Paste configs / personal sub link from clipboard
             MachinedCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1125,7 +1114,6 @@ private fun AddSheet(
                 }
             }
 
-            // 2) Import .txt file -> local sub card
             MachinedCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1165,7 +1153,6 @@ private fun AddSheet(
                 }
             }
 
-            // 3) Scan QR code -> same auto-detected import pipeline
             MachinedCard(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1204,28 +1191,15 @@ private fun AddSheet(
                     }
                 }
             }
-
         }
     }
 }
 
-/**
- * A sub rename can be saved (and its sheet dismissed) only for a real
- * change: blank or unchanged names keep the sheet open (Armin,
- * 2026-12-28: after tapping Save the sheet must go down by itself).
- */
 internal fun subRenameSaveDismisses(draft: String, currentTitle: String): Boolean {
     val trimmed = draft.trim()
     return trimmed.isNotEmpty() && trimmed != currentTitle
 }
 
-/**
- * A sub's own configs (Armin, 2026-12-27): tapping a sub row in
- * «کانفیگ‌ها» opens this sheet listing ALL its configs — verified ones
- * first by ping, the rest after — with connect/pin/copy per config and
- * ping-all / refresh / copy-link / delete for the sub itself. The same
- * configs also live tagged in the country lists.
- */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SubDetailSheet(
@@ -1254,8 +1228,7 @@ private fun SubDetailSheet(
     val scope = rememberCoroutineScope()
     val reducedMotion = LocalReducedMotion.current
     var closing by remember { mutableStateOf(false) }
-    // Programmatic dismissal must run the Material3 hide animation first;
-    // flipping the parent state directly removed the sheet in one frame.
+
     fun closeAnimated(after: () -> Unit = {}) {
         if (closing) return
         closing = true
@@ -1272,19 +1245,19 @@ private fun SubDetailSheet(
         configs.mapNotNull { raw ->
             val details = SubParser.parseConfig(raw) ?: return@mapNotNull null
             Triple(raw, details, results[details.dedupKey()])
-        }.sortedWith(
-            compareBy<Triple<String, app.subscanner.android.core.NodeDetails, VerifiedNode?>> {
-                if (it.third != null && it.third!!.pingMs > 0) 0 else 1
-            }.thenBy { it.third?.pingMs ?: Int.MAX_VALUE },
-        )
+        }
+            .distinctBy { it.second.dedupKey() }
+            .sortedWith(
+                compareBy<Triple<String, app.subscanner.android.core.NodeDetails, VerifiedNode?>> {
+                    if (it.third != null && it.third!!.pingMs > 0) 0 else 1
+                }.thenBy { it.third?.pingMs ?: Int.MAX_VALUE },
+            )
     }
     val reachable = rows.count { it.third != null && it.third!!.pingMs > 0 }
     var nameDraft by remember(title) { mutableStateOf(title) }
     val keyboardController = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
-    // Saving a new sub name closes the sheet (Armin, 2026-12-28); an
-    // invalid/unchanged name never reaches here because Save stays
-    // disabled, so the sheet simply stays open in that case.
+
     fun saveNameAndDismiss() {
         if (!subRenameSaveDismisses(nameDraft, title)) return
         keyboardController?.hide()
@@ -1340,8 +1313,7 @@ private fun SubDetailSheet(
                     TrashIcon(color = c.statusRed, size = 17.dp)
                 }
             }
-            // Editable sub name (Armin, 2026-12-27): custom name persists
-            // on the row and as the tag on this sub's configs.
+
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
                     text = s.renameSubLabel,
@@ -1453,7 +1425,7 @@ private fun SubDetailSheet(
                         .height((rows.size * 72).coerceIn(130, 380).dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    items(rows, key = { it.first.hashCode().toString() + it.second.dedupKey() }) { (raw, details, verified) ->
+                    items(rows, key = { it.second.dedupKey() }) { (raw, details, verified) ->
                         val nodeKey = details.dedupKey()
                         val isPinned = nodeKey in pinnedIds
                         val isActive = nodeKey == activeNodeKey

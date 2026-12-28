@@ -65,6 +65,46 @@ object XrayConfigBuilder {
 
         if (proto == "hysteria2") {
             if (details.secret.isEmpty()) return null
+            val hysteriaSettings = JSONObject().apply {
+                put("version", 2)
+                put("auth", details.secret)
+                if (details.portHopping.isNotBlank()) {
+                    put(
+                        "udphop",
+                        JSONObject()
+                            .put("port", details.portHopping.trim())
+                            .put("interval", 30),
+                    )
+                }
+            }
+            val streamObj = JSONObject().apply {
+                put("network", "hysteria")
+                put("hysteriaSettings", hysteriaSettings)
+                put("security", "tls")
+                put(
+                    "tlsSettings",
+                    buildTlsSettings(
+                        sni = details.sni.ifEmpty { host },
+                        fp = "",
+                        alpnList = listOf("h3"),
+                        pcs = details.pcs,
+                        vcn = details.vcn,
+                    ),
+                )
+                if (details.obfs.equals("salamander", ignoreCase = true) && details.obfsPassword.isNotBlank()) {
+                    put(
+                        "finalmask",
+                        JSONObject().put(
+                            "udp",
+                            JSONArray().put(
+                                JSONObject()
+                                    .put("type", "salamander")
+                                    .put("settings", JSONObject().put("password", details.obfsPassword)),
+                            ),
+                        ),
+                    )
+                }
+            }
             return JSONObject().apply {
                 put("tag", tag)
                 put("protocol", "hysteria")
@@ -76,30 +116,7 @@ object XrayConfigBuilder {
                         put("port", port)
                     },
                 )
-                put(
-                    "streamSettings",
-                    JSONObject().apply {
-                        put("network", "hysteria")
-                        put(
-                            "hysteriaSettings",
-                            JSONObject().apply {
-                                put("version", 2)
-                                put("auth", details.secret)
-                            },
-                        )
-                        put("security", "tls")
-                        put(
-                            "tlsSettings",
-                            buildTlsSettings(
-                                sni = details.sni.ifEmpty { host },
-                                fp = "",
-                                alpnList = listOf("h3"),
-                                pcs = details.pcs,
-                                vcn = details.vcn,
-                            ),
-                        )
-                    },
-                )
+                put("streamSettings", streamObj)
             }
         }
 
@@ -136,8 +153,11 @@ object XrayConfigBuilder {
                 stream.put("network", "xhttp").put("xhttpSettings", xh)
             }
             "grpc" -> {
-                stream.put("network", "grpc")
-                    .put("grpcSettings", JSONObject().put("serviceName", details.serviceName))
+                val grpcObj = JSONObject().put("serviceName", details.serviceName)
+                if (details.mode.equals("multi", ignoreCase = true)) {
+                    grpcObj.put("multiMode", true)
+                }
+                stream.put("network", "grpc").put("grpcSettings", grpcObj)
             }
             "tcp", "raw" -> {
                 stream.put("network", "raw")
@@ -174,7 +194,6 @@ object XrayConfigBuilder {
                 stream.put("security", "reality").put("realitySettings", rcfg)
             }
             "tls" -> {
-                // Never emit removed `allowInsecure` in Xray v26+; support official `pcs`/`vcn` pinning if provided.
                 stream.put("security", "tls").put(
                     "tlsSettings",
                     buildTlsSettings(
@@ -325,13 +344,6 @@ object XrayConfigBuilder {
         allowInsecure: Boolean,
     ): String? = buildBatch(entries, allowInsecure)?.json
 
-    /**
-     * Builds a full Xray-core v26.12.22 native TUN VPN configuration with:
-     * - Built-in `tun` inbound reading `xray.tun.fd` from Android `VpnService`
-     * - Remote DNS via DoH through `proxy` (prevents ISP DNS poisoning)
-     * - Private/LAN direct bypass
-     * - Per-outbound uplink/downlink traffic counters for `queryAllOutboundTrafficStats()`
-     */
     fun buildSocksBridgeVpnConfig(
         socksHost: String = "127.0.0.1",
         socksPort: Int = 10810,
@@ -345,6 +357,8 @@ object XrayConfigBuilder {
         speedTestPort: Int = 0,
         speedTestUser: String = "",
         speedTestPass: String = "",
+        localSocksPort: Int = 10808,
+        localHttpPort: Int = 10809,
     ): String {
         val socksOutbound = JSONObject().apply {
             put("tag", "proxy")
@@ -371,6 +385,8 @@ object XrayConfigBuilder {
             speedTestPort = speedTestPort,
             speedTestUser = speedTestUser,
             speedTestPass = speedTestPass,
+            localSocksPort = localSocksPort,
+            localHttpPort = localHttpPort,
         )
     }
 
@@ -387,10 +403,11 @@ object XrayConfigBuilder {
         speedTestPort: Int = 0,
         speedTestUser: String = "",
         speedTestPass: String = "",
+        localSocksPort: Int = 10808,
+        localHttpPort: Int = 10809,
     ): String? {
         val proxyOutbound = buildOutbound(details, "proxy", allowInsecure = false) ?: return null
 
-        // Optional anti-DPI TLS Hello fragmentation via Xray freedom fragment outbound + dialerProxy
         val useFragment = tlsFragment &&
             details.security.lowercase() in setOf("tls", "reality") &&
             details.protocol.lowercase() !in setOf("hysteria", "hysteria2") &&
@@ -416,6 +433,8 @@ object XrayConfigBuilder {
             speedTestPort = speedTestPort,
             speedTestUser = speedTestUser,
             speedTestPass = speedTestPass,
+            localSocksPort = localSocksPort,
+            localHttpPort = localHttpPort,
         )
     }
 
@@ -432,6 +451,8 @@ object XrayConfigBuilder {
         speedTestPort: Int = 0,
         speedTestUser: String = "",
         speedTestPass: String = "",
+        localSocksPort: Int = 10808,
+        localHttpPort: Int = 10809,
     ): String {
         val safeMtu = mtu.coerceIn(1280, 1500)
 
@@ -445,10 +466,6 @@ object XrayConfigBuilder {
         val cleanDoh = customDohUrl.trim().takeIf {
             it.startsWith("https://") && !it.any(Char::isWhitespace)
         }
-        // 1.2.7: DoH only — the plain-IP fallback added per-hostname
-        // stalls when UDP/53 relayed poorly through the exit. The
-        // dns-internal tag + routing rule below pin resolver traffic
-        // to `proxy` explicitly instead of first-outbound fallback.
         val dnsServers = JSONArray().apply {
             if (cleanDoh != null) put(cleanDoh)
             if (cleanDoh == null || cleanDoh != dnsPreset.dohUrl) put(dnsPreset.dohUrl)
@@ -477,11 +494,15 @@ object XrayConfigBuilder {
         )
 
         val activeInboundTags = JSONArray().put("tun-in")
-        if (enableLocalProxy) {
+        if (enableLocalProxy &&
+            localSocksPort in 1024..65535 &&
+            localHttpPort in 1024..65535 &&
+            localSocksPort != localHttpPort
+        ) {
             inbounds.put(
                 JSONObject()
                     .put("tag", "socks-in")
-                    .put("port", 10808)
+                    .put("port", localSocksPort)
                     .put("listen", "127.0.0.1")
                     .put("protocol", "socks")
                     .put("settings", JSONObject().put("udp", true)),
@@ -489,18 +510,13 @@ object XrayConfigBuilder {
             inbounds.put(
                 JSONObject()
                     .put("tag", "http-in")
-                    .put("port", 10809)
+                    .put("port", localHttpPort)
                     .put("listen", "127.0.0.1")
                     .put("protocol", "http"),
             )
             activeInboundTags.put("socks-in").put("http-in")
         }
 
-        // Internal speed-test inbound. The app itself is excluded from the
-        // TUN, so this authenticated loopback SOCKS5 listener is how the
-        // speed test really travels through the tunnel. Credentials are
-        // random per process (see VpnManager) and the routing rule below
-        // pins this inbound to `proxy`, bypassing LAN/Iran direct rules.
         val speedTestEnabled = speedTestPort in 1..65535 &&
             speedTestUser.isNotEmpty() && speedTestPass.isNotEmpty()
         if (speedTestEnabled) {
@@ -517,17 +533,11 @@ object XrayConfigBuilder {
                         "settings",
                         JSONObject()
                             .put("auth", "password")
-                            // Xray docs name this `users`; several clients
-                            // emit `accounts`. Send both with the same
-                            // account so either core build accepts it.
                             .put("users", JSONArray().put(account))
                             .put("accounts", JSONArray().put(account))
                             .put("udp", false),
                     ),
             )
-            // Deliberately NOT in activeInboundTags: bypass/QUIC rules must
-            // never claim speed-test traffic; the explicit rule below pins
-            // it to `proxy`.
         }
 
         val outbounds = JSONArray()
@@ -577,7 +587,6 @@ object XrayConfigBuilder {
             )
         }
 
-        // Disable QUIC: drop UDP/443 so browsers/apps fall back to faster, stabler TCP over the tunnel
         if (blockQuic) {
             rules.put(
                 JSONObject()
@@ -589,8 +598,7 @@ object XrayConfigBuilder {
             )
         }
 
-        // 1.2.7: IPv6 is captured by the TUN now; loopback/link-local/ULA
-        // must stay direct, never proxied.
+        // IPv6 loopback, link-local, ULA, and multicast stay direct.
         rules.put(
             JSONObject()
                 .put("type", "field")
@@ -600,7 +608,8 @@ object XrayConfigBuilder {
                     JSONArray()
                         .put("::1/128")
                         .put("fe80::/10")
-                        .put("fc00::/7"),
+                        .put("fc00::/7")
+                        .put("ff00::/8"),
                 )
                 .put("outboundTag", "direct"),
         )
@@ -625,7 +634,6 @@ object XrayConfigBuilder {
         }
 
         if (routingMode == RoutingMode.BYPASS_IRAN) {
-            // Pure Xray regexp bypass for .ir domains without bundling bulky geoip.dat/geosite.dat
             rules.put(
                 JSONObject()
                     .put("type", "field")
@@ -686,10 +694,6 @@ object XrayConfigBuilder {
             .distinct()
     }
 
-    /**
-     * Parses `CoreController.queryAllOutboundTrafficStats()` output:
-     * `"tag,direction,value;tag,direction,value;"` -> `(txUplinkBytes, rxDownlinkBytes)` for `"proxy"`.
-     */
     fun parseTrafficStats(raw: String, outboundTag: String = "proxy"): Pair<Long, Long> {
         if (raw.isBlank()) return 0L to 0L
         var tx = 0L

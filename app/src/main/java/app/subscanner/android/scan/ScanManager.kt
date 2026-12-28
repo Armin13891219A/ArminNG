@@ -5,12 +5,12 @@ import android.content.SharedPreferences
 import android.net.Uri
 import android.provider.OpenableColumns
 import app.subscanner.android.core.AppLanguage
+import app.subscanner.android.core.CountryGroup
+import app.subscanner.android.core.DEFAULT_LINKS
 import app.subscanner.android.core.DelayTestMode
 import app.subscanner.android.core.DelayTestType
 import app.subscanner.android.core.ImportDetector
 import app.subscanner.android.core.ImportKind
-import app.subscanner.android.core.CountryGroup
-import app.subscanner.android.core.DEFAULT_LINKS
 import app.subscanner.android.core.ImportedTextSource
 import app.subscanner.android.core.LogEntry
 import app.subscanner.android.core.LogLevel
@@ -19,14 +19,15 @@ import app.subscanner.android.core.ResultsExporter
 import app.subscanner.android.core.ScanSettings
 import app.subscanner.android.core.ScanStage
 import app.subscanner.android.core.ScanUiState
+import app.subscanner.android.core.SecureStore
 import app.subscanner.android.core.SubFetcher
 import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.ThemeMode
 import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.XrayEngine
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -39,7 +40,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
@@ -109,6 +112,7 @@ object ScanManager {
     private const val KEY_BATCH_TEST_CONCURRENCY = "batch_test_concurrency"
     private const val MAX_LOGS = 260
     private const val MAX_IMPORT_BYTES = 6 * 1024 * 1024
+    private const val MAX_PRIVATE_SUB_CONFIGS = 500
     private const val TCP_TIMEOUT_MS = 950
     private const val XRAY_BATCH_SIZE = 100
 
@@ -116,6 +120,9 @@ object ScanManager {
     private val fetcher = SubFetcher()
     private val xrayEngine = XrayEngine()
     private val pinProbeEngine = XrayEngine()
+    // Serializes all pin/sub/file batches on pinProbeEngine so overlapping probes
+    // cannot overwrite XrayEngine.activeController or race each other's loops.
+    private val pinProbeMutex = Mutex()
 
     private val _state = MutableStateFlow(ScanUiState())
     val state: StateFlow<ScanUiState> = _state.asStateFlow()
@@ -143,13 +150,6 @@ object ScanManager {
     @Volatile
     private var appContext: Context? = null
 
-    /**
-     * Scan lifecycle lock + generation token. startScan/stopScan claim or
-     * invalidate a generation atomically under [scanLock]; a finishing
-     * scan only cleans up state/foreground-service/listeners when its
-     * generation is still current, so a stopped scan's finally can never
-     * clobber the scan that replaced it.
-     */
     private val scanLock = Any()
     private val scanGeneration = AtomicInteger(0)
     private val initLock = Any()
@@ -163,13 +163,8 @@ object ScanManager {
     private fun isScanActive(gen: Int): Boolean =
         !cancelRequested && gen == scanGeneration.get()
 
-    /**
-     * One-shot listeners for a scan generation (used by the "best config
-     * automatically" flow). Each listener is invoked exactly once with
-     * true only when its cycle finishes normally; stopping the scan or
-     * having no sources reports false. Listeners are keyed by generation
-     * so a finishing scan cannot consume a newer scan's listeners.
-     */
+    private fun isFa(): Boolean = _state.value.settings.language == AppLanguage.FA
+
     private val scanFinishedListeners = mutableListOf<Pair<Int, (Boolean) -> Unit>>()
 
     private fun notifyScanFinished(success: Boolean, gen: Int) {
@@ -181,12 +176,6 @@ object ScanManager {
         listeners.forEach { (_, listener) -> runCatching { listener(success) } }
     }
 
-    /**
-     * Current wall-clock time as HH:mm:ss. A fresh [Calendar] per call:
-     * SimpleDateFormat is not thread-safe and this is called from many
-     * threads; java.time.DateTimeFormatter needs API 26+ (minSdk is 24,
-     * no core-library desugaring), so it cannot be used here.
-     */
     private fun nowTimeString(): String {
         val cal = Calendar.getInstance()
         return String.format(
@@ -256,10 +245,6 @@ object ScanManager {
             )
         }.getOrDefault(app.subscanner.android.core.VpnEngine.XRAY)
 
-        // 1.2.3 one-time migration: auto-failover used to default ON and
-        // silently switched configs (changing the exit IP). Force it OFF
-        // once for existing installs too; the user can re-enable it in
-        // Settings («تعویض خودکار کانفیگ») and that choice then sticks.
         val savedAutoFailover = if (!p.getBoolean(KEY_AUTO_FAILOVER_DEFAULT_OFF_V123, false)) {
             p.edit()
                 .putBoolean(KEY_AUTO_FAILOVER, false)
@@ -270,10 +255,6 @@ object ScanManager {
             p.getBoolean(KEY_AUTO_FAILOVER, false)
         }
 
-        // 1.2.7 one-time migration: QUIC blocking ON + MTU 1400 (only
-        // if still at the untouched 1500) — QUIC-over-TCP + MTU 1500
-        // stalled Instagram media on some Wi-Fi paths despite good
-        // ping. The user's later Settings choices stick.
         val netTuningMigrated = p.getBoolean(KEY_NET_TUNING_V127, false)
         val savedBlockQuic = app.subscanner.android.core.NetworkTuningPolicy.migrateBlockQuic(
             alreadyMigrated = netTuningMigrated,
@@ -328,17 +309,18 @@ object ScanManager {
             }.getOrDefault(DelayTestType.HTTPS),
             batchTestConcurrency = p.getInt(KEY_BATCH_TEST_CONCURRENCY, 32),
         ).normalized()
+
         val savedLinks = app.subscanner.android.core.migrateDefaultLinks(
-            app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_LINKS, DEFAULT_LINKS),
+            SecureStore.getStringAndMigrate(p, KEY_LINKS, DEFAULT_LINKS),
         )
         val loadedSubs = loadPrivateSubs(p)
-        // 1.1.7: scan links are gone; every legacy link (incl. the
-        // default) becomes a renamable sub row. Nothing is lost.
         val migratedSubs = app.subscanner.android.core.migrateScanLinksToSubs(savedLinks, loadedSubs)
         val privateSubs = loadedSubs + migratedSubs
-        if (migratedSubs.isNotEmpty()) {
+        if (migratedSubs.isNotEmpty() && !SecureStore.hasDecryptFailure(KEY_PRIVATE_SUBS)) {
             savePrivateSubs(privateSubs)
-            app.subscanner.android.core.SecureStore.putString(p, KEY_LINKS, "")
+            if (!SecureStore.hasDecryptFailure(KEY_LINKS)) {
+                SecureStore.putString(p, KEY_LINKS, "")
+            }
         }
         val imported = loadImportedFiles(p, impDir)
         val pinned = loadPinnedNodes(p)
@@ -356,6 +338,15 @@ object ScanManager {
                 totalParsed = cachedScan?.totalParsed ?: 0,
                 tcpReachable = cachedScan?.tcpReachable ?: 0,
                 xrayVersion = version,
+            )
+        }
+        if (SecureStore.hasDecryptFailure(KEY_LINKS) ||
+            SecureStore.hasDecryptFailure(KEY_PRIVATE_SUBS) ||
+            SecureStore.hasDecryptFailure(KEY_PINNED_NODES)
+        ) {
+            appendLog(
+                "Warning: Android Keystore could not decrypt saved vault; existing encrypted data was preserved.",
+                LogLevel.WARN,
             )
         }
         if (cachedScan != null && cachedScan.countries.isNotEmpty()) {
@@ -381,10 +372,6 @@ object ScanManager {
         return added.firstOrNull()
     }
 
-    /**
-     * Parses ALL supported configs present in raw clipboard text (multi-line, inline space-separated,
-     * or Base64 bundle), saves them deduplicated, and probes them all concurrently in a fast Xray batch.
-     */
     fun addMultiplePinnedFromRawConfig(
         rawText: String,
         onBatchProbed: ((okCount: Int, totalCount: Int) -> Unit)? = null,
@@ -447,15 +434,17 @@ object ScanManager {
             var updated: app.subscanner.android.core.PinnedNode? = null
             try {
                 val parsed = ParsedNode(rawConfig = target.rawConfig, details = details)
-                val verified = pinProbeEngine.testBatch(
-                    candidates = listOf(parsed),
-                    timeoutSec = maxOf(_state.value.settings.timeoutSec, 7),
-                    allowInsecure = _state.value.settings.allowInsecureTls,
-                    isCancelled = { false },
-                    onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
-                    delayMode = _state.value.settings.delayTestMode,
-                    delayType = _state.value.settings.delayTestType,
-                ).firstOrNull()
+                val verified = pinProbeMutex.withLock {
+                    pinProbeEngine.testBatch(
+                        candidates = listOf(parsed),
+                        timeoutSec = maxOf(_state.value.settings.timeoutSec, 7),
+                        allowInsecure = false,
+                        isCancelled = { false },
+                        onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
+                        delayMode = _state.value.settings.delayTestMode,
+                        delayType = _state.value.settings.delayTestType,
+                    ).firstOrNull()
+                }
 
                 if (verified != null) {
                     var savedList: List<app.subscanner.android.core.PinnedNode>? = null
@@ -532,42 +521,42 @@ object ScanManager {
         scope.launch(Dispatchers.IO) {
             val verifiedByKey = ConcurrentHashMap<String, VerifiedNode>()
             val timeoutSec = maxOf(_state.value.settings.timeoutSec, 6)
-            val allowInsecure = _state.value.settings.allowInsecureTls
             try {
                 val idByDedup = parseable.associate { (id, node) -> node.details.dedupKey() to id }
                 val batchSize = _state.value.settings.batchTestConcurrency.coerceIn(1, 32)
-                for (chunk in parseable.map { it.second }.chunked(batchSize)) {
-                    pinProbeEngine.testBatch(
-                        candidates = chunk,
-                        timeoutSec = timeoutSec,
-                        allowInsecure = allowInsecure,
-                        isCancelled = { false },
-                        onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
-                        delayMode = _state.value.settings.delayTestMode,
-                        delayType = _state.value.settings.delayTestType,
-                        onNodeVerified = { v ->
-                            val key = idByDedup[v.details.dedupKey()] ?: v.details.dedupKey()
-                            verifiedByKey[key] = v
-                            var toSave: List<app.subscanner.android.core.PinnedNode>? = null
-                            _state.update { st ->
-                                val nextList = st.pinnedNodes.map { item ->
-                                    if (item.id == key) {
-                                        item.copy(
-                                            country = v.country,
-                                            countryCode = v.countryCode,
-                                            exitIp = v.exitIp,
-                                            lastPingMs = v.pingMs,
-                                        )
-                                    } else item
+                pinProbeMutex.withLock {
+                    for (chunk in parseable.map { it.second }.chunked(batchSize)) {
+                        pinProbeEngine.testBatch(
+                            candidates = chunk,
+                            timeoutSec = timeoutSec,
+                            allowInsecure = false,
+                            isCancelled = { false },
+                            onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
+                            delayMode = _state.value.settings.delayTestMode,
+                            delayType = _state.value.settings.delayTestType,
+                            onNodeVerified = { v ->
+                                val key = idByDedup[v.details.dedupKey()] ?: v.details.dedupKey()
+                                verifiedByKey[key] = v
+                                var toSave: List<app.subscanner.android.core.PinnedNode>? = null
+                                _state.update { st ->
+                                    val nextList = st.pinnedNodes.map { item ->
+                                        if (item.id == key) {
+                                            item.copy(
+                                                country = v.country,
+                                                countryCode = v.countryCode,
+                                                exitIp = v.exitIp,
+                                                lastPingMs = v.pingMs,
+                                            )
+                                        } else item
+                                    }
+                                    toSave = nextList
+                                    st.copy(pinnedNodes = nextList, probingPinnedIds = st.probingPinnedIds - key)
                                 }
-                                toSave = nextList
-                                st.copy(pinnedNodes = nextList, probingPinnedIds = st.probingPinnedIds - key)
-                            }
-                            toSave?.let(::savePinnedNodes)
-                        },
-                    )
+                                toSave?.let(::savePinnedNodes)
+                            },
+                        )
+                    }
                 }
-                // Mark any unverified nodes in this subset as unreachable (-1) and sort healthy fastest-first
                 var finalSaved: List<app.subscanner.android.core.PinnedNode>? = null
                 _state.update { st ->
                     val nextList = st.pinnedNodes.map { item ->
@@ -638,7 +627,7 @@ object ScanManager {
     }
 
     private fun loadPinnedNodes(p: SharedPreferences): List<app.subscanner.android.core.PinnedNode> {
-        val raw = app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_PINNED_NODES, "").ifEmpty { return emptyList() }
+        val raw = SecureStore.getStringAndMigrate(p, KEY_PINNED_NODES, "").ifEmpty { return emptyList() }
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val out = ArrayList<app.subscanner.android.core.PinnedNode>(arr.length())
         for (i in 0 until arr.length()) {
@@ -681,12 +670,11 @@ object ScanManager {
                     .put("pinnedAt", item.pinnedAt),
             )
         }
-        prefs?.let { app.subscanner.android.core.SecureStore.putString(it, KEY_PINNED_NODES, arr.toString()) }
+        prefs?.let { SecureStore.putString(it, KEY_PINNED_NODES, arr.toString()) }
     }
 
     fun getExportsDir(): File? = exportsDir
 
-    /** Rename a sub to a custom name (Armin, 2026-12-27); persists and retags its configs. */
     fun renamePrivateSub(id: String, newName: String) {
         val clean = newName.trim().take(60)
         if (clean.isEmpty()) return
@@ -697,7 +685,6 @@ object ScanManager {
         _state.update { it.copy(privateSubs = next) }
     }
 
-    /** Rename a local sub (txt import / pasted configs); blank resets to the file name. */
     fun renameImportedFile(id: String, newName: String) {
         val clean = newName.trim().take(60)
         val next = _state.value.importedFiles.map {
@@ -707,10 +694,6 @@ object ScanManager {
         _state.update { it.copy(importedFiles = next) }
     }
 
-    /**
-     * Pasted configs become a local sub (Armin, 2026-12-27: everything is
-     * added sub-style) — same storage/probe path as a .txt import.
-     */
     fun addPastedConfigsAsSub(
         name: String,
         rawText: String,
@@ -733,7 +716,7 @@ object ScanManager {
                     filePath = target.absolutePath,
                     configCount = extracted.size,
                     addedAt = nowTimeString(),
-                    cachedConfigs = extracted.take(500),
+                    cachedConfigs = extracted.take(MAX_PRIVATE_SUB_CONFIGS),
                     origin = "paste",
                 )
             }.getOrNull()
@@ -748,13 +731,6 @@ object ScanManager {
         }
     }
 
-    /**
-     * Unified raw-text import (QR payloads; also usable for paste): the
-     * content is auto-detected — configs become a local sub, subscription
-     * URL(s) become subscriptions, recognized-but-unsupported profiles
-     * (WireGuard/OpenVPN) fail with a clear reason. Works while the VPN is
-     * connected; importing never touches the tunnel.
-     */
     fun importRawText(
         name: String,
         rawText: String,
@@ -830,8 +806,6 @@ object ScanManager {
         savePrivateSubs(next)
         _state.update { it.copy(privateSubs = next) }
         refreshPrivateSub(sub.id) { refreshed ->
-            // Ping the freshly added personal sub's configs right away,
-            // like other configs are pinged on app entry.
             if (refreshed != null && refreshed.cachedConfigs.isNotEmpty()) {
                 probePrivateSubConfigs(sub.id)
             }
@@ -853,13 +827,12 @@ object ScanManager {
         scope.launch(Dispatchers.IO) {
             val res = fetcher.fetchPrivateSubscription(target.url)
             if (refreshGen != refreshGenerations[id]?.get()) {
-                // A newer refresh superseded this one; do not overwrite it
-                // or clear its refreshing flag.
                 withContext(Dispatchers.Main) { onDone?.invoke(null) }
                 return@launch
             }
             var updatedItem: app.subscanner.android.core.PrivateSub? = null
             var toSave: List<app.subscanner.android.core.PrivateSub>? = null
+            val cappedCount = minOf(res.configs.size, MAX_PRIVATE_SUB_CONFIGS)
             _state.update { st ->
                 val nextList = st.privateSubs.map { item ->
                     if (item.id == id) {
@@ -873,8 +846,8 @@ object ScanManager {
                                 downloadBytes = ui?.downloadBytes ?: item.downloadBytes,
                                 totalBytes = ui?.totalBytes ?: item.totalBytes,
                                 expireEpochSec = ui?.expireEpochSec ?: item.expireEpochSec,
-                                configCount = res.configs.size,
-                                cachedConfigs = res.configs.take(500),
+                                configCount = cappedCount,
+                                cachedConfigs = res.configs.take(MAX_PRIVATE_SUB_CONFIGS),
                                 lastRefreshedAt = nowTimeString(),
                                 lastError = "",
                             )
@@ -900,7 +873,14 @@ object ScanManager {
             }
             toSave?.let(::savePrivateSubs)
             if (res.error.isEmpty()) {
-                appendLog("Private sub refreshed: ${updatedItem?.name ?: target.name} (${res.configs.size} configs)", LogLevel.OK)
+                if (res.configs.size > MAX_PRIVATE_SUB_CONFIGS) {
+                    appendLog(
+                        "Private sub refreshed: ${updatedItem?.name ?: target.name} (kept $MAX_PRIVATE_SUB_CONFIGS of ${res.configs.size} configs)",
+                        LogLevel.WARN,
+                    )
+                } else {
+                    appendLog("Private sub refreshed: ${updatedItem?.name ?: target.name} (${res.configs.size} configs)", LogLevel.OK)
+                }
             } else {
                 appendLog("Private sub issue (${target.name}): ${res.error}", LogLevel.WARN)
             }
@@ -919,7 +899,6 @@ object ScanManager {
         probeSourceConfigs(id, target.cachedConfigs, target.name, onFinished)
     }
 
-    /** Ping an imported .txt source's configs, same as a private sub. */
     fun probeImportedFileConfigs(
         id: String,
         onFinished: ((okCount: Int, totalCount: Int) -> Unit)? = null,
@@ -944,15 +923,12 @@ object ScanManager {
         val probeGen = probeGenerations
             .computeIfAbsent(id) { AtomicInteger(0) }.incrementAndGet()
         if (parseable.isEmpty()) {
-            // Clear stale results even when nothing is left to probe.
             _state.update {
                 it.copy(privateSubNodeResults = it.privateSubNodeResults + (id to emptyMap()))
             }
             onFinished?.invoke(0, 0)
             return
         }
-        // Replace previous results up front: nodes that died since the last
-        // probe must not linger in the country lists during/after this one.
         _state.update {
             it.copy(
                 probingSubIds = it.probingSubIds + id,
@@ -963,33 +939,37 @@ object ScanManager {
         scope.launch(Dispatchers.IO) {
             val found = ConcurrentHashMap<String, VerifiedNode>()
             val timeoutSec = maxOf(_state.value.settings.timeoutSec, 6)
-            val allowInsecure = _state.value.settings.allowInsecureTls
             try {
                 val batchSize = _state.value.settings.batchTestConcurrency.coerceIn(1, 32)
-                for (chunk in parseable.chunked(batchSize)) {
-                    pinProbeEngine.testBatch(
-                        candidates = chunk,
-                        timeoutSec = timeoutSec,
-                        allowInsecure = allowInsecure,
-                        isCancelled = { false },
-                        onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
-                        delayMode = _state.value.settings.delayTestMode,
-                        delayType = _state.value.settings.delayTestType,
-                        onNodeVerified = { v ->
-                            if (probeGen == probeGenerations[id]?.get()) {
-                                val key = v.details.dedupKey()
-                                found[key] = v
-                                _state.update { st ->
-                                    val prevMap = st.privateSubNodeResults[id].orEmpty()
-                                    st.copy(
-                                        privateSubNodeResults = st.privateSubNodeResults + (id to (prevMap + (key to v))),
-                                    )
+                pinProbeMutex.withLock {
+                    for (chunk in parseable.chunked(batchSize)) {
+                        if (probeGen != probeGenerations[id]?.get()) break
+                        pinProbeEngine.testBatch(
+                            candidates = chunk,
+                            timeoutSec = timeoutSec,
+                            allowInsecure = false,
+                            isCancelled = { probeGen != probeGenerations[id]?.get() },
+                            onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
+                            delayMode = _state.value.settings.delayTestMode,
+                            delayType = _state.value.settings.delayTestType,
+                            onNodeVerified = { v ->
+                                if (probeGen == probeGenerations[id]?.get()) {
+                                    val key = v.details.dedupKey()
+                                    found[key] = v
+                                    _state.update { st ->
+                                        val prevMap = st.privateSubNodeResults[id].orEmpty()
+                                        st.copy(
+                                            privateSubNodeResults = st.privateSubNodeResults + (id to (prevMap + (key to v))),
+                                        )
+                                    }
                                 }
-                            }
-                        },
-                    )
+                            },
+                        )
+                    }
                 }
-                appendLog("Source scan complete: ${found.size}/${parseable.size} reachable ($displayName)", LogLevel.OK)
+                if (probeGen == probeGenerations[id]?.get()) {
+                    appendLog("Source scan complete: ${found.size}/${parseable.size} reachable ($displayName)", LogLevel.OK)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Throwable) {
@@ -1021,7 +1001,7 @@ object ScanManager {
     }
 
     private fun loadPrivateSubs(p: SharedPreferences): List<app.subscanner.android.core.PrivateSub> {
-        val raw = app.subscanner.android.core.SecureStore.getStringAndMigrate(p, KEY_PRIVATE_SUBS, "").ifEmpty { return emptyList() }
+        val raw = SecureStore.getStringAndMigrate(p, KEY_PRIVATE_SUBS, "").ifEmpty { return emptyList() }
         val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
         val out = ArrayList<app.subscanner.android.core.PrivateSub>(arr.length())
         for (i in 0 until arr.length()) {
@@ -1055,7 +1035,7 @@ object ScanManager {
         val arr = JSONArray()
         for (item in list.take(50)) {
             val cfgsArr = JSONArray()
-            item.cachedConfigs.take(500).forEach { cfgsArr.put(it) }
+            item.cachedConfigs.take(MAX_PRIVATE_SUB_CONFIGS).forEach { cfgsArr.put(it) }
             arr.put(
                 JSONObject()
                     .put("id", item.id)
@@ -1071,13 +1051,11 @@ object ScanManager {
                     .put("nameCustomized", item.nameCustomized),
             )
         }
-        prefs?.let { app.subscanner.android.core.SecureStore.putString(it, KEY_PRIVATE_SUBS, arr.toString()) }
+        prefs?.let { SecureStore.putString(it, KEY_PRIVATE_SUBS, arr.toString()) }
     }
 
     fun buildBackupPayload(): app.subscanner.android.core.BackupManager.BackupPayload {
         val st = _state.value
-        // Imported/pasted local subs exist only as files on this device;
-        // carry their full config text so a restore does not lose them.
         val imported = st.importedFiles.mapNotNull { src ->
             val text = readImportedSourceText(src)
                 ?: src.cachedConfigs.joinToString("\n")
@@ -1086,7 +1064,6 @@ object ScanManager {
             } else {
                 app.subscanner.android.core.BackupManager.ImportedSourceBackup(
                     name = src.displayName,
-                    // Matches BackupManager's per-file restore cap.
                     configsText = text.take(MAX_BACKUP_IMPORTED_CHARS),
                 )
             }
@@ -1102,7 +1079,6 @@ object ScanManager {
 
     private const val MAX_BACKUP_IMPORTED_CHARS = 2 * 1024 * 1024
 
-    /** Full text of an imported source file, only from the app-owned dir. */
     private fun readImportedSourceText(src: ImportedTextSource): String? {
         val dir = importedDir ?: return null
         return try {
@@ -1119,16 +1095,12 @@ object ScanManager {
     }
 
     fun applyBackupPayload(payload: app.subscanner.android.core.BackupManager.BackupPayload) {
-        // Old backups carry scan links; they become subs like at init.
         val restoredSubs = payload.privateSubs +
             app.subscanner.android.core.migrateScanLinksToSubs(payload.linksText, payload.privateSubs)
         savePrivateSubs(restoredSubs)
         savePinnedNodes(payload.pinnedNodes)
         updateSettings { payload.settings }
 
-        // Imported/pasted local subs: replace the current set with the
-        // backup's. An empty list means a pre-v2 backup (or genuinely
-        // none); keep current local subs then instead of wiping them.
         val oldImported = _state.value.importedFiles
         val restoredImported = if (payload.importedFiles.isEmpty()) {
             null
@@ -1160,7 +1132,6 @@ object ScanManager {
         )
     }
 
-    /** Writes restored local subs back into the app-owned imported dir. */
     private fun restoreImportedFiles(
         backups: List<app.subscanner.android.core.BackupManager.ImportedSourceBackup>,
     ): List<ImportedTextSource>? {
@@ -1190,7 +1161,7 @@ object ScanManager {
                     filePath = target.absolutePath,
                     configCount = extracted.size,
                     addedAt = nowTimeString(),
-                    cachedConfigs = extracted.take(500),
+                    cachedConfigs = extracted.take(MAX_PRIVATE_SUB_CONFIGS),
                     origin = "txt",
                 ),
             )
@@ -1211,13 +1182,6 @@ object ScanManager {
         }
     }
 
-    /**
-     * Unified file import with auto-detection: share-link lists, Base64
-     * bundles, Xray/sing-box JSON, Clash YAML and SIP008 become a local
-     * sub; a file holding only subscription URL(s) adds subscriptions;
-     * WireGuard/OpenVPN profiles fail with a clear reason. Works while
-     * the VPN is connected; importing never touches the tunnel.
-     */
     fun importTextFile(
         context: Context,
         uri: Uri,
@@ -1274,7 +1238,7 @@ object ScanManager {
                         filePath = target.absolutePath,
                         configCount = extracted.size,
                         addedAt = nowTimeString(),
-                        cachedConfigs = extracted.take(500),
+                        cachedConfigs = extracted.take(MAX_PRIVATE_SUB_CONFIGS),
                     )
                     val next = _state.value.importedFiles + imported
                     saveImportedFiles(next)
@@ -1284,8 +1248,6 @@ object ScanManager {
                         LogLevel.OK,
                     )
                     outcome = outcome.copy(source = imported)
-                    // A file import is a local sub: ping its configs right
-                    // away, exactly like a freshly pasted personal sub.
                     probeImportedFileConfigs(imported.id)
                 }
 
@@ -1360,7 +1322,7 @@ object ScanManager {
                         configCount = obj.optInt("configCount", 0),
                         addedAt = obj.optString("addedAt", ""),
                         cachedConfigs = runCatching {
-                            SubParser.extractConfigLines(f.readText(Charsets.UTF_8)).take(500)
+                            SubParser.extractConfigLines(f.readText(Charsets.UTF_8)).take(MAX_PRIVATE_SUB_CONFIGS)
                         }.getOrDefault(emptyList()),
                         customName = obj.optString("customName", ""),
                         origin = obj.optString("origin", "txt"),
@@ -1483,13 +1445,10 @@ object ScanManager {
         if (!autoStartedOnLaunch.compareAndSet(false, true)) return
         appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
         startScan(context, preserveExistingResults = true)
-        // Personal-sub configs get their ping measured on app entry too,
-        // not only via the manual "ping all" button.
         _state.value.privateSubs.forEach { sub ->
             if (sub.cachedConfigs.isNotEmpty()) {
                 probePrivateSubConfigs(sub.id)
             } else {
-                // Migrated/default sub never fetched yet: fetch, then ping.
                 refreshPrivateSub(sub.id) { refreshed ->
                     if (refreshed != null && refreshed.cachedConfigs.isNotEmpty()) {
                         probePrivateSubConfigs(sub.id)
@@ -1502,12 +1461,6 @@ object ScanManager {
             .forEach { probeImportedFileConfigs(it.id) }
     }
 
-    /**
-     * Starts a scan, or attaches [onFinished] to the scan already running.
-     * Returns false only when there is nothing to scan. With [singleCycle]
-     * the loop stops after one cycle even if an auto-rescan interval is set
-     * (the auto-best flow must connect as soon as its scan is done).
-     */
     fun startScan(
         context: Context,
         preserveExistingResults: Boolean = false,
@@ -1522,7 +1475,6 @@ object ScanManager {
         synchronized(scanLock) {
             val active = scanJob?.let { !it.isCompleted } == true
             if (active) {
-                // Attach to the running scan's generation.
                 if (onFinished != null) {
                     scanFinishedListeners.add(scanGeneration.get() to onFinished)
                 }
@@ -1552,10 +1504,6 @@ object ScanManager {
         }
         ScanForegroundService.start(context, gen)
         claimedJob.start()
-        // Global scan (Armin, 2026-12-27): ONE scan covers everything —
-        // every sub incl. the default (in the loop above)
-        // and each sub/txt config's own ping (here), so tagged configs
-        // in the country lists refresh together with the scan results.
         _state.value.privateSubs
             .filter { it.cachedConfigs.isNotEmpty() }
             .forEach { probePrivateSubConfigs(it.id) }
@@ -1570,14 +1518,10 @@ object ScanManager {
         val job: Job?
         synchronized(scanLock) {
             stoppedGen = scanGeneration.get()
-            // Invalidate the running generation first: its finally will
-            // see a stale generation and skip all shared cleanup.
             scanGeneration.incrementAndGet()
             cancelRequested = true
             job = scanJob
             scanJob = null
-            // Inside the lock so a scan claimed right after cannot have
-            // its xray batch stopped by this call.
             xrayEngine.stopActive()
             val hadResults = _state.value.countries.isNotEmpty()
             _state.update {
@@ -1631,7 +1575,12 @@ object ScanManager {
                     )
                 }
                 appendLog("Cycle #$cycle · Resolving sources", LogLevel.INFO)
-                ScanForegroundService.updateNotification(appCtx, "Fetching sources…", 5, gen)
+                ScanForegroundService.updateNotification(
+                    appCtx,
+                    if (isFa()) "در حال دریافت منابع…" else "Fetching sources…",
+                    5,
+                    gen,
+                )
 
                 runSingleCycle(gen, appCtx, rawLinks, localFiles, preserveExistingResults = keepOld)
 
@@ -1639,7 +1588,12 @@ object ScanManager {
                 if (!isScanActive(gen) || singleCycle || intervalMin <= 0) break
 
                 appendLog("Next auto-scan in ${intervalMin}m", LogLevel.INFO)
-                ScanForegroundService.updateNotification(appCtx, "Waiting ${intervalMin}m for next cycle", 100, gen)
+                ScanForegroundService.updateNotification(
+                    appCtx,
+                    if (isFa()) "اسکن بعدی در ${intervalMin} دقیقه" else "Waiting ${intervalMin}m for next cycle",
+                    100,
+                    gen,
+                )
                 val endAt = System.currentTimeMillis() + intervalMin * 60_000L
                 while (isScanActive(gen) && System.currentTimeMillis() < endAt) {
                     delay(500)
@@ -1654,9 +1608,6 @@ object ScanManager {
                 _state.update { it.copy(stage = ScanStage.ERROR) }
             }
         } finally {
-            // Only the current generation cleans up shared state; a scan
-            // replaced via stop+start must not stop the new scan's xray,
-            // foreground service, isRunning flag, or listeners.
             var notifySuccess: Boolean? = null
             synchronized(scanLock) {
                 if (gen == scanGeneration.get()) {
@@ -1683,7 +1634,6 @@ object ScanManager {
         val settings = _state.value.settings
         val rawUniqueLines = LinkedHashSet<String>()
 
-        // Load imported local .txt config files first
         if (localFiles.isNotEmpty()) {
             val base = importedDir?.let { runCatching { it.canonicalFile }.getOrNull() }
             withContext(Dispatchers.IO) {
@@ -1722,7 +1672,12 @@ object ScanManager {
         _state.update { it.copy(progress = 0.05f) }
 
         if (subUrls.isNotEmpty()) {
-            ScanForegroundService.updateNotification(appCtx, "Fetching ${subUrls.size} sources…", 5, gen)
+            ScanForegroundService.updateNotification(
+                appCtx,
+                if (isFa()) "دریافت ${subUrls.size} منبع…" else "Fetching ${subUrls.size} sources…",
+                5,
+                gen,
+            )
 
             val fetchSem = Semaphore(4)
             val fetchedDone = AtomicInteger(0)
@@ -1739,9 +1694,9 @@ object ScanManager {
                             appendLog("Fetched ${list.size} lines ($done/$totalUrls) · ${SubFetcher.redactUrlForLog(url)}", LogLevel.INFO)
                             ScanForegroundService.updateNotification(
                                 appCtx,
-                                "Fetching $done/$totalUrls sources…",
+                                if (isFa()) "دریافت $done/$totalUrls منبع…" else "Fetching $done/$totalUrls sources…",
                                 (frac * 100).toInt(),
-                            gen,
+                                gen,
                             )
                             list
                         }
@@ -1805,7 +1760,6 @@ object ScanManager {
         }
 
         val scanStartMs = System.currentTimeMillis()
-        // Stage 1: Deduplicated parallel DNS + fast async TCP pre-check
         val dnsCache = ConcurrentHashMap<String, String>()
         val uniqueDomains = uniqueTargets.asSequence()
             .map { it.details.host.trim().trim('[', ']') }
@@ -1847,11 +1801,6 @@ object ScanManager {
                         val ip = dnsCache[hostKey] ?: resolveHostIpv4(hostKey, dnsCache)
                         val result = if (ip.isNotEmpty()) {
                             val ping = if (node.details.protocol == "hysteria2") {
-                                // UDP/QUIC cannot be TCP-probed, so the TCP
-                                // delay is unknown. tcpPingMs is only used to
-                                // order candidates for stage 2, so unknown
-                                // sorts last instead of faking a 1 ms ping
-                                // that put every Hysteria2 node first.
                                 Int.MAX_VALUE
                             } else {
                                 tcpConnectPingMs(ip, node.details.port, timeoutMs = TCP_TIMEOUT_MS)
@@ -1875,41 +1824,36 @@ object ScanManager {
                             }
                             ScanForegroundService.updateNotification(
                                 appCtx,
-                                "TCP check $c/$total · $reach reachable",
+                                if (isFa()) "تست TCP: $c/$total · $reach پاسخگو" else "TCP check $c/$total · $reach reachable",
                                 (frac * 100).toInt(),
-                            gen,
+                                gen,
                             )
                         }
                         result
                     }
                 }
             }.awaitAll().filterNotNull().let { reachable ->
-                        // Hysteria2 (UDP) has no TCP delay; sorting unknown
-                        // last pushed often-fastest UDP exits into the final
-                        // batches, so they were missing when connecting.
-                        // Interleave them evenly among TCP-ranked candidates
-                        // (ordering only; no fake delay is displayed).
-                        val known = reachable.filter { it.tcpPingMs != Int.MAX_VALUE }
-                            .sortedBy { it.tcpPingMs }
-                        val unknown = reachable.filter { it.tcpPingMs == Int.MAX_VALUE }
-                        if (unknown.isEmpty() || known.isEmpty()) {
-                            known + unknown
-                        } else {
-                            val merged = ArrayList<ParsedNode>(reachable.size)
-                            val step = (known.size.toFloat() / unknown.size).coerceAtLeast(1f)
-                            var nextUnknownAt = step
-                            var ui = 0
-                            known.forEachIndexed { idx, node ->
-                                merged.add(node)
-                                while (ui < unknown.size && idx + 1 >= nextUnknownAt) {
-                                    merged.add(unknown[ui++])
-                                    nextUnknownAt += step
-                                }
-                            }
-                            while (ui < unknown.size) merged.add(unknown[ui++])
-                            merged
+                val known = reachable.filter { it.tcpPingMs != Int.MAX_VALUE }
+                    .sortedBy { it.tcpPingMs }
+                val unknown = reachable.filter { it.tcpPingMs == Int.MAX_VALUE }
+                if (unknown.isEmpty() || known.isEmpty()) {
+                    known + unknown
+                } else {
+                    val merged = ArrayList<ParsedNode>(reachable.size)
+                    val step = (known.size.toFloat() / unknown.size).coerceAtLeast(1f)
+                    var nextUnknownAt = step
+                    var ui = 0
+                    known.forEachIndexed { idx, node ->
+                        merged.add(node)
+                        while (ui < unknown.size && idx + 1 >= nextUnknownAt) {
+                            merged.add(unknown[ui++])
+                            nextUnknownAt += step
                         }
                     }
+                    while (ui < unknown.size) merged.add(unknown[ui++])
+                    merged
+                }
+            }
         }
 
         val tcpSec = (System.currentTimeMillis() - scanStartMs) / 1000L
@@ -1922,7 +1866,6 @@ object ScanManager {
             return
         }
 
-        // Stage 2: High-concurrency Xray-core tunnel + fail-fast HTTPS Exit-IP verification
         _state.update { it.copy(stage = ScanStage.XRAY, progress = 0.50f, tcpReachable = candidates.size) }
         val verifiedAll = ArrayList<VerifiedNode>()
         val verifiedLock = Any()
@@ -1938,7 +1881,7 @@ object ScanManager {
             val okNodes = xrayEngine.testBatch(
                 candidates = batch,
                 timeoutSec = settings.timeoutSec,
-                allowInsecure = settings.allowInsecureTls,
+                allowInsecure = false,
                 isCancelled = { !isScanActive(gen) },
                 onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
                 errorBudget = errorBudget,
@@ -1996,9 +1939,9 @@ object ScanManager {
             appendLog("Xray $doneCandidates/${candidates.size} · $uniq unique Exit IPs", LogLevel.INFO)
             ScanForegroundService.updateNotification(
                 appCtx,
-                "Xray $doneCandidates/${candidates.size} · $uniq working",
+                if (isFa()) "تست Xray: $doneCandidates/${candidates.size} · $uniq سالم" else "Xray $doneCandidates/${candidates.size} · $uniq working",
                 (frac * 100).toInt(),
-            gen,
+                gen,
             )
         }
 
@@ -2053,13 +1996,6 @@ object ScanManager {
         return ip
     }
 
-    /**
-     * Stage-1 pre-check delay: one direct TCP handshake (SYN -> SYN/ACK) to
-     * the server, excluding DNS because [ip] is already resolved. This only
-     * orders candidates for the Xray stage; it is not the displayed tunnel
-     * delay, which GeoProbe measures as warm HTTPS TTFB through the tunnel.
-     * Rounded to the nearest millisecond instead of truncated.
-     */
     private fun tcpConnectPingMs(ip: String, port: Int, timeoutMs: Int): Int? {
         val startNs = System.nanoTime()
         return try {
@@ -2080,8 +2016,6 @@ object ScanManager {
     }
 
     private fun appendLog(message: String, level: LogLevel) {
-        // Subscription URLs carry tokens in path/query: never log them raw,
-        // wherever the message was built.
         val entry = LogEntry(
             timestamp = nowTimeString(),
             message = SubFetcher.redactUrlsInText(message),
