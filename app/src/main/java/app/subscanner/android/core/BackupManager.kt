@@ -286,7 +286,7 @@ object BackupManager {
             autoIntervalMin = sObj.optInt("autoIntervalMin", 0).coerceIn(0, 60),
             allowInsecureTls = sObj.optBoolean("allowInsecureTls", false),
             skipPrivateHosts = sObj.optBoolean("skipPrivateHosts", true),
-            autoFailover = sObj.optBoolean("autoFailover", true),
+            autoFailover = sObj.optBoolean("autoFailover", false),
             vpnEngine = enumOrDefault(sObj.optString("vpnEngine"), VpnEngine.XRAY),
             routingMode = enumOrDefault(sObj.optString("routingMode"), RoutingMode.BYPASS_LAN),
             dnsPreset = enumOrDefault(sObj.optString("dnsPreset"), DnsPreset.CLOUDFLARE),

@@ -139,7 +139,9 @@ data class ScanSettings(
     val autoIntervalMin: Int = 0, // 0 = single run (off)
     val allowInsecureTls: Boolean = false, // Secure by default
     val skipPrivateHosts: Boolean = true,
-    val autoFailover: Boolean = true,
+    // 1.2.3: OFF by default — auto-switching changed the exit IP without
+    // the user asking; opt-in via Settings «تعویض خودکار کانفیگ».
+    val autoFailover: Boolean = false,
     val vpnEngine: VpnEngine = VpnEngine.XRAY,
     val routingMode: RoutingMode = RoutingMode.BYPASS_LAN,
     val dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,

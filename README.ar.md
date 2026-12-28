@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Version](https://img.shields.io/badge/version-1.2.2-success)](#install)
+[![Version](https://img.shields.io/badge/version-1.2.3-success)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/Armin13891219A/ArminNG/total)](https://github.com/Armin13891219A/ArminNG/releases)
 
@@ -28,7 +28,7 @@
 - ✅ **Two engines** — Xray-core + Firefox VPN / Fastly MASQUE, auto-failover 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 Version **1.2.2** (versionCode 35). `applicationId` remains `app.subscanner.android` for update/backup compatibility.
+> 📌 Version **1.2.3** (versionCode 36). `applicationId` remains `app.subscanner.android` for update/backup compatibility.
 
 <a id="features"></a>
 ## 💡 الميزات

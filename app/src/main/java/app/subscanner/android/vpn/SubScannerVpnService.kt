@@ -13,6 +13,7 @@ import androidx.core.app.NotificationCompat
 import app.subscanner.android.MainActivity
 import app.subscanner.android.R
 import app.subscanner.android.core.ConnectProbe
+import app.subscanner.android.core.FailoverPolicy
 import app.subscanner.android.core.SpeedTest
 import app.subscanner.android.core.SpeedTestPhase
 import app.subscanner.android.core.LogLevel
@@ -447,6 +448,13 @@ class SubScannerVpnService : VpnService() {
     }
 
     private suspend fun switchCoreNode(next: VerifiedNode, isFailover: Boolean) {
+        // Hard guard (1.2.3): an automatic switch is impossible while the
+        // «تعویض خودکار کانفیگ» setting is off, even if a health check
+        // started before the user turned it off. Manual switches pass.
+        if (isFailover && !ScanManager.state.value.settings.autoFailover) {
+            VpnManager.logVpn("Auto-switch is off in Settings — staying on the chosen config", LogLevel.INFO)
+            return
+        }
         if (vpnInterface == null) {
             establishAndStart(next)
             return
@@ -545,9 +553,12 @@ class SubScannerVpnService : VpnService() {
                         updateNotification(curNode, snap.pingMs, dRx, dTx)
                     }
 
-                    // Periodic health check & Auto-Failover
-                    val failoverEnabled = ScanManager.state.value.settings.autoFailover
-                    if (failoverEnabled && VpnManager.state.value.status == VpnStatus.CONNECTED && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null && curNode.details.protocol != "firefox") {
+                    // Periodic health check. It always refreshes the honest
+                    // ping, but it may only SWITCH configs when the user
+                    // enabled «تعویض خودکار کانفیگ» (auto-failover, default
+                    // OFF since 1.2.3). When off we stay on the chosen
+                    // config and just report the missed check.
+                    if (VpnManager.state.value.status == VpnStatus.CONNECTED && ticks % HEALTH_CHECK_INTERVAL_SEC == 0 && curNode != null && curNode.details.protocol != "firefox") {
                         val delayMs = runCatching { ctrl.measureDelay(DELAY_PROBE_URL) }.getOrDefault(-1L)
                         if (delayMs > 0L) {
                             consecutiveFails = 0
@@ -555,8 +566,9 @@ class SubScannerVpnService : VpnService() {
                             requestTileRefresh()
                         } else {
                             consecutiveFails++
-                            VpnManager.logVpn("VPN health check missed ($consecutiveFails/2)", LogLevel.WARN)
-                            if (consecutiveFails >= 2) {
+                            val failoverEnabled = ScanManager.state.value.settings.autoFailover
+                            if (FailoverPolicy.shouldAutoSwitch(failoverEnabled, consecutiveFails)) {
+                                VpnManager.logVpn("VPN health check missed ($consecutiveFails/${FailoverPolicy.FAIL_THRESHOLD}) — auto-switching config", LogLevel.WARN)
                                 failedKeys.add(curNode.details.dedupKey())
                                 val fallback = VpnManager.pickBestCandidate(excludeKeys = failedKeys)
                                 if (fallback != null) {
@@ -565,6 +577,14 @@ class SubScannerVpnService : VpnService() {
                                 } else {
                                     failedKeys.clear()
                                 }
+                            } else if (!failoverEnabled) {
+                                // Honest state, no silent switch: ping is
+                                // unknown/dead, config stays the user's pick.
+                                VpnManager.updateState { it.copy(pingMs = 0) }
+                                VpnManager.logVpn("VPN health check missed — auto-switch is off, staying on the chosen config", LogLevel.WARN)
+                                requestTileRefresh()
+                            } else {
+                                VpnManager.logVpn("VPN health check missed ($consecutiveFails/${FailoverPolicy.FAIL_THRESHOLD})", LogLevel.WARN)
                             }
                         }
                     }

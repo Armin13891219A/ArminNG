@@ -69,6 +69,7 @@ object ScanManager {
     private const val KEY_PERF_MIGRATED_V2 = "perf_migrated_v2"
     private const val KEY_PINNED_NODES = "pinned_nodes"
     private const val KEY_AUTO_FAILOVER = "auto_failover"
+    private const val KEY_AUTO_FAILOVER_DEFAULT_OFF_V123 = "auto_failover_default_off_v123"
     private const val KEY_VPN_ENGINE = "vpn_engine"
     private const val KEY_SPLIT_PACKAGES = "split_tunnel_packages"
     private const val KEY_SPLIT_MODE = "split_tunnel_mode"
@@ -185,13 +186,27 @@ object ScanManager {
             )
         }.getOrDefault(app.subscanner.android.core.VpnEngine.XRAY)
 
+        // 1.2.3 one-time migration: auto-failover used to default ON and
+        // silently switched configs (changing the exit IP). Force it OFF
+        // once for existing installs too; the user can re-enable it in
+        // Settings («تعویض خودکار کانفیگ») and that choice then sticks.
+        val savedAutoFailover = if (!p.getBoolean(KEY_AUTO_FAILOVER_DEFAULT_OFF_V123, false)) {
+            p.edit()
+                .putBoolean(KEY_AUTO_FAILOVER, false)
+                .putBoolean(KEY_AUTO_FAILOVER_DEFAULT_OFF_V123, true)
+                .apply()
+            false
+        } else {
+            p.getBoolean(KEY_AUTO_FAILOVER, false)
+        }
+
         val settings = ScanSettings(
             concurrency = initConcurrency.coerceIn(20, 160),
             timeoutSec = initTimeout.coerceIn(2, 12),
             autoIntervalMin = p.getInt(KEY_INTERVAL, 0).coerceIn(0, 60),
             allowInsecureTls = p.getBoolean(KEY_ALLOW_INSECURE, false),
             skipPrivateHosts = p.getBoolean(KEY_SKIP_PRIVATE, true),
-            autoFailover = p.getBoolean(KEY_AUTO_FAILOVER, true),
+            autoFailover = savedAutoFailover,
             vpnEngine = savedEngine,
             routingMode = savedRouting,
             dnsPreset = savedDns,
