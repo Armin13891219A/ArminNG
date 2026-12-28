@@ -28,6 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
@@ -43,9 +45,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -1205,6 +1210,16 @@ private fun AddSheet(
 }
 
 /**
+ * A sub rename can be saved (and its sheet dismissed) only for a real
+ * change: blank or unchanged names keep the sheet open (Armin,
+ * 2026-12-28: after tapping Save the sheet must go down by itself).
+ */
+internal fun subRenameSaveDismisses(draft: String, currentTitle: String): Boolean {
+    val trimmed = draft.trim()
+    return trimmed.isNotEmpty() && trimmed != currentTitle
+}
+
+/**
  * A sub's own configs (Armin, 2026-12-27): tapping a sub row in
  * «کانفیگ‌ها» opens this sheet listing ALL its configs — verified ones
  * first by ping, the rest after — with connect/pin/copy per config and
@@ -1265,6 +1280,17 @@ private fun SubDetailSheet(
     }
     val reachable = rows.count { it.third != null && it.third!!.pingMs > 0 }
     var nameDraft by remember(title) { mutableStateOf(title) }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    // Saving a new sub name closes the sheet (Armin, 2026-12-28); an
+    // invalid/unchanged name never reaches here because Save stays
+    // disabled, so the sheet simply stays open in that case.
+    fun saveNameAndDismiss() {
+        if (!subRenameSaveDismisses(nameDraft, title)) return
+        keyboardController?.hide()
+        focusManager.clearFocus()
+        closeAnimated { onRename(nameDraft.trim()) }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -1347,6 +1373,8 @@ private fun SubDetailSheet(
                             value = nameDraft,
                             onValueChange = { nameDraft = it },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { saveNameAndDismiss() }),
                             textStyle = TextStyle(
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkPrimary,
@@ -1360,17 +1388,17 @@ private fun SubDetailSheet(
                         modifier = Modifier
                             .height(42.dp)
                             .clip(RoundedCornerShape(11.dp))
-                            .clickable(enabled = nameDraft.trim().isNotEmpty() && nameDraft.trim() != title) {
-                                onRename(nameDraft.trim())
+                            .clickable(enabled = subRenameSaveDismisses(nameDraft, title)) {
+                                saveNameAndDismiss()
                             },
                         shape = RoundedCornerShape(11.dp),
-                        color = if (nameDraft.trim().isNotEmpty() && nameDraft.trim() != title) c.accent else c.surfaceElevated,
+                        color = if (subRenameSaveDismisses(nameDraft, title)) c.accent else c.surfaceElevated,
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
                             Text(
                                 text = s.saveNameBtn,
                                 fontFamily = VazirmatnFontFamily,
-                                color = if (nameDraft.trim().isNotEmpty() && nameDraft.trim() != title) c.accentInk else c.inkMuted,
+                                color = if (subRenameSaveDismisses(nameDraft, title)) c.accentInk else c.inkMuted,
                                 fontSize = 12.5.sp,
                                 fontWeight = FontWeight.Bold,
                             )
