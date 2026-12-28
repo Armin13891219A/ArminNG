@@ -10,10 +10,13 @@ const {
   nativeTheme,
   dialog,
   shell,
+  screen,
+  powerMonitor,
 } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
+const net = require('net');
 const https = require('https');
 const { execFile, execFileSync } = require('child_process');
 
@@ -31,6 +34,21 @@ const PROXY_BYPASS_LIST =
 
 const MAX_LOG_ENTRIES = 600;
 const MAX_IMPORT_BYTES = 10 * 1024 * 1024;
+const VIRTUAL_IFACE_RE = /(wsl|hyper-v|vethernet|docker|vmware|virtualbox|vbox|tap-windows|tailscale|zerotier|loopback|npcap|bluetooth|wintun|sing-tun|teredo|isatap)/i;
+
+// Support true USB portability when running electron-builder portable .exe
+if (process.env.PORTABLE_EXECUTABLE_DIR) {
+  try {
+    const portableDir = path.join(process.env.PORTABLE_EXECUTABLE_DIR, 'ArminNg-Data');
+    fs.mkdirSync(portableDir, { recursive: true });
+    const probeFile = path.join(portableDir, '.write-test');
+    fs.writeFileSync(probeFile, 'ok', 'utf8');
+    fs.unlinkSync(probeFile);
+    app.setPath('userData', portableDir);
+  } catch (_) {
+    // Directory is read-only; fall back cleanly to default %APPDATA%
+  }
+}
 
 let mainWindow = null;
 let tray = null;
@@ -69,11 +87,15 @@ let appState = {
 let vpnStatus = {
   state: 'disconnected', // 'disconnected' | 'connecting' | 'connected' | 'error'
   configId: null,
+  activeConfigSnapshot: null,
   pingMs: null,
   error: null,
   systemProxyActive: false,
   connectedAt: null,
 };
+
+let activeSocksPort = DEFAULT_SETTINGS.socksPort;
+let activeHttpPort = DEFAULT_SETTINGS.httpPort;
 
 let scanState = {
   running: false,
@@ -83,8 +105,16 @@ let scanState = {
   currentId: null,
 };
 
+let connectAttemptId = 0;
+let activeConnectController = null;
 let activeScanController = null;
+const activeSingleScanControllers = new Map();
 let xrayManager = null;
+
+// Debounced async persistence state
+let saveTimer = null;
+let saveInFlight = false;
+let savePending = false;
 
 // ============================================================================
 // LOGGING
@@ -115,7 +145,7 @@ function sendToRenderer(channel, payload) {
 }
 
 // ============================================================================
-// PERSISTENCE
+// PERSISTENCE (DEBOUNCED ASYNC WITH WINDOWS RETRY + SYNC FLUSH ON EXIT)
 // ============================================================================
 function loadState() {
   try {
@@ -129,29 +159,94 @@ function loadState() {
         pinnedCountries: Array.isArray(parsed.pinnedCountries) ? parsed.pinnedCountries : [],
         selectedConfigId: typeof parsed.selectedConfigId === 'string' ? parsed.selectedConfigId : null,
       };
-      // Clamp numeric settings safely
       appState.settings.scanConcurrency = clampInt(appState.settings.scanConcurrency, 1, 32, 8);
       appState.settings.scanTimeoutMs = clampInt(appState.settings.scanTimeoutMs, 1500, 15000, 5000);
       appState.settings.socksPort = clampInt(appState.settings.socksPort, 1024, 65530, 10808);
       appState.settings.httpPort = clampInt(appState.settings.httpPort, 1024, 65530, 10809);
+      if (appState.settings.socksPort === appState.settings.httpPort) {
+        appState.settings.httpPort = appState.settings.socksPort < 65530
+          ? appState.settings.socksPort + 1
+          : appState.settings.socksPort - 1;
+      }
+      if (!isValidDnsServer(appState.settings.dnsServer)) {
+        appState.settings.dnsServer = DEFAULT_SETTINGS.dnsServer;
+      }
     }
   } catch (err) {
     addLog('app', 'warn', `Failed to load saved state, using defaults: ${err.message}`);
   }
 }
 
-function saveState() {
+async function writeStateAsync() {
+  if (!statePath) return;
+  if (saveInFlight) {
+    savePending = true;
+    return;
+  }
+  saveInFlight = true;
+  savePending = false;
+  const payload = JSON.stringify(appState);
+  const tmp = `${statePath}.tmp`;
+
   try {
-    const tmp = `${statePath}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(appState, null, 2), 'utf8');
-    fs.renameSync(tmp, statePath);
+    await fs.promises.writeFile(tmp, payload, 'utf8');
+    for (let i = 0; i < 4; i++) {
+      try {
+        await fs.promises.rename(tmp, statePath);
+        break;
+      } catch (err) {
+        if (i === 3) {
+          await fs.promises.writeFile(statePath, payload, 'utf8');
+          await fs.promises.unlink(tmp).catch(() => {});
+        } else {
+          await new Promise((r) => setTimeout(r, 80 * (i + 1)));
+        }
+      }
+    }
   } catch (err) {
     addLog('app', 'error', `Failed to save state: ${err.message}`);
+  } finally {
+    saveInFlight = false;
+    if (savePending) {
+      savePending = false;
+      writeStateAsync();
+    }
+  }
+}
+
+function scheduleSaveState() {
+  if (saveTimer) clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    writeStateAsync();
+  }, 160);
+}
+
+function flushStateSync() {
+  if (saveTimer) {
+    clearTimeout(saveTimer);
+    saveTimer = null;
+  }
+  if (!statePath) return;
+  try {
+    const payload = JSON.stringify(appState);
+    const tmp = `${statePath}.tmp`;
+    fs.writeFileSync(tmp, payload, 'utf8');
+    try {
+      fs.renameSync(tmp, statePath);
+    } catch (_) {
+      fs.writeFileSync(statePath, payload, 'utf8');
+      try {
+        fs.unlinkSync(tmp);
+      } catch (_) {}
+    }
+  } catch (_) {
+    // Best-effort sync flush during teardown
   }
 }
 
 function emitState() {
-  saveState();
+  scheduleSaveState();
   sendToRenderer('event:stateUpdated', getPublicState());
 }
 
@@ -164,8 +259,9 @@ function getPublicState() {
     selectedConfigId: appState.selectedConfigId,
     vpnStatus,
     scanState,
-    hasProxyBackup: fs.existsSync(proxyBackupPath),
+    hasProxyBackup: Boolean(proxyBackupPath && fs.existsSync(proxyBackupPath)),
     systemDark: nativeTheme.shouldUseDarkColors,
+    isMaximized: Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isMaximized()),
   };
 }
 
@@ -175,10 +271,27 @@ function clampInt(val, min, max, fallback) {
   return Math.max(min, Math.min(max, n));
 }
 
+function isValidDnsServer(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return false;
+  if (s === 'localhost') return true;
+  if (net.isIP(s)) return true;
+  if (/^(https|tls|quic):\/\/[a-z0-9.-]+(?::\d{1,5})?(?:\/[^\s]*)?$/i.test(s)) return true;
+  if (/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i.test(s)) return true;
+  return false;
+}
+
+function getActiveProxyPort() {
+  if (vpnStatus.state === 'connected' && xrayManager && xrayManager.isRunning()) {
+    return activeHttpPort;
+  }
+  return null;
+}
+
 // ============================================================================
-// PROGRAMMATIC APP & TRAY ICON (ArminNg black square, white ring+dot, 4 yellow ticks)
+// APP & TRAY ICON (PREMULTIPLIED BGRA ALPHA + STATE DOT + ASSET SUPPORT)
 // ============================================================================
-function createArminIcon(size = 64) {
+function createArminIcon(size = 64, statusBadge = null) {
   const buf = Buffer.alloc(size * size * 4);
   const cx = (size - 1) / 2;
   const cy = (size - 1) / 2;
@@ -190,6 +303,16 @@ function createArminIcon(size = 64) {
   const tickInner = size * 0.255;
   const tickOuter = size * 0.415;
 
+  const badgeColors = {
+    connected: [45, 212, 126],
+    connecting: [245, 197, 24],
+    error: [248, 113, 113],
+  };
+  const badgeRgb = statusBadge ? badgeColors[statusBadge] : null;
+  const badgeR = size * 0.19;
+  const badgeCx = size - badgeR - 1;
+  const badgeCy = size - badgeR - 1;
+
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
       const idx = (y * size + x) * 4;
@@ -197,7 +320,6 @@ function createArminIcon(size = 64) {
       const dy = Math.abs(y - cy);
       const half = size / 2;
 
-      // Rounded rect SDF
       const qx = dx - (half - rCorner);
       const qy = dy - (half - rCorner);
       const distRect =
@@ -205,57 +327,63 @@ function createArminIcon(size = 64) {
         Math.min(Math.max(qx, qy), 0) -
         rCorner;
 
-      if (distRect > 0.75) {
-        buf[idx] = 0;
-        buf[idx + 1] = 0;
-        buf[idx + 2] = 0;
-        buf[idx + 3] = 0;
-        continue;
+      let r = 0;
+      let g = 0;
+      let b = 0;
+      let a = 0;
+
+      if (distRect <= 0.75) {
+        r = 11;
+        g = 12;
+        b = 14;
+        a = distRect > -0.75 ? Math.round(255 * Math.max(0, Math.min(1, 0.5 - distRect))) : 255;
+
+        const distCenter = Math.hypot(x - cx, y - cy);
+
+        if (distRect > -1.8) {
+          r = 46;
+          g = 48;
+          b = 58;
+        }
+
+        const inVertTick = dx <= tickThick && dy >= tickInner && dy <= tickOuter;
+        const inHorizTick = dy <= tickThick && dx >= tickInner && dx <= tickOuter;
+        if (inVertTick || inHorizTick) {
+          r = 245;
+          g = 197;
+          b = 24;
+        }
+
+        if (Math.abs(distCenter - ringR) <= ringHalf || distCenter <= dotR) {
+          r = 244;
+          g = 241;
+          b = 232;
+        }
       }
 
-      // Base background #0B0C0E
-      let r = 11;
-      let g = 12;
-      let b = 14;
-      let a = distRect > -0.75 ? Math.round(255 * Math.max(0, Math.min(1, 0.5 - distRect))) : 255;
-
-      const distCenter = Math.hypot(x - cx, y - cy);
-
-      // Subtle light border on rounded rect
-      if (distRect > -1.8) {
-        r = 46;
-        g = 48;
-        b = 58;
+      if (badgeRgb) {
+        const db = Math.hypot(x - badgeCx, y - badgeCy);
+        if (db <= badgeR + 1.4) {
+          if (db <= badgeR - 0.6) {
+            r = badgeRgb[0];
+            g = badgeRgb[1];
+            b = badgeRgb[2];
+            a = 255;
+          } else {
+            r = 11;
+            g = 12;
+            b = 14;
+            a = 255;
+          }
+        }
       }
 
-      // 4 yellow ticks (#F5C518)
-      const inVertTick = dx <= tickThick && dy >= tickInner && dy <= tickOuter;
-      const inHorizTick = dy <= tickThick && dx >= tickInner && dx <= tickOuter;
-      if (inVertTick || inHorizTick) {
-        r = 245;
-        g = 197;
-        b = 24;
-      }
-
-      // White ring (#F4F1E8)
-      if (Math.abs(distCenter - ringR) <= ringHalf) {
-        r = 244;
-        g = 241;
-        b = 232;
-      }
-
-      // White center dot (#F4F1E8)
-      if (distCenter <= dotR) {
-        r = 244;
-        g = 241;
-        b = 232;
-      }
-
-      // Electron createFromBitmap expects BGRA on Windows/little-endian
+      // Electron createFromBitmap uses premultiplied BGRA on Windows
       if (process.platform === 'win32') {
-        buf[idx] = b;
-        buf[idx + 1] = g;
-        buf[idx + 2] = r;
+        const af = a / 255;
+        buf[idx] = Math.round(b * af);
+        buf[idx + 1] = Math.round(g * af);
+        buf[idx + 2] = Math.round(r * af);
         buf[idx + 3] = a;
       } else {
         buf[idx] = r;
@@ -269,8 +397,19 @@ function createArminIcon(size = 64) {
   return nativeImage.createFromBitmap(buf, { width: size, height: size });
 }
 
+function loadAppWindowIcon() {
+  const assetIcon = path.join(__dirname, 'assets', 'icon.png');
+  try {
+    if (fs.existsSync(assetIcon)) {
+      const img = nativeImage.createFromPath(assetIcon);
+      if (!img.isEmpty()) return img.resize({ width: 64, height: 64 });
+    }
+  } catch (_) {}
+  return createArminIcon(64, null);
+}
+
 // ============================================================================
-// WINDOWS SYSTEM PROXY MANAGEMENT (Registry + WinINet refresh + Crash Restore)
+// WINDOWS SYSTEM PROXY MANAGEMENT (REGISTRY + PAC + WININET + CRASH RESTORE)
 // ============================================================================
 function runReg(args) {
   return new Promise((resolve, reject) => {
@@ -297,9 +436,9 @@ function parseRegValue(output, valueName) {
 
 async function queryWindowsProxySettings() {
   if (process.platform !== 'win32') {
-    return { ProxyEnable: 0, ProxyServer: null, ProxyOverride: null };
+    return { ProxyEnable: 0, ProxyServer: null, ProxyOverride: null, AutoConfigURL: null };
   }
-  const result = { ProxyEnable: 0, ProxyServer: null, ProxyOverride: null };
+  const result = { ProxyEnable: 0, ProxyServer: null, ProxyOverride: null, AutoConfigURL: null };
   try {
     const out = await runReg(['query', REG_INTERNET_SETTINGS]);
     const en = parseRegValue(out, 'ProxyEnable');
@@ -310,26 +449,54 @@ async function queryWindowsProxySettings() {
     if (srv !== null && srv !== '') result.ProxyServer = srv;
     const ovr = parseRegValue(out, 'ProxyOverride');
     if (ovr !== null && ovr !== '') result.ProxyOverride = ovr;
+    const pac = parseRegValue(out, 'AutoConfigURL');
+    if (pac !== null && pac !== '') result.AutoConfigURL = pac;
   } catch (err) {
     addLog('app', 'warn', `Could not read current Windows proxy settings: ${err.message}`);
   }
   return result;
 }
 
+function isSelfProxyServer(proxyServer, httpPort) {
+  const s = String(proxyServer || '').trim().toLowerCase();
+  if (!s) return false;
+  const ports = new Set([Number(httpPort), Number(activeHttpPort), Number(appState.settings.httpPort), DEFAULT_SETTINGS.httpPort]);
+  for (const p of ports) {
+    if (s === `127.0.0.1:${p}` || s === `http=127.0.0.1:${p};https=127.0.0.1:${p}`) return true;
+  }
+  return false;
+}
+
+const WININET_PS_SCRIPT =
+  'try { ' +
+  'Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; ' +
+  'public class ArminWinInet { [DllImport(\\"wininet.dll\\", SetLastError=true)] ' +
+  'public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int lpdwBufferLength); }"; ' +
+  '[ArminWinInet]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null; ' +
+  '[ArminWinInet]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null ' +
+  '} catch {}';
+
 function notifyWinINetRefresh() {
   if (process.platform !== 'win32') return;
-  const psScript =
-    'Add-Type -TypeDefinition "using System; using System.Runtime.InteropServices; ' +
-    'public class WinInet { [DllImport(\\"wininet.dll\\", SetLastError=true)] ' +
-    'public static extern bool InternetSetOption(IntPtr hInternet, int dwOption, IntPtr lpBuffer, int lpdwBufferLength); }"; ' +
-    '[WinInet]::InternetSetOption([IntPtr]::Zero, 39, [IntPtr]::Zero, 0) | Out-Null; ' +
-    '[WinInet]::InternetSetOption([IntPtr]::Zero, 37, [IntPtr]::Zero, 0) | Out-Null';
   execFile(
     'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psScript],
+    ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WININET_PS_SCRIPT],
     { windowsHide: true, timeout: 6000 },
     () => {}
   );
+}
+
+function notifyWinINetRefreshSync() {
+  if (process.platform !== 'win32') return;
+  try {
+    execFileSync(
+      'powershell.exe',
+      ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', WININET_PS_SCRIPT],
+      { windowsHide: true, timeout: 3500 }
+    );
+  } catch (_) {
+    // Best-effort sync WinINet flush
+  }
 }
 
 async function enableWindowsSystemProxy(httpPort) {
@@ -338,14 +505,16 @@ async function enableWindowsSystemProxy(httpPort) {
     return false;
   }
 
-  // Only save backup if none exists yet so we never overwrite the true pre-VPN state
+  // Only save backup if none exists yet, and never back up ArminNg's own stale proxy
   if (!fs.existsSync(proxyBackupPath)) {
     const prev = await queryWindowsProxySettings();
+    const isStaleSelf = prev.ProxyEnable === 1 && isSelfProxyServer(prev.ProxyServer, httpPort);
     const backup = {
       savedAt: Date.now(),
-      ProxyEnable: prev.ProxyEnable,
-      ProxyServer: prev.ProxyServer,
-      ProxyOverride: prev.ProxyOverride,
+      ProxyEnable: isStaleSelf ? 0 : prev.ProxyEnable,
+      ProxyServer: isStaleSelf ? null : prev.ProxyServer,
+      ProxyOverride: isStaleSelf ? null : prev.ProxyOverride,
+      AutoConfigURL: prev.AutoConfigURL,
     };
     fs.writeFileSync(proxyBackupPath, JSON.stringify(backup, null, 2), 'utf8');
   }
@@ -354,18 +523,32 @@ async function enableWindowsSystemProxy(httpPort) {
   await runReg(['add', REG_INTERNET_SETTINGS, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', '1', '/f']);
   await runReg(['add', REG_INTERNET_SETTINGS, '/v', 'ProxyServer', '/t', 'REG_SZ', '/d', proxyServer, '/f']);
   await runReg(['add', REG_INTERNET_SETTINGS, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d', PROXY_BYPASS_LIST, '/f']);
+  // Temporarily clear PAC script if present (already saved in backup) so it does not override ProxyServer
+  await runReg(['delete', REG_INTERNET_SETTINGS, '/v', 'AutoConfigURL', '/f']).catch(() => {});
   notifyWinINetRefresh();
   addLog('app', 'info', `Windows system proxy enabled -> ${proxyServer}`);
   return true;
 }
 
-async function restoreWindowsSystemProxy(reason = 'disconnect') {
+async function restoreWindowsSystemProxy(reason = 'disconnect', { forceClearSelfProxy = false } = {}) {
   if (process.platform !== 'win32') {
     vpnStatus.systemProxyActive = false;
     return false;
   }
+
   if (!fs.existsSync(proxyBackupPath)) {
     vpnStatus.systemProxyActive = false;
+    if (forceClearSelfProxy) {
+      const current = await queryWindowsProxySettings();
+      if (current.ProxyEnable === 1 && isSelfProxyServer(current.ProxyServer, appState.settings.httpPort)) {
+        await runReg(['add', REG_INTERNET_SETTINGS, '/v', 'ProxyEnable', '/t', 'REG_DWORD', '/d', '0', '/f']);
+        await runReg(['delete', REG_INTERNET_SETTINGS, '/v', 'ProxyServer', '/f']).catch(() => {});
+        await runReg(['delete', REG_INTERNET_SETTINGS, '/v', 'ProxyOverride', '/f']).catch(() => {});
+        notifyWinINetRefresh();
+        addLog('app', 'info', `Cleared stale ArminNg Windows system proxy (${reason})`);
+        return true;
+      }
+    }
     return false;
   }
 
@@ -384,6 +567,12 @@ async function restoreWindowsSystemProxy(reason = 'disconnect') {
       await runReg(['add', REG_INTERNET_SETTINGS, '/v', 'ProxyOverride', '/t', 'REG_SZ', '/d', String(backup.ProxyOverride), '/f']);
     } else {
       await runReg(['delete', REG_INTERNET_SETTINGS, '/v', 'ProxyOverride', '/f']).catch(() => {});
+    }
+
+    if (backup.AutoConfigURL) {
+      await runReg(['add', REG_INTERNET_SETTINGS, '/v', 'AutoConfigURL', '/t', 'REG_SZ', '/d', String(backup.AutoConfigURL), '/f']);
+    } else {
+      await runReg(['delete', REG_INTERNET_SETTINGS, '/v', 'AutoConfigURL', '/f']).catch(() => {});
     }
 
     fs.unlinkSync(proxyBackupPath);
@@ -421,34 +610,47 @@ function restoreWindowsSystemProxySync(reason = 'exit') {
       } catch (_) {}
     }
 
+    if (backup.AutoConfigURL) {
+      runRegSync(['add', REG_INTERNET_SETTINGS, '/v', 'AutoConfigURL', '/t', 'REG_SZ', '/d', String(backup.AutoConfigURL), '/f']);
+    } else {
+      try {
+        runRegSync(['delete', REG_INTERNET_SETTINGS, '/v', 'AutoConfigURL', '/f']);
+      } catch (_) {}
+    }
+
     fs.unlinkSync(proxyBackupPath);
-    notifyWinINetRefresh();
+    notifyWinINetRefreshSync();
   } catch (_) {
-    // Best-effort sync restore on crash/exit
+    // Best-effort sync restore on crash/exit/shutdown
   }
 }
 
 // ============================================================================
-// NETWORK & UPDATE UTILITIES
+// NETWORK & GITHUB UPDATES (ArminDevA, REDIRECTS, windows-v* TAG PARSING)
 // ============================================================================
 function getLocalNetworkInfo() {
   const ifaces = os.networkInterfaces();
-  let localIp = '127.0.0.1';
-  let ifaceName = 'LAN';
+  let preferred = null;
+  let fallback = null;
+
   for (const [name, addrs] of Object.entries(ifaces)) {
     if (!addrs) continue;
     for (const addr of addrs) {
-      if (addr.family === 'IPv4' && !addr.internal) {
-        localIp = addr.address;
-        ifaceName = name;
+      if (addr.family !== 'IPv4' || addr.internal) continue;
+      if (addr.address.startsWith('169.254.')) continue;
+      if (!fallback) fallback = { localIp: addr.address, ifaceName: name };
+      if (!VIRTUAL_IFACE_RE.test(name)) {
+        preferred = { localIp: addr.address, ifaceName: name };
         break;
       }
     }
-    if (localIp !== '127.0.0.1') break;
+    if (preferred) break;
   }
+
+  const chosen = preferred || fallback || { localIp: '127.0.0.1', ifaceName: 'LAN' };
   return {
-    localIp,
-    ifaceName,
+    localIp: chosen.localIp,
+    ifaceName: chosen.ifaceName,
     dns: appState.settings.dnsServer || '1.1.1.1',
     socksPort: appState.settings.socksPort,
     httpPort: appState.settings.httpPort,
@@ -456,8 +658,16 @@ function getLocalNetworkInfo() {
 }
 
 function compareSemver(a, b) {
-  const pa = String(a || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
-  const pb = String(b || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pa = String(a || '0.0.0')
+    .replace(/^(?:windows-)?v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '0.0.0')
+    .replace(/^(?:windows-)?v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < 3; i++) {
     if ((pa[i] || 0) > (pb[i] || 0)) return 1;
     if ((pa[i] || 0) < (pb[i] || 0)) return -1;
@@ -465,107 +675,132 @@ function compareSemver(a, b) {
   return 0;
 }
 
-function checkGitHubUpdates() {
-  return new Promise((resolve) => {
-    const installedVersion = app.getVersion();
-    // List releases instead of /releases/latest: Android releases
-    // (vX.Y.Z) share this repo and can hold the Latest slot, so pick the
-    // newest windows-vX.Y.Z release explicitly.
-    const url = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=20`;
+function extractWindowsReleaseVersion(tagName) {
+  const m = String(tagName || '').trim().match(/^windows-v(\d+(?:\.\d+){1,2}(?:-[0-9A-Za-z.-]+)?)$/i);
+  return m ? m[1] : null;
+}
+
+function httpsGetJsonWithRedirects(urlStr, { proxyPort = null, headers = {}, timeoutMs = 12000 } = {}, redirects = 0) {
+  return new Promise((resolve, reject) => {
+    const agent = proxyPort ? xrayCore.createProxiedHttpsAgent(proxyPort, timeoutMs) : undefined;
     const req = https.get(
-      url,
-      {
-        headers: {
-          'User-Agent': `ArminNg-Windows/${installedVersion}`,
-          Accept: 'application/vnd.github+json',
-        },
-        timeout: 12000,
-      },
+      urlStr,
+      { agent, headers, timeout: timeoutMs },
       (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          if (redirects >= 5) {
+            reject(new Error('Too many redirects from GitHub API'));
+            return;
+          }
+          const next = new URL(res.headers.location, urlStr).toString();
+          httpsGetJsonWithRedirects(next, { proxyPort, headers, timeoutMs }, redirects + 1).then(resolve, reject);
+          return;
+        }
         let body = '';
         res.setEncoding('utf8');
         res.on('data', (chunk) => {
-          if (body.length < 512 * 1024) body += chunk;
+          if (body.length < 1024 * 1024) body += chunk;
         });
         res.on('end', () => {
           if (res.statusCode !== 200) {
-            resolve({
-              ok: false,
-              installedVersion,
-              error: `GitHub API returned HTTP ${res.statusCode}`,
-              releasesUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-            });
+            reject(new Error(`GitHub API returned HTTP ${res.statusCode}`));
             return;
           }
           try {
-            const releases = JSON.parse(body);
-            const rel = (Array.isArray(releases) ? releases : [])
-              .filter(
-                (r) =>
-                  r &&
-                  !r.draft &&
-                  !r.prerelease &&
-                  /^windows-v\d+\.\d+\.\d+$/.test(String(r.tag_name || '').trim())
-              )
-              .sort((a, b) =>
-                compareSemver(
-                  String(b.tag_name).replace(/^windows-v/i, ''),
-                  String(a.tag_name).replace(/^windows-v/i, '')
-                )
-              )[0];
-            if (!rel) {
-              resolve({
-                ok: false,
-                installedVersion,
-                error: 'No Windows release found on GitHub',
-                releasesUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-              });
-              return;
-            }
-            const latestTag = String(rel.tag_name || '').trim();
-            const latestVersion = latestTag.replace(/^windows-v/i, '');
-            const hasUpdate = latestVersion ? compareSemver(latestVersion, installedVersion) > 0 : false;
-            const winAsset = Array.isArray(rel.assets)
-              ? rel.assets.find((a) => /\.exe$/i.test(a.name || ''))
-              : null;
-            resolve({
-              ok: true,
-              installedVersion,
-              latestVersion: latestVersion || installedVersion,
-              latestTag: latestTag || `windows-v${installedVersion}`,
-              hasUpdate,
-              releaseUrl: rel.html_url || `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-              downloadUrl: winAsset ? winAsset.browser_download_url : rel.html_url,
-              publishedAt: rel.published_at || null,
-              notes: (rel.body || '').slice(0, 600),
-            });
+            resolve(JSON.parse(body));
           } catch (err) {
-            resolve({
-              ok: false,
-              installedVersion,
-              error: `Failed to parse release metadata: ${err.message}`,
-              releasesUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-            });
+            reject(new Error(`Failed to parse release metadata: ${err.message}`));
           }
         });
+        res.on('error', reject);
       }
     );
-    req.on('timeout', () => {
-      req.destroy(new Error('Update check timed out'));
-    });
-    req.on('error', (err) => {
-      resolve({
-        ok: false,
-        installedVersion,
-        error: err.message,
-        releasesUrl: `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`,
-      });
-    });
+    req.on('timeout', () => req.destroy(new Error('Update check timed out')));
+    req.on('error', reject);
   });
 }
 
+async function checkGitHubUpdates() {
+  const installedVersion = app.getVersion();
+  const releasesUrl = `https://github.com/${GITHUB_OWNER}/${GITHUB_REPO}/releases`;
+  const apiUrl = `https://api.github.com/repos/${GITHUB_OWNER}/${GITHUB_REPO}/releases?per_page=30`;
+  const headers = {
+    'User-Agent': `ArminNg-Windows/${installedVersion}`,
+    Accept: 'application/vnd.github+json',
+  };
+  const proxyPort = getActiveProxyPort();
+
+  try {
+    let releases;
+    try {
+      releases = await httpsGetJsonWithRedirects(apiUrl, { proxyPort, headers, timeoutMs: 12000 });
+    } catch (err) {
+      if (proxyPort) {
+        releases = await httpsGetJsonWithRedirects(apiUrl, { proxyPort: null, headers, timeoutMs: 12000 });
+      } else {
+        throw err;
+      }
+    }
+
+    if (!Array.isArray(releases)) {
+      return { ok: false, installedVersion, error: 'Unexpected GitHub releases response', releasesUrl };
+    }
+
+    // Match official Windows releases tagged `windows-v*` (ignoring drafts, prereleases, and Android tags)
+    const winReleases = releases
+      .filter((r) => r && !r.draft && !r.prerelease)
+      .map((r) => ({ rel: r, version: extractWindowsReleaseVersion(r.tag_name) }))
+      .filter((item) => Boolean(item.version));
+
+    if (winReleases.length === 0) {
+      return {
+        ok: true,
+        installedVersion,
+        latestVersion: installedVersion,
+        latestTag: `windows-v${installedVersion}`,
+        hasUpdate: false,
+        releaseUrl: releasesUrl,
+        downloadUrl: releasesUrl,
+        publishedAt: null,
+        notes: '',
+      };
+    }
+
+    winReleases.sort((a, b) => compareSemver(b.version, a.version));
+    const best = winReleases[0];
+    const rel = best.rel;
+    const latestVersion = best.version;
+    const hasUpdate = compareSemver(latestVersion, installedVersion) > 0;
+    const assets = Array.isArray(rel.assets) ? rel.assets : [];
+    const winAsset =
+      assets.find((a) => /setup\.exe$/i.test(a.name || '')) ||
+      assets.find((a) => /\.exe$/i.test(a.name || '')) ||
+      null;
+
+    return {
+      ok: true,
+      installedVersion,
+      latestVersion,
+      latestTag: String(rel.tag_name || `windows-v${latestVersion}`),
+      hasUpdate,
+      releaseUrl: rel.html_url || releasesUrl,
+      downloadUrl: winAsset ? winAsset.browser_download_url : (rel.html_url || releasesUrl),
+      publishedAt: rel.published_at || null,
+      notes: (rel.body || '').slice(0, 600),
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      installedVersion,
+      error: err && err.message ? err.message : String(err),
+      releasesUrl,
+    };
+  }
+}
+
 // ============================================================================
-// VPN CONNECT / DISCONNECT (HONEST IN-TUNNEL VERIFICATION)
+// VPN CONNECT / DISCONNECT (CANCELLATION-SAFE + HONEST IN-TUNNEL VERIFICATION)
 // ============================================================================
 function pickTargetConfig(requestedId) {
   if (requestedId) {
@@ -583,6 +818,20 @@ function pickTargetConfig(requestedId) {
   return appState.configs[0] || null;
 }
 
+function makeConfigSnapshot(cfg) {
+  if (!cfg) return null;
+  return {
+    id: cfg.id,
+    name: cfg.name,
+    countryCode: cfg.countryCode,
+    countryName: cfg.countryName,
+    protocol: cfg.protocol,
+    transport: cfg.transport,
+    host: cfg.host,
+    port: cfg.port,
+  };
+}
+
 function updateVpnStatus(patch) {
   vpnStatus = { ...vpnStatus, ...patch };
   sendToRenderer('event:vpnStatus', vpnStatus);
@@ -597,12 +846,18 @@ async function connectVpn(requestedConfigId) {
   const target = pickTargetConfig(requestedConfigId);
   if (!target) {
     const msg = 'No server configs available. Add a subscription or paste a config link first.';
-    updateVpnStatus({ state: 'error', error: msg, configId: null, pingMs: null, systemProxyActive: false });
+    updateVpnStatus({
+      state: 'error',
+      error: msg,
+      configId: null,
+      activeConfigSnapshot: null,
+      pingMs: null,
+      systemProxyActive: false,
+    });
     addLog('app', 'warn', msg);
     return { ok: false, error: msg };
   }
 
-  // Persist selected config
   appState.selectedConfigId = target.id;
   emitState();
 
@@ -611,9 +866,19 @@ async function connectVpn(requestedConfigId) {
     await disconnectVpn(true);
   }
 
+  const myAttempt = ++connectAttemptId;
+  const controller = new AbortController();
+  activeConnectController = controller;
+  const isStale = () => myAttempt !== connectAttemptId || controller.signal.aborted;
+
+  const snapshot = makeConfigSnapshot(target);
+  const runSocksPort = appState.settings.socksPort;
+  const runHttpPort = appState.settings.httpPort;
+
   updateVpnStatus({
     state: 'connecting',
     configId: target.id,
+    activeConfigSnapshot: snapshot,
     pingMs: null,
     error: null,
     systemProxyActive: false,
@@ -623,46 +888,69 @@ async function connectVpn(requestedConfigId) {
 
   try {
     // 1. Ensure Xray binary exists
-    const xrayPath = await xrayManager.ensureBinary((progress) => {
-      sendToRenderer('event:xrayDownload', progress);
-    });
-    sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100, message: '' });
+    const xrayPath = await xrayManager.ensureBinary(
+      (progress) => sendToRenderer('event:xrayDownload', progress),
+      false,
+      { signal: controller.signal }
+    );
+    sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100 });
+
+    if (isStale()) return { ok: false, canceled: true };
 
     // 2. Build config & spawn Xray
     const cfgObj = xrayCore.buildXrayConfig(target, {
-      socksPort: appState.settings.socksPort,
-      httpPort: appState.settings.httpPort,
+      socksPort: runSocksPort,
+      httpPort: runHttpPort,
       allowLan: appState.settings.allowLan,
       bypassLan: appState.settings.bypassLan,
       dnsServer: appState.settings.dnsServer,
     });
 
-    await xrayManager.start(cfgObj, appState.settings.socksPort);
+    await xrayManager.start(cfgObj, runSocksPort, controller.signal);
+
+    if (isStale()) {
+      await xrayManager.stop().catch(() => {});
+      return { ok: false, canceled: true };
+    }
 
     // 3. Honest in-tunnel HTTPS probe through SOCKS5 proxy before claiming Connected
     const probeUrl = appState.settings.scanTestUrl || 'https://www.gstatic.com/generate_204';
-    addLog('app', 'info', `Verifying live tunnel via SOCKS5 127.0.0.1:${appState.settings.socksPort} -> ${probeUrl}`);
+    addLog('app', 'info', `Verifying live tunnel via SOCKS5 127.0.0.1:${runSocksPort} -> ${probeUrl}`);
 
     const probeResult = await scannerCore.probeThroughSocks5({
       socksHost: '127.0.0.1',
-      socksPort: appState.settings.socksPort,
+      socksPort: runSocksPort,
       testUrl: probeUrl,
       timeoutMs: Math.max(appState.settings.scanTimeoutMs || 5000, 7000),
+      signal: controller.signal,
     });
+
+    if (isStale()) {
+      await xrayManager.stop().catch(() => {});
+      return { ok: false, canceled: true };
+    }
 
     if (!probeResult.ok) {
       throw new Error(`Tunnel verification failed: ${probeResult.error}`);
     }
 
-    // Confirm Xray is still alive right after probe
     if (!xrayManager.isRunning()) {
       throw new Error('Xray process exited right after startup.');
     }
 
+    activeSocksPort = runSocksPort;
+    activeHttpPort = runHttpPort;
+
     // 4. Enable Windows System Proxy if enabled
     let proxyActive = false;
     if (appState.settings.systemProxy) {
-      proxyActive = await enableWindowsSystemProxy(appState.settings.httpPort);
+      proxyActive = await enableWindowsSystemProxy(runHttpPort);
+    }
+
+    if (isStale()) {
+      await xrayManager.stop().catch(() => {});
+      await restoreWindowsSystemProxy('connect-cancelled').catch(() => {});
+      return { ok: false, canceled: true };
     }
 
     // 5. Update node's verified ping & emit honest Connected state
@@ -674,14 +962,21 @@ async function connectVpn(requestedConfigId) {
     updateVpnStatus({
       state: 'connected',
       configId: target.id,
+      activeConfigSnapshot: snapshot,
       pingMs: probeResult.latencyMs,
       error: null,
       systemProxyActive: proxyActive,
       connectedAt: Date.now(),
     });
-    addLog('app', 'info', `Connected honestly! In-tunnel HTTPS probe succeeded in ${probeResult.latencyMs}ms (HTTP ${probeResult.statusCode}).`);
+    addLog('app', 'info', `Connected! In-tunnel HTTPS probe succeeded in ${probeResult.latencyMs}ms (HTTP ${probeResult.statusCode}).`);
     return { ok: true, configId: target.id, pingMs: probeResult.latencyMs, xrayPath };
   } catch (err) {
+    if (isStale()) {
+      await xrayManager.stop().catch(() => {});
+      await restoreWindowsSystemProxy('connect-cancelled').catch(() => {});
+      return { ok: false, canceled: true };
+    }
+
     const message = err && err.message ? err.message : String(err);
     addLog('app', 'error', `Connect failed: ${message}`);
     await xrayManager.stop().catch(() => {});
@@ -689,16 +984,27 @@ async function connectVpn(requestedConfigId) {
     updateVpnStatus({
       state: 'error',
       configId: target.id,
+      activeConfigSnapshot: snapshot,
       pingMs: null,
       error: message,
       systemProxyActive: false,
       connectedAt: null,
     });
     return { ok: false, error: message };
+  } finally {
+    if (activeConnectController === controller) {
+      activeConnectController = null;
+    }
   }
 }
 
 async function disconnectVpn(silent = false) {
+  connectAttemptId++;
+  if (activeConnectController) {
+    activeConnectController.abort();
+    activeConnectController = null;
+  }
+
   try {
     await xrayManager.stop();
   } catch (err) {
@@ -707,6 +1013,7 @@ async function disconnectVpn(silent = false) {
   await restoreWindowsSystemProxy('disconnect');
   updateVpnStatus({
     state: 'disconnected',
+    activeConfigSnapshot: null,
     pingMs: null,
     error: null,
     systemProxyActive: false,
@@ -720,19 +1027,23 @@ async function disconnectVpn(silent = false) {
 }
 
 // ============================================================================
-// WINDOW & TRAY
+// WINDOW & TRAY (DISPLAY-SAFE CLAMPING + LOCALIZED TRAY + STATE BADGE)
 // ============================================================================
 function createMainWindow() {
-  const icon = createArminIcon(64);
+  const workArea = screen.getPrimaryDisplay().workAreaSize;
+  const initWidth = Math.min(420, Math.max(360, workArea.width - 24));
+  const initHeight = Math.min(860, Math.max(580, workArea.height - 28));
+  const minHeight = Math.min(620, Math.max(520, workArea.height - 40));
+
   mainWindow = new BrowserWindow({
-    width: 420,
-    height: 860,
-    minWidth: 370,
-    minHeight: 680,
+    width: initWidth,
+    height: initHeight,
+    minWidth: 360,
+    minHeight,
     frame: false,
     titleBarStyle: 'hidden',
     backgroundColor: '#050507',
-    icon,
+    icon: loadAppWindowIcon(),
     show: false,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -749,6 +1060,24 @@ function createMainWindow() {
 
   mainWindow.once('ready-to-show', () => {
     mainWindow.show();
+    sendToRenderer('event:windowState', { maximized: mainWindow.isMaximized() });
+  });
+
+  mainWindow.on('maximize', () => {
+    sendToRenderer('event:windowState', { maximized: true });
+  });
+
+  mainWindow.on('unmaximize', () => {
+    sendToRenderer('event:windowState', { maximized: false });
+  });
+
+  // Windows shutdown/logoff hook (SIGINT/SIGTERM do not fire on Windows reboot)
+  mainWindow.on('session-end', () => {
+    isQuitting = true;
+    abortAllScans();
+    if (xrayManager) xrayManager.stopSync();
+    restoreWindowsSystemProxySync('session-end');
+    flushStateSync();
   });
 
   mainWindow.on('close', (event) => {
@@ -771,9 +1100,35 @@ function createMainWindow() {
   });
 }
 
+function getTrayStrings() {
+  if (appState.settings.language === 'fa') {
+    return {
+      connected: 'متصل',
+      connecting: 'در حال اتصال…',
+      disconnected: 'متصل نیست',
+      error: 'اتصال ناموفق',
+      active: 'فعال',
+      open: 'باز کردن ArminNg',
+      connect: 'اتصال',
+      disconnect: 'قطع اتصال',
+      quit: 'خروج از ArminNg',
+    };
+  }
+  return {
+    connected: 'Connected',
+    connecting: 'Connecting…',
+    disconnected: 'Not connected',
+    error: 'Connection failed',
+    active: 'Active',
+    open: 'Open ArminNg',
+    connect: 'Connect',
+    disconnect: 'Disconnect',
+    quit: 'Quit ArminNg',
+  };
+}
+
 function createTray() {
-  const trayIcon = createArminIcon(32);
-  tray = new Tray(trayIcon);
+  tray = new Tray(createArminIcon(32, null));
   tray.setToolTip('ArminNg for Windows');
   tray.on('click', () => {
     if (!mainWindow) {
@@ -789,21 +1144,34 @@ function createTray() {
 }
 
 function updateTrayMenu() {
-  if (!tray) return;
+  if (!tray || tray.isDestroyed()) return;
+  const s = getTrayStrings();
   const connected = vpnStatus.state === 'connected';
   const connecting = vpnStatus.state === 'connecting';
-  const target = appState.configs.find((c) => c.id === vpnStatus.configId);
+  const errored = vpnStatus.state === 'error';
+
+  const target =
+    appState.configs.find((c) => c.id === vpnStatus.configId) ||
+    vpnStatus.activeConfigSnapshot;
+
   const statusLine = connected
-    ? `Connected: ${target ? target.name : 'Active'} (${vpnStatus.pingMs || '--'}ms)`
+    ? `${s.connected}: ${target ? target.name : s.active} (${vpnStatus.pingMs || '--'}ms)`
     : connecting
-      ? 'Connecting…'
-      : 'Not connected';
+      ? s.connecting
+      : errored
+        ? s.error
+        : s.disconnected;
+
+  const badge = connected ? 'connected' : connecting ? 'connecting' : errored ? 'error' : null;
+  try {
+    tray.setImage(createArminIcon(32, badge));
+  } catch (_) {}
 
   const menu = Menu.buildFromTemplate([
     { label: statusLine, enabled: false },
     { type: 'separator' },
     {
-      label: 'Open ArminNg',
+      label: s.open,
       click: () => {
         if (!mainWindow) createMainWindow();
         else {
@@ -813,7 +1181,7 @@ function updateTrayMenu() {
       },
     },
     {
-      label: connected || connecting ? 'Disconnect' : 'Connect',
+      label: connected || connecting ? s.disconnect : s.connect,
       click: () => {
         if (connected || connecting) {
           disconnectVpn();
@@ -824,7 +1192,7 @@ function updateTrayMenu() {
     },
     { type: 'separator' },
     {
-      label: 'Quit ArminNg',
+      label: s.quit,
       click: async () => {
         isQuitting = true;
         await disconnectVpn(true);
@@ -835,6 +1203,19 @@ function updateTrayMenu() {
 
   tray.setContextMenu(menu);
   tray.setToolTip(`ArminNg — ${statusLine}`);
+}
+
+function abortAllScans() {
+  if (activeScanController) {
+    activeScanController.abort();
+    activeScanController = null;
+  }
+  for (const ctrl of activeSingleScanControllers.values()) {
+    try {
+      ctrl.abort();
+    } catch (_) {}
+  }
+  activeSingleScanControllers.clear();
 }
 
 // ============================================================================
@@ -894,8 +1275,10 @@ function registerIpc() {
   }));
 
   ipcMain.handle('settings:update', async (_e, patch) => {
-    if (!patch || typeof patch !== 'object') return appState.settings;
-    const prevSystemProxy = appState.settings.systemProxy;
+    if (!patch || typeof patch !== 'object') {
+      return { ok: true, settings: appState.settings };
+    }
+    const prev = { ...appState.settings };
     const next = { ...appState.settings };
 
     if (['obsidian', 'paper', 'system'].includes(patch.theme)) next.theme = patch.theme;
@@ -905,11 +1288,21 @@ function registerIpc() {
     if (typeof patch.minimizeToTray === 'boolean') next.minimizeToTray = patch.minimizeToTray;
     if (typeof patch.allowLan === 'boolean') next.allowLan = patch.allowLan;
     if (typeof patch.bypassLan === 'boolean') next.bypassLan = patch.bypassLan;
+
     if (patch.socksPort !== undefined) next.socksPort = clampInt(patch.socksPort, 1024, 65530, next.socksPort);
     if (patch.httpPort !== undefined) next.httpPort = clampInt(patch.httpPort, 1024, 65530, next.httpPort);
-    if (typeof patch.dnsServer === 'string' && /^[\d.:a-zA-Z-]+$/.test(patch.dnsServer.trim())) {
-      next.dnsServer = patch.dnsServer.trim();
+    if (next.socksPort === next.httpPort) {
+      return { ok: false, error: 'SOCKS5 port and HTTP port must be different.', settings: appState.settings };
     }
+
+    if (patch.dnsServer !== undefined) {
+      const trimmedDns = String(patch.dnsServer || '').trim();
+      if (!isValidDnsServer(trimmedDns)) {
+        return { ok: false, error: 'Invalid DNS server address.', settings: appState.settings };
+      }
+      next.dnsServer = trimmedDns;
+    }
+
     if (['https', 'tcp'].includes(patch.scanMethod)) next.scanMethod = patch.scanMethod;
     if (['warm', 'cold'].includes(patch.scanMode)) next.scanMode = patch.scanMode;
     if (patch.scanConcurrency !== undefined) {
@@ -918,25 +1311,60 @@ function registerIpc() {
     if (patch.scanTimeoutMs !== undefined) {
       next.scanTimeoutMs = clampInt(patch.scanTimeoutMs, 1500, 15000, next.scanTimeoutMs);
     }
-    if (typeof patch.scanTestUrl === 'string' && /^https:\/\//i.test(patch.scanTestUrl.trim())) {
-      next.scanTestUrl = patch.scanTestUrl.trim();
+    if (patch.scanTestUrl !== undefined) {
+      const urlTrim = String(patch.scanTestUrl || '').trim();
+      if (!/^https:\/\/[^\s]+$/i.test(urlTrim)) {
+        return { ok: false, error: 'Probe URL must start with https://', settings: appState.settings };
+      }
+      next.scanTestUrl = urlTrim;
     }
 
     appState.settings = next;
 
-    // Live toggle Windows system proxy if already connected
-    if (vpnStatus.state === 'connected' && prevSystemProxy !== next.systemProxy) {
-      if (next.systemProxy) {
-        const ok = await enableWindowsSystemProxy(next.httpPort);
-        updateVpnStatus({ systemProxyActive: ok });
-      } else {
-        await restoreWindowsSystemProxy('toggle-off');
-        updateVpnStatus({ systemProxyActive: false });
+    const xrayConfigChanged =
+      prev.socksPort !== next.socksPort ||
+      prev.httpPort !== next.httpPort ||
+      prev.allowLan !== next.allowLan ||
+      prev.bypassLan !== next.bypassLan ||
+      prev.dnsServer !== next.dnsServer;
+
+    let warning = null;
+
+    if (vpnStatus.state === 'connected') {
+      if (xrayConfigChanged) {
+        // Reconnect cleanly so Xray ports/routing and Windows System Proxy never desync
+        addLog('app', 'info', 'Xray network settings changed while connected — reconnecting to apply...');
+        const reconnectId = vpnStatus.configId;
+        emitState();
+        updateTrayMenu();
+        const reconRes = await connectVpn(reconnectId);
+        return { ok: reconRes.ok, settings: appState.settings, reconnected: true, error: reconRes.error || null };
+      }
+
+      if (prev.systemProxy !== next.systemProxy) {
+        try {
+          if (next.systemProxy) {
+            const ok = await enableWindowsSystemProxy(activeHttpPort);
+            updateVpnStatus({ systemProxyActive: ok });
+          } else {
+            await restoreWindowsSystemProxy('toggle-off');
+            updateVpnStatus({ systemProxyActive: false });
+          }
+        } catch (err) {
+          // Roll back desired state if registry update failed
+          appState.settings.systemProxy = prev.systemProxy;
+          warning = err && err.message ? err.message : 'Could not change Windows system proxy';
+          addLog('app', 'error', `Live system proxy toggle failed: ${warning}`);
+        }
       }
     }
 
+    if (prev.language !== next.language) {
+      updateTrayMenu();
+    }
+
     emitState();
-    return appState.settings;
+    return { ok: !warning, settings: appState.settings, error: warning };
   });
 
   ipcMain.handle('vpn:connect', async (_e, configId) => connectVpn(configId || null));
@@ -949,18 +1377,37 @@ function registerIpc() {
   });
 
   ipcMain.handle('proxy:restore', async () => {
-    const restored = await restoreWindowsSystemProxy('manual-restore');
+    const restored = await restoreWindowsSystemProxy('manual-restore', { forceClearSelfProxy: true });
     emitState();
     return { ok: true, restored };
   });
 
   ipcMain.handle('xray:ensure', async (_e, forceRedownload) => {
+    const force = Boolean(forceRedownload);
+    const wasConnected = vpnStatus.state === 'connected';
+    const prevConfigId = vpnStatus.configId;
+
     try {
+      if (force) {
+        abortAllScans();
+        if (xrayManager.isRunning()) {
+          addLog('app', 'info', 'Stopping active Xray session before updating Xray-core binary...');
+          await disconnectVpn(true);
+        }
+      }
+
       const bin = await xrayManager.ensureBinary(
         (progress) => sendToRenderer('event:xrayDownload', progress),
-        Boolean(forceRedownload)
+        force,
+        { proxyPort: getActiveProxyPort() }
       );
-      sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100, message: '' });
+      sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100 });
+
+      if (force && wasConnected && prevConfigId) {
+        addLog('app', 'info', 'Reconnecting after Xray-core update...');
+        await connectVpn(prevConfigId);
+      }
+
       return { ok: true, path: bin };
     } catch (err) {
       const msg = err && err.message ? err.message : String(err);
@@ -974,10 +1421,15 @@ function registerIpc() {
   ipcMain.handle('source:addSub', async (_e, { name, url }) => {
     try {
       const cleanUrl = configsCore.validateSubscriptionUrl(url);
+      const duplicate = appState.sources.find((s) => s.type === 'sub' && s.url === cleanUrl);
+      if (duplicate) {
+        return { ok: false, error: `Subscription already exists ("${duplicate.name}").` };
+      }
+
       const sourceName = (name || '').trim() || configsCore.inferSourceName(cleanUrl);
       addLog('app', 'info', `Fetching subscription "${sourceName}" from ${cleanUrl}...`);
 
-      const body = await configsCore.fetchSubscription(cleanUrl);
+      const body = await configsCore.fetchSubscription(cleanUrl, { proxyPort: getActiveProxyPort() });
       const sourceId = configsCore.makeId('src');
       const parsedNodes = configsCore.parseSubscriptionContent(body, sourceId);
 
@@ -1184,10 +1636,12 @@ function registerIpc() {
     let xrayBinPath = null;
     if (appState.settings.scanMethod === 'https') {
       try {
-        xrayBinPath = await xrayManager.ensureBinary((progress) => {
-          sendToRenderer('event:xrayDownload', progress);
-        });
-        sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100, message: '' });
+        xrayBinPath = await xrayManager.ensureBinary(
+          (progress) => sendToRenderer('event:xrayDownload', progress),
+          false,
+          { proxyPort: getActiveProxyPort() }
+        );
+        sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100 });
       } catch (err) {
         const msg = `Cannot run HTTPS scan without Xray-core: ${err.message}`;
         addLog('app', 'error', msg);
@@ -1203,7 +1657,7 @@ function registerIpc() {
       verified: 0,
       currentId: null,
     };
-    sendToRenderer('event:scanProgress', scanState);
+    sendToRenderer('event:scanProgress', { ...scanState });
     addLog(
       'app',
       'info',
@@ -1211,6 +1665,7 @@ function registerIpc() {
     );
 
     const byId = new Map(appState.configs.map((c) => [c.id, c]));
+    let lastPushAt = 0;
 
     try {
       await scannerCore.scanConfigs(targets, {
@@ -1233,7 +1688,10 @@ function registerIpc() {
           if (res.ok) scanState.verified++;
           scanState.currentId = res.configId;
           sendToRenderer('event:scanProgress', { ...scanState });
-          if (scanState.completed % 6 === 0 || scanState.completed === scanState.total) {
+
+          const now = Date.now();
+          if (now - lastPushAt >= 650 || scanState.completed === scanState.total) {
+            lastPushAt = now;
             sendToRenderer('event:stateUpdated', getPublicState());
           }
         },
@@ -1252,38 +1710,56 @@ function registerIpc() {
   });
 
   ipcMain.handle('scan:single', async (_e, configId) => {
+    if (scanState.running) {
+      return { ok: false, error: 'A batch scan is currently running.' };
+    }
+    if (activeSingleScanControllers.has(configId)) {
+      return { ok: false, error: 'Already testing this node.' };
+    }
+
     const cfg = appState.configs.find((c) => c.id === configId);
     if (!cfg) return { ok: false, error: 'Config not found.' };
 
     let xrayBinPath = null;
     if (appState.settings.scanMethod === 'https') {
       try {
-        xrayBinPath = await xrayManager.ensureBinary((progress) => {
-          sendToRenderer('event:xrayDownload', progress);
-        });
-        sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100, message: '' });
+        xrayBinPath = await xrayManager.ensureBinary(
+          (progress) => sendToRenderer('event:xrayDownload', progress),
+          false,
+          { proxyPort: getActiveProxyPort() }
+        );
+        sendToRenderer('event:xrayDownload', { stage: 'ready', percent: 100 });
       } catch (err) {
         return { ok: false, error: err.message };
       }
     }
 
+    const controller = new AbortController();
+    activeSingleScanControllers.set(configId, controller);
+
     let result = { ok: false, latencyMs: null, error: 'No result' };
-    await scannerCore.scanConfigs([cfg], {
-      method: appState.settings.scanMethod,
-      mode: appState.settings.scanMode,
-      concurrency: 1,
-      timeoutMs: appState.settings.scanTimeoutMs,
-      testUrl: appState.settings.scanTestUrl,
-      xrayBinPath,
-      tempDir: path.join(app.getPath('userData'), 'scan-tmp'),
-      onResult: (r) => {
-        result = r;
-        cfg.verified = Boolean(r.ok);
-        cfg.pingMs = r.ok ? r.latencyMs : null;
-        cfg.lastTestedAt = Date.now();
-      },
-      onLog: (lvl, msg) => addLog('app', lvl, msg),
-    });
+    try {
+      await scannerCore.scanConfigs([cfg], {
+        method: appState.settings.scanMethod,
+        mode: appState.settings.scanMode,
+        concurrency: 1,
+        timeoutMs: appState.settings.scanTimeoutMs,
+        testUrl: appState.settings.scanTestUrl,
+        xrayBinPath,
+        tempDir: path.join(app.getPath('userData'), 'scan-tmp'),
+        signal: controller.signal,
+        onResult: (r) => {
+          result = r;
+          cfg.verified = Boolean(r.ok);
+          cfg.pingMs = r.ok ? r.latencyMs : null;
+          cfg.lastTestedAt = Date.now();
+        },
+        onLog: (lvl, msg) => addLog('app', lvl, msg),
+      });
+    } finally {
+      activeSingleScanControllers.delete(configId);
+    }
+
     emitState();
     return result;
   });
@@ -1304,10 +1780,10 @@ function registerIpc() {
   });
 
   ipcMain.handle('app:checkUpdates', async () => {
-    addLog('app', 'info', 'Checking GitHub Releases for updates...');
+    addLog('app', 'info', 'Checking GitHub Releases for Windows updates...');
     const res = await checkGitHubUpdates();
     if (res.ok) {
-      addLog('app', 'info', `Latest release: v${res.latestVersion} (installed: v${res.installedVersion})`);
+      addLog('app', 'info', `Latest Windows release: v${res.latestVersion} (installed: v${res.installedVersion})`);
     } else {
       addLog('app', 'warn', `Update check failed: ${res.error}`);
     }
@@ -1318,7 +1794,7 @@ function registerIpc() {
 async function refreshSingleSource(src) {
   try {
     const cleanUrl = configsCore.validateSubscriptionUrl(src.url);
-    const body = await configsCore.fetchSubscription(cleanUrl);
+    const body = await configsCore.fetchSubscription(cleanUrl, { proxyPort: getActiveProxyPort() });
     const newNodes = configsCore.parseSubscriptionContent(body, src.id);
     if (newNodes.length === 0) {
       src.lastError = 'No valid configs in response';
@@ -1341,9 +1817,16 @@ async function refreshSingleSource(src) {
     }
 
     appState.configs = appState.configs.filter((c) => c.sourceId !== src.id).concat(newNodes);
+
+    // Reconcile selectedConfigId if its node was removed by the refresh
+    if (appState.selectedConfigId && !appState.configs.some((c) => c.id === appState.selectedConfigId)) {
+      appState.selectedConfigId = appState.configs[0] ? appState.configs[0].id : null;
+    }
+
     src.updatedAt = Date.now();
     src.lastError = null;
     emitState();
+    updateTrayMenu();
     addLog('app', 'info', `Refreshed "${src.name}": ${newNodes.length} configs.`);
     return { ok: true, count: newNodes.length };
   } catch (err) {
@@ -1375,6 +1858,9 @@ if (!gotLock) {
     statePath = path.join(userData, 'state.json');
     proxyBackupPath = path.join(userData, 'proxy-backup.json');
 
+    // Clean any orphaned scanner temp files from prior crashes
+    scannerCore.cleanupStaleScanFiles(path.join(userData, 'scan-tmp'));
+
     // Crash recovery: if a proxy backup was left behind, restore Windows proxy immediately
     if (fs.existsSync(proxyBackupPath)) {
       addLog('app', 'warn', 'Detected leftover system proxy state from an unclean exit — restoring previous Windows proxy...');
@@ -1382,6 +1868,8 @@ if (!gotLock) {
     }
 
     loadState();
+    activeSocksPort = appState.settings.socksPort;
+    activeHttpPort = appState.settings.httpPort;
 
     xrayManager = new xrayCore.XrayManager(path.join(userData, 'xray'), {
       onLog: (level, line) => addLog('xray', level, line),
@@ -1408,14 +1896,29 @@ if (!gotLock) {
       sendToRenderer('event:systemTheme', { dark: nativeTheme.shouldUseDarkColors });
     });
 
+    powerMonitor.on('shutdown', () => {
+      isQuitting = true;
+      abortAllScans();
+      if (xrayManager) xrayManager.stopSync();
+      restoreWindowsSystemProxySync('power-shutdown');
+      flushStateSync();
+    });
+
     addLog('app', 'info', `ArminNg v${app.getVersion()} ready on ${process.platform} (${process.arch}).`);
   });
 
   app.on('before-quit', () => {
     isQuitting = true;
-    if (activeScanController) activeScanController.abort();
+    connectAttemptId++;
+    if (activeConnectController) activeConnectController.abort();
+    abortAllScans();
     if (xrayManager) xrayManager.stopSync();
     restoreWindowsSystemProxySync('before-quit');
+    flushStateSync();
+    if (tray && !tray.isDestroyed()) {
+      tray.destroy();
+      tray = null;
+    }
   });
 
   app.on('window-all-closed', () => {
@@ -1426,22 +1929,40 @@ if (!gotLock) {
 
   process.on('SIGINT', () => {
     isQuitting = true;
+    abortAllScans();
     if (xrayManager) xrayManager.stopSync();
     restoreWindowsSystemProxySync('SIGINT');
+    flushStateSync();
+    if (tray && !tray.isDestroyed()) tray.destroy();
     process.exit(0);
   });
 
   process.on('SIGTERM', () => {
     isQuitting = true;
+    abortAllScans();
     if (xrayManager) xrayManager.stopSync();
     restoreWindowsSystemProxySync('SIGTERM');
+    flushStateSync();
+    if (tray && !tray.isDestroyed()) tray.destroy();
     process.exit(0);
   });
 
   process.on('uncaughtException', (err) => {
     try {
+      abortAllScans();
       if (xrayManager) xrayManager.stopSync();
       restoreWindowsSystemProxySync('uncaughtException');
+      flushStateSync();
+      addLog('app', 'error', `Uncaught error: ${err && err.message ? err.message : String(err)}`);
+      if (vpnStatus.state !== 'disconnected') {
+        updateVpnStatus({
+          state: 'error',
+          pingMs: null,
+          error: err && err.message ? err.message : 'Unexpected internal error',
+          systemProxyActive: false,
+          connectedAt: null,
+        });
+      }
     } catch (_) {}
     console.error('[ArminNg] Uncaught exception:', err);
   });

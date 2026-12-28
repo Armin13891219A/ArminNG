@@ -5,22 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta
     http-equiv="Content-Security-Policy"
-    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com https://raw.githubusercontent.com data:; img-src 'self' data:; connect-src 'self';"
+    content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self';"
   />
   <title>ArminNg</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Vazirmatn:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <style>
     /* ========================================================================
-       1. TYPOGRAPHY — DASTKHAT BAR (PERSIAN) + VAZIRMATN FALLBACK + INTER
+       1. TYPOGRAPHY — LOCAL DASTKHAT BAR (PERSIAN) + SYSTEM FALLBACKS
        ======================================================================== */
     @font-face {
       font-family: 'Dastkhat Bar';
       src:
         url('DastkhatBar-Variable.woff2') format('woff2-variations'),
-        url('https://raw.githubusercontent.com/dastyar-io/dastkhat-font/main/Webfonts/fonts/DastkhatBar-Variable.woff2') format('woff2-variations'),
-        url('https://raw.githubusercontent.com/dastyar-io/dastkhat-font/main/Webfonts/fonts/DastkhatBar-Variable.woff2') format('woff2');
+        url('DastkhatBar-Variable.woff2') format('woff2');
       font-weight: 100 900;
       font-style: normal;
       font-display: swap;
@@ -64,7 +60,10 @@
       --status-green-border: rgba(45, 212, 126, 0.55);
       --status-amber: #F5C518;
       --status-red: #F87171;
-      --status-red-bg: rgba(127, 29, 29, 0.34);
+      --status-red-bg: rgba(127, 29, 29, 0.36);
+      --status-red-border: rgba(248, 113, 113, 0.45);
+      --status-red-text: #FECACA;
+      --banner-track-bg: rgba(255, 255, 255, 0.16);
 
       --hero-outer-fill: #262742;
       --hero-outer-stroke: rgba(197, 198, 245, 0.24);
@@ -88,7 +87,7 @@
       overflow: hidden;
       background: var(--canvas);
       color: var(--ink-primary);
-      font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      font-family: 'Inter', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 14px;
       line-height: 1.4;
       user-select: none;
@@ -101,7 +100,7 @@
     html[dir="rtl"] input,
     html[dir="rtl"] textarea,
     .fa-font {
-      font-family: 'Dastkhat Bar', 'Vazirmatn', 'Segoe UI', sans-serif !important;
+      font-family: 'Dastkhat Bar', 'Vazirmatn', 'Segoe UI', Tahoma, sans-serif !important;
       letter-spacing: 0 !important;
     }
 
@@ -464,9 +463,9 @@
     }
 
     .accent-pill-btn.danger {
-      background: rgba(248, 113, 113, 0.18);
+      background: var(--status-red-bg);
       color: var(--status-red);
-      border: 1px solid rgba(248, 113, 113, 0.35);
+      border: 1px solid var(--status-red-border);
     }
 
     .tonal-btn {
@@ -680,7 +679,8 @@
 
     .status-pill.error {
       background: var(--status-red-bg);
-      border-color: rgba(248, 113, 113, 0.5);
+      border-color: var(--status-red-border);
+      color: var(--status-red-text);
     }
 
     .status-dot {
@@ -775,6 +775,18 @@
       border-color: var(--accent);
       color: var(--accent);
       background: var(--accent-container);
+    }
+
+    .proxy-quick-chip.active-live {
+      border-color: var(--status-green-border);
+      color: var(--status-green);
+      background: var(--status-green-bg);
+    }
+
+    .proxy-quick-chip.warn {
+      border-color: var(--status-red-border);
+      color: var(--status-red-text);
+      background: var(--status-red-bg);
     }
 
     .home-meta-line {
@@ -918,8 +930,8 @@
 
     .inline-banner.error {
       background: var(--status-red-bg);
-      border-color: rgba(248, 113, 113, 0.45);
-      color: #FECACA;
+      border-color: var(--status-red-border);
+      color: var(--status-red-text);
     }
 
     .inline-banner.info {
@@ -937,7 +949,7 @@
       margin-top: 6px;
       height: 4px;
       border-radius: 999px;
-      background: rgba(255, 255, 255, 0.14);
+      background: var(--banner-track-bg);
       overflow: hidden;
     }
 
@@ -1119,6 +1131,7 @@
       align-items: center;
       justify-content: center;
       font-size: 12px;
+      flex-shrink: 0;
     }
 
     .search-clear.visible {
@@ -1212,9 +1225,22 @@
       color: var(--ink-primary);
     }
 
+    .mini-icon-btn.accent {
+      color: var(--accent);
+    }
+
+    .mini-icon-btn.accent:hover {
+      background: var(--accent-container);
+      color: var(--accent-on-container);
+    }
+
     .mini-icon-btn.danger:hover {
-      background: rgba(248, 113, 113, 0.18);
+      background: var(--status-red-bg);
       color: var(--status-red);
+    }
+
+    .mini-icon-btn.spinning svg {
+      animation: spin 0.9s linear infinite;
     }
 
     /* Pinned Countries Horizontal Cards */
@@ -1413,14 +1439,22 @@
     }
 
     /* ========================================================================
-       7. SCREEN 3: LOGS
+       7. SCREEN 3: LOGS (FLEX LAYOUT IN BOTH NARROW AND WIDE MODES)
        ======================================================================== */
+    #screenLogs {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding-bottom: 94px;
+    }
+
     .logs-header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
       margin-bottom: 12px;
+      flex-shrink: 0;
     }
 
     .header-title-group {
@@ -1434,15 +1468,17 @@
       display: flex;
       align-items: center;
       gap: 7px;
+      flex-shrink: 0;
     }
 
     .logs-filter-seg {
       margin-bottom: 12px;
+      flex-shrink: 0;
     }
 
     .logs-console {
-      height: calc(100vh - 252px);
-      min-height: 280px;
+      flex: 1;
+      min-height: 0;
       padding: 12px;
       border-radius: 24px;
       background: var(--surface);
@@ -1906,7 +1942,7 @@
       align-items: center;
       justify-content: space-between;
       gap: 10px;
-      margin-bottom: 14px;
+      margin-bottom: 12px;
       flex-shrink: 0;
     }
 
@@ -1932,14 +1968,21 @@
       padding-bottom: 6px;
     }
 
+    .drawer-search {
+      height: 38px;
+      border-radius: 14px;
+      margin-bottom: 10px;
+      flex-shrink: 0;
+    }
+
     .node-row {
-      padding: 12px 13px;
+      padding: 11px 12px;
       border-radius: 20px;
       background: var(--surface);
       border: 1px solid var(--hairline);
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       margin-bottom: 8px;
       cursor: pointer;
       transition: background-color 0.18s ease, border-color 0.18s ease, transform 0.15s ease;
@@ -1990,6 +2033,14 @@
       font-weight: 800;
       text-transform: uppercase;
       color: var(--accent);
+      flex-shrink: 0;
+    }
+
+    .node-actions {
+      display: flex;
+      align-items: center;
+      gap: 3px;
+      flex-shrink: 0;
     }
 
     /* Toast Notification */
@@ -2019,7 +2070,34 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* Medium narrow window (720px–899px): keep narrow mobile layout centered */
+    /* Compact narrow-width polish (<= 415px, esp. Persian header fit) */
+    @media (max-width: 415px) {
+      .screen {
+        padding-left: 14px;
+        padding-right: 14px;
+      }
+      .configs-header .page-title {
+        font-size: 22px;
+      }
+      .configs-actions {
+        gap: 5px;
+      }
+      .configs-actions .accent-pill-btn {
+        height: 34px;
+        padding: 0 10px;
+        font-size: 12px;
+        gap: 4px;
+      }
+      .configs-actions .icon-circle-btn {
+        width: 34px;
+        height: 34px;
+      }
+      .home-mode-seg {
+        width: 152px;
+      }
+    }
+
+    /* Medium narrow window (720px-899px): keep narrow mobile layout centered in both LTR and RTL */
     @media (min-width: 720px) and (max-width: 899px) {
       .screen {
         padding-left: max(18px, calc((100% - 600px) / 2));
@@ -2030,9 +2108,6 @@
         right: auto;
         width: min(600px, calc(100% - 28px));
         transform: translateX(-50%);
-      }
-      [dir="rtl"] .bottom-nav-wrap {
-        transform: translateX(50%);
       }
     }
 
@@ -2221,28 +2296,16 @@
         display: inline-flex;
       }
 
-      /* Full-height, full-width Logs console inside Logs overlay */
-      #screenLogs {
-        display: flex;
-        flex-direction: column;
-        overflow: hidden;
-      }
-
       #screenLogs .logs-header {
         margin-bottom: 16px;
-        flex-shrink: 0;
       }
 
       #screenLogs .logs-filter-seg {
         max-width: 420px;
         margin-bottom: 16px;
-        flex-shrink: 0;
       }
 
       #screenLogs .logs-console {
-        flex: 1;
-        height: auto;
-        min-height: 0;
         padding: 16px 18px;
         font-size: 12.5px;
       }
@@ -2288,7 +2351,7 @@
       }
 
       .sheet {
-        width: min(520px, 100%);
+        width: min(540px, 100%);
         max-height: 82%;
         border: 1px solid var(--hairline-strong);
         border-radius: 30px;
@@ -2310,7 +2373,7 @@
       }
     }
 
-    /* Extra spacious desktop scaling (>= 1320px, e.g., 1500x900) */
+    /* Extra spacious desktop scaling (>= 1320px) */
     @media (min-width: 1320px) {
       #screenHome {
         padding: 28px 48px 34px;
@@ -2351,8 +2414,7 @@
       animation: panePulse 0.65s ease;
     }
   </style>
-</head>
-<body>
+</head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
     <header class="titlebar">
@@ -2391,13 +2453,13 @@
       </div>
 
       <div class="titlebar-controls">
-        <button class="win-btn" id="btnWinMin" title="Minimize" aria-label="Minimize">
+        <button class="win-btn" id="btnWinMin" data-i18n-title="minimize" title="Minimize" aria-label="Minimize">
           <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2 6h8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         </button>
-        <button class="win-btn" id="btnWinMax" title="Maximize" aria-label="Maximize">
-          <svg width="10" height="10" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+        <button class="win-btn" id="btnWinMax" data-i18n-title="maximize" title="Maximize" aria-label="Maximize">
+          <svg id="winMaxIcon" width="10" height="10" viewBox="0 0 12 12"><rect x="2" y="2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
         </button>
-        <button class="win-btn close" id="btnWinClose" title="Close" aria-label="Close">
+        <button class="win-btn close" id="btnWinClose" data-i18n-title="close" title="Close" aria-label="Close">
           <svg width="11" height="11" viewBox="0 0 12 12"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>
         </button>
       </div>
@@ -2421,16 +2483,16 @@
         </div>
 
         <div class="home-engine-row">
-          <div class="engine-chip" title="Xray-core Windows Engine">
+          <div class="engine-chip" data-i18n-title="xrayEngineTitle" title="Xray-core Windows Engine">
             <span class="dot"></span>
             <span>Xray-core</span>
           </div>
-          <button class="proxy-quick-chip on" id="btnHomeSysProxy" title="Toggle Windows System Proxy">
+          <button class="proxy-quick-chip on" id="btnHomeSysProxy" data-i18n-title="toggleSysProxyTitle" title="Toggle Windows System Proxy">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
               <circle cx="12" cy="12" r="9"/>
               <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
             </svg>
-            <span id="homeSysProxyLabel">System Proxy: ON</span>
+            <span id="homeSysProxyLabel">System Proxy: Auto</span>
           </button>
         </div>
 
@@ -2473,7 +2535,7 @@
         <!-- Honest Connect Error Banner -->
         <div class="inline-banner error" id="homeErrorBanner">
           <div class="banner-body" id="homeErrorText"></div>
-          <button class="mini-icon-btn" id="btnErrorLogs" title="View Logs" style="color:#FECACA">
+          <button class="mini-icon-btn" id="btnErrorLogs" data-i18n-title="viewLogs" title="View Logs" style="color:inherit">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M8 10l2.8 2.4L8 14.8M12.8 14.8h3.4"/></svg>
           </button>
         </div>
@@ -2519,7 +2581,7 @@
         <div class="configs-header">
           <h1 class="page-title" data-i18n="configs">Configs</h1>
           <div class="configs-actions">
-            <button class="icon-circle-btn" id="btnRefreshAll" title="Refresh all subscriptions">
+            <button class="icon-circle-btn" id="btnRefreshAll" data-i18n-title="refreshAllSubs" title="Refresh all subscriptions">
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                 <path d="M21 3v6h-6" />
@@ -2587,7 +2649,7 @@
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
               <span data-i18n="copy">Copy</span>
             </button>
-            <button class="icon-circle-btn" id="btnClearLogs" title="Clear logs">
+            <button class="icon-circle-btn" id="btnClearLogs" data-i18n-title="clearLogsTitle" title="Clear logs">
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
             </button>
           </div>
@@ -2678,8 +2740,8 @@
             <div class="settings-col">
               <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
               <div class="m3-card settings-card">
-                <div class="updates-title" id="updatesInstalledTitle">Installed: v1.0.0</div>
-                <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg builds.</div>
+                <div class="updates-title" id="updatesInstalledTitle">Installed: v1.0.1</div>
+                <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg Windows builds.</div>
                 <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M12 4v12" />
@@ -2697,7 +2759,7 @@
                 <div class="setting-row" style="padding-top:0">
                   <div>
                     <div class="setting-row-title">ArminNg for Windows</div>
-                    <div class="setting-row-desc mono" id="aboutRuntimeInfo">v1.0.0 · Xray-core</div>
+                    <div class="setting-row-desc mono" id="aboutRuntimeInfo">v1.0.1 · Xray-core</div>
                   </div>
                   <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
                 </div>
@@ -2722,7 +2784,7 @@
                 <div class="setting-row" style="padding-top:0">
                   <div>
                     <div class="setting-row-title" data-i18n="enableSystemProxy">Set Windows system proxy</div>
-                    <div class="setting-row-desc" data-i18n="enableSystemProxyDesc">Routes Windows apps via 127.0.0.1:10809 on connect and restores on exit</div>
+                    <div class="setting-row-desc" data-i18n="enableSystemProxyDesc">Routes Windows apps via local HTTP proxy on connect and restores on exit</div>
                   </div>
                   <button class="m3-switch" id="swSystemProxy" role="switch" aria-checked="true"></button>
                 </div>
@@ -2755,11 +2817,11 @@
                 </div>
                 <div class="field-grid">
                   <div class="input-group" style="margin-top:6px">
-                    <label for="inpSocksPort">SOCKS5 Port</label>
+                    <label for="inpSocksPort" data-i18n="socksPort">SOCKS5 Port</label>
                     <input class="m3-input mono" id="inpSocksPort" type="number" min="1024" max="65530" />
                   </div>
                   <div class="input-group" style="margin-top:6px">
-                    <label for="inpHttpPort">HTTP Port</label>
+                    <label for="inpHttpPort" data-i18n="httpPort">HTTP Port</label>
                     <input class="m3-input mono" id="inpHttpPort" type="number" min="1024" max="65530" />
                   </div>
                 </div>
@@ -2873,7 +2935,7 @@
         <div class="sheet-handle"></div>
         <div class="sheet-header">
           <div class="sheet-title" data-i18n="addConfigTitle">Add Configs</div>
-          <button class="mini-icon-btn" data-close-modal="modalAdd">✕</button>
+          <button class="mini-icon-btn" data-close-modal="modalAdd" aria-label="Close">✕</button>
         </div>
         <div class="capsule-seg" id="addModeSeg" style="margin-bottom:14px">
           <div class="capsule-seg-pill" id="addModePill" style="width: calc((100% - 8px) / 3);"></div>
@@ -2917,21 +2979,41 @@
          MODAL 2: COUNTRY / SOURCE NODES LIST
          ====================================================================== -->
     <div class="modal-overlay" id="modalNodes">
-      <div class="sheet" style="height:78%">
+      <div class="sheet" style="height:80%">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
           <div class="sheet-title-wrap">
             <div class="flag-circle" id="nodesModalFlag" style="width:34px;height:34px"></div>
-            <div>
+            <div style="min-width:0">
               <div class="sheet-title" id="nodesModalTitle">Country</div>
               <div style="font-size:11.5px;color:var(--ink-secondary)" id="nodesModalSub"></div>
             </div>
           </div>
-          <div style="display:flex;align-items:center;gap:6px">
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
             <button class="accent-pill-btn" id="btnScanDrawer" style="height:32px;padding:0 12px;font-size:12px" data-i18n="scan">Scan</button>
-            <button class="mini-icon-btn" data-close-modal="modalNodes">✕</button>
+            <button class="mini-icon-btn" data-close-modal="modalNodes" aria-label="Close">✕</button>
           </div>
         </div>
+
+        <div class="scan-progress-wrap" id="drawerScanProgressWrap" style="margin-bottom:10px;flex-shrink:0">
+          <div class="scan-progress-top">
+            <span id="drawerScanProgressLabel">Scanning...</span>
+            <span id="drawerScanProgressStats" class="mono">0/0</span>
+          </div>
+          <div class="scan-progress-track">
+            <div class="scan-progress-fill" id="drawerScanProgressFill"></div>
+          </div>
+        </div>
+
+        <div class="search-box drawer-search">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--ink-muted);flex-shrink:0">
+            <circle cx="11" cy="11" r="7" />
+            <path d="M20 20l-3.5-3.5" />
+          </svg>
+          <input type="text" id="drawerSearchInput" placeholder="Filter nodes..." />
+          <button class="search-clear" id="btnDrawerSearchClear" aria-label="Clear search">✕</button>
+        </div>
+
         <div class="sheet-body" id="nodesModalList"></div>
       </div>
     </div>
@@ -2944,7 +3026,7 @@
         <div class="sheet-handle"></div>
         <div class="sheet-header">
           <div class="sheet-title" data-i18n="renameSource">Rename Source</div>
-          <button class="mini-icon-btn" data-close-modal="modalRename">✕</button>
+          <button class="mini-icon-btn" data-close-modal="modalRename" aria-label="Close">✕</button>
         </div>
         <div class="sheet-body">
           <div class="input-group" style="margin-top:0">
@@ -3071,6 +3153,22 @@
 
       const ACCENT_ORDER = ['materialYou', 'blue', 'emerald', 'violet', 'rose'];
 
+      const COUNTRY_NAMES_FA = {
+        DE: 'آلمان', FI: 'فنلاند', TR: 'ترکیه', NL: 'هلند', US: 'آمریکا',
+        GB: 'بریتانیا', FR: 'فرانسه', CA: 'کانادا', SE: 'سوئد', CH: 'سوئیس',
+        SG: 'سنگاپور', JP: 'ژاپن', KR: 'کره جنوبی', AU: 'استرالیا', PL: 'لهستان',
+        IT: 'ایتالیا', ES: 'اسپانیا', AT: 'اتریش', BE: 'بلژیک', NO: 'نروژ',
+        DK: 'دانمارک', CZ: 'چک', RO: 'رومانی', UA: 'اوکراین', RU: 'روسیه',
+        AE: 'امارات', IN: 'هند', HK: 'هنگ کنگ', TW: 'تایوان', BR: 'برزیل',
+        IE: 'ایرلند', PT: 'پرتغال', GR: 'یونان', HU: 'مجارستان', BG: 'بلغارستان',
+        LV: 'لتونی', LT: 'لیتوانی', EE: 'استونی', MD: 'مولداوی', KZ: 'قزاقستان',
+        AM: 'ارمنستان', GE: 'گرجستان', IL: 'اسرائیل', ZA: 'آفریقای جنوبی', MX: 'مکزیک',
+        AR: 'آرژانتین', CL: 'شیلی', LU: 'لوکزامبورگ', IS: 'ایسلند', SK: 'اسلواکی',
+        RS: 'صربستان', CY: 'قبرس', AL: 'آلبانی', IR: 'ایران', VN: 'ویتنام',
+        TH: 'تایلند', MY: 'مالزی', ID: 'اندونزی', PH: 'فیلیپین', NZ: 'نیوزیلند',
+        XX: 'نامشخص',
+      };
+
       function hexToRgb(hex) {
         const n = parseInt(hex.replace('#', ''), 16);
         return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
@@ -3101,7 +3199,7 @@
       }
 
       // ======================================================================
-      // 2. FULL PERSIAN & ENGLISH I18N
+      // 2. FULL PERSIAN & ENGLISH I18N (ZERO UNTRANSLATED UI STRINGS)
       // ======================================================================
       const I18N = {
         en: {
@@ -3112,11 +3210,21 @@
           back: 'Back',
           vpn: 'VPN',
           scanner: 'Scanner',
+          minimize: 'Minimize',
+          maximize: 'Maximize',
+          restoreWindow: 'Restore',
+          close: 'Close',
+          xrayEngineTitle: 'Xray-core Windows Engine',
+          toggleSysProxyTitle: 'Toggle Windows System Proxy',
+          viewLogs: 'View Logs',
+          refreshAllSubs: 'Refresh all subscriptions',
+          clearLogsTitle: 'Clear logs',
           notConnected: 'Not connected',
           connecting: 'Connecting…',
           connected: 'Connected',
           connectFailed: 'Connection failed',
           connect: 'Connect',
+          select: 'Select',
           tapToConnect: 'Tap to tunnel through fastest verified node',
           connectingSub: 'Starting Xray & verifying live tunnel…',
           connectedSub: 'Verified Xray encrypted tunnel',
@@ -3124,17 +3232,22 @@
           noServer: 'No server selected',
           addFirstSub: 'Add a subscription or paste a config link',
           verifiedCount: '{v} verified · {c} countries',
-          sysProxyOn: 'System Proxy: ON',
+          sysProxyActive: 'System Proxy: Active',
+          sysProxyAuto: 'System Proxy: Auto',
+          sysProxyInactive: 'System Proxy: Inactive',
           sysProxyOff: 'System Proxy: OFF',
           scanAll: 'Scan all',
           stopScan: 'Stop',
           add: 'Add',
           filterPlaceholder: 'Filter country, code, or server',
+          filterNodesPlaceholder: 'Filter nodes by name, host, or protocol',
           savedAndPinned: 'Saved & pinned',
           nodesWord: 'nodes',
           avgWord: 'avg',
           noConfigsTitle: 'No configs yet',
           noConfigsDesc: 'Add a subscription URL, paste vless/vmess/trojan/ss/hy2 links, or import a file.',
+          noMatchesFor: 'No matches for "{q}"',
+          showMoreNodes: 'Show more ({n} remaining)',
           copy: 'Copy',
           all: 'All',
           appLogs: 'App',
@@ -3153,7 +3266,8 @@
           dataFolderDesc: 'Open userData directory in Windows Explorer',
           open: 'Open',
           appUpdates: 'App updates',
-          updatesDesc: 'Checks official GitHub Releases for new ArminNg builds.',
+          installedVersion: 'Installed: v{v}',
+          updatesDesc: 'Checks official GitHub Releases for new ArminNg Windows builds.',
           checkForUpdate: 'Check for update',
           downloadUpdate: 'Download new version',
           about: 'About',
@@ -3172,6 +3286,9 @@
           bypassLanDesc: 'Send local network traffic directly without tunneling',
           allowLan: 'Allow LAN connections',
           allowLanDesc: 'Listen on 0.0.0.0 so other devices on Wi-Fi can use this proxy',
+          allowLanWarn: 'Allow LAN enabled: devices on your local network can use this unauthenticated proxy.',
+          socksPort: 'SOCKS5 Port',
+          httpPort: 'HTTP Port',
           dnsServer: 'DNS Server',
           saveChanges: 'Save changes',
           latencySettings: 'Latency Testing',
@@ -3199,14 +3316,43 @@
           scan: 'Scan',
           renameSource: 'Rename Source',
           newName: 'New name',
+          pinCountry: 'Pin country',
+          refreshSource: 'Refresh',
+          rename: 'Rename',
+          deleteItem: 'Delete',
+          testLatency: 'Test latency',
+          connectNow: 'Connect now',
+          selectedNode: 'Selected: {name}',
           latestVersion: 'You are on the latest version (v{v})',
           newVersionAvailable: 'New version available: v{v}',
           copiedLogs: 'Logs copied to clipboard',
+          copyFailed: 'Could not access clipboard',
           settingsSaved: 'Settings saved',
+          settingsSavedReconnect: 'Settings saved & reconnecting…',
           proxyRestored: 'Windows proxy restored',
           noProxyBackup: 'No saved proxy backup to restore',
           scanningProgress: 'Scanning ({v} verified)...',
           logsEmpty: 'No logs yet.',
+          enterSubUrl: 'Enter a subscription URL',
+          pasteAtLeastOne: 'Paste at least one config link',
+          addedConfigs: 'Added {n} config(s)',
+          importedConfigs: 'Imported {n} config(s)',
+          updatedConfigs: 'Updated ({n} configs)',
+          refreshedSubs: 'Refreshed {n} subscription(s)',
+          someSourcesFailed: 'Some sources failed to refresh',
+          failedAddSub: 'Failed to add subscription',
+          invalidConfigLink: 'Invalid config link',
+          importFailed: 'Import failed',
+          refreshFailed: 'Refresh failed',
+          renameFailed: 'Rename failed',
+          updateCheckFailed: 'Update check failed',
+          downloadingXray: 'Downloading latest Xray-core…',
+          xrayUpdated: 'Xray-core updated!',
+          xrayFailed: 'Xray download failed',
+          xrayStageChecking: 'Checking latest Xray-core release…',
+          xrayStageDownloading: 'Downloading Xray-core {tag} ({rec} / {tot} MB)…',
+          xrayStageVerifying: 'Verifying Xray-core SHA-256 checksum…',
+          xrayStageExtracting: 'Extracting Xray-core…',
         },
         fa: {
           home: 'خانه',
@@ -3216,11 +3362,21 @@
           back: 'بازگشت',
           vpn: 'وی‌پی‌ان',
           scanner: 'اسکنر',
+          minimize: 'کوچک‌سازی',
+          maximize: 'بزرگ‌نمایی',
+          restoreWindow: 'اندازه قبلی',
+          close: 'بستن',
+          xrayEngineTitle: 'موتور ویندوز Xray-core',
+          toggleSysProxyTitle: 'تغییر وضعیت پراکسی سیستم ویندوز',
+          viewLogs: 'مشاهده لاگ‌ها',
+          refreshAllSubs: 'به‌روزرسانی همه اشتراک‌ها',
+          clearLogsTitle: 'پاک کردن لاگ‌ها',
           notConnected: 'متصل نیست',
           connecting: 'در حال اتصال…',
           connected: 'متصل شد',
           connectFailed: 'اتصال ناموفق',
           connect: 'اتصال',
+          select: 'انتخاب',
           tapToConnect: 'با یک لمس به سریع‌ترین سرور تأییدشده وصل شو',
           connectingSub: 'اجرای Xray و تست واقعی تونل…',
           connectedSub: 'تونل رمزنگاری‌شده Xray برقرار است',
@@ -3228,17 +3384,22 @@
           noServer: 'سروری انتخاب نشده',
           addFirstSub: 'اشتراک اضافه کنید یا لینک کانفیگ بچسبانید',
           verifiedCount: '{v} تأییدشده · {c} کشور',
-          sysProxyOn: 'پراکسی ویندوز: روشن',
+          sysProxyActive: 'پراکسی ویندوز: فعال',
+          sysProxyAuto: 'پراکسی ویندوز: خودکار',
+          sysProxyInactive: 'پراکسی ویندوز: غیرفعال',
           sysProxyOff: 'پراکسی ویندوز: خاموش',
           scanAll: 'اسکن همه',
           stopScan: 'توقف',
           add: 'افزودن',
           filterPlaceholder: 'جستجوی کشور، کد یا سرور',
+          filterNodesPlaceholder: 'جستجوی سرور بر اساس نام، آدرس یا پروتکل',
           savedAndPinned: 'ذخیره و پین‌شده',
           nodesWord: 'سرور',
           avgWord: 'میانگین',
           noConfigsTitle: 'هنوز کانفیگی نیست',
           noConfigsDesc: 'لینک اشتراک اضافه کنید، کانفیگ vless/vmess/trojan/ss/hy2 بچسبانید یا فایل وارد کنید.',
+          noMatchesFor: 'نتیجه‌ای برای «{q}» پیدا نشد',
+          showMoreNodes: 'نمایش بیشتر ({n} مورد دیگر)',
           copy: 'کپی',
           all: 'همه',
           appLogs: 'برنامه',
@@ -3254,10 +3415,11 @@
           minimizeToTray: 'کوچک‌سازی در سینی سیستم',
           minimizeToTrayDesc: 'با بستن پنجره، ArminNg در پس‌زمینه فعال می‌ماند',
           dataFolder: 'پوشه داده‌ها و Xray',
-          dataFolderDesc: 'باز کردن پوشه userData در ویندوز',
+          dataFolderDesc: 'باز کردن پوشه داده‌های برنامه در ویندوز',
           open: 'باز کردن',
           appUpdates: 'به‌روزرسانی برنامه',
-          updatesDesc: 'بررسی نسخه‌های جدید در GitHub Releases.',
+          installedVersion: 'نسخه نصب‌شده: v{v}',
+          updatesDesc: 'بررسی نسخه‌های جدید ویندوز در GitHub Releases.',
           checkForUpdate: 'بررسی نسخه جدید',
           downloadUpdate: 'دانلود نسخه جدید',
           about: 'درباره برنامه',
@@ -3276,6 +3438,9 @@
           bypassLanDesc: 'ترافیک شبکه محلی بدون عبور از تونل ارسال می‌شود',
           allowLan: 'اجازه اتصال از شبکه محلی',
           allowLanDesc: 'گوش دادن روی 0.0.0.0 برای اشتراک پراکسی در وای‌فای',
+          allowLanWarn: 'هشدار: دستگاه‌های شبکه محلی می‌توانند بدون رمز از این پراکسی استفاده کنند.',
+          socksPort: 'پورت SOCKS5',
+          httpPort: 'پورت HTTP',
           dnsServer: 'سرور DNS',
           saveChanges: 'ذخیره تغییرات',
           latencySettings: 'تنظیمات اسکن تأخیر',
@@ -3303,14 +3468,43 @@
           scan: 'اسکن',
           renameSource: 'تغییر نام منبع',
           newName: 'نام جدید',
+          pinCountry: 'پین کردن کشور',
+          refreshSource: 'به‌روزرسانی',
+          rename: 'تغییر نام',
+          deleteItem: 'حذف',
+          testLatency: 'تست تأخیر',
+          connectNow: 'اتصال سریع',
+          selectedNode: 'انتخاب شد: {name}',
           latestVersion: 'شما از آخرین نسخه استفاده می‌کنید (v{v})',
           newVersionAvailable: 'نسخه جدید در دسترس است: v{v}',
           copiedLogs: 'لاگ‌ها کپی شدند',
+          copyFailed: 'دسترسی به کلیپ‌بورد ممکن نشد',
           settingsSaved: 'تنظیمات ذخیره شد',
+          settingsSavedReconnect: 'تنظیمات ذخیره شد؛ در حال اتصال مجدد…',
           proxyRestored: 'پراکسی ویندوز بازگردانی شد',
           noProxyBackup: 'پشتیبان پراکسی ذخیره‌شده‌ای وجود ندارد',
           scanningProgress: 'در حال اسکن ({v} تأییدشده)...',
           logsEmpty: 'هنوز لاگی ثبت نشده است.',
+          enterSubUrl: 'لینک اشتراک را وارد کنید',
+          pasteAtLeastOne: 'حداقل یک لینک کانفیگ بچسبانید',
+          addedConfigs: '{n} کانفیگ اضافه شد',
+          importedConfigs: '{n} کانفیگ وارد شد',
+          updatedConfigs: 'به‌روزرسانی شد ({n} کانفیگ)',
+          refreshedSubs: '{n} اشتراک به‌روزرسانی شد',
+          someSourcesFailed: 'به‌روزرسانی برخی منابع ناموفق بود',
+          failedAddSub: 'افزودن اشتراک ناموفق بود',
+          invalidConfigLink: 'لینک کانفیگ نامعتبر است',
+          importFailed: 'وارد کردن فایل ناموفق بود',
+          refreshFailed: 'به‌روزرسانی ناموفق بود',
+          renameFailed: 'تغییر نام ناموفق بود',
+          updateCheckFailed: 'بررسی نسخه جدید ناموفق بود',
+          downloadingXray: 'در حال دانلود آخرین نسخه Xray-core…',
+          xrayUpdated: 'هسته Xray-core به‌روزرسانی شد!',
+          xrayFailed: 'دانلود Xray ناموفق بود',
+          xrayStageChecking: 'بررسی آخرین نسخه Xray-core…',
+          xrayStageDownloading: 'در حال دانلود Xray-core {tag} ({rec} از {tot} مگابایت)…',
+          xrayStageVerifying: 'در حال بررسی صحت فایل (SHA-256)…',
+          xrayStageExtracting: 'در حال استخراج Xray-core…',
         },
       };
 
@@ -3373,9 +3567,7 @@
 
         if (map[c]) return map[c];
         return `<span>${c === 'XX' ? '🌐' : c}</span>`;
-      }
-
-      // ======================================================================
+      }// ======================================================================
       // 4. APPLICATION STATE & DOM REFERENCES
       // ======================================================================
       let state = {
@@ -3400,24 +3592,45 @@
         configs: [],
         pinnedCountries: [],
         selectedConfigId: null,
-        vpnStatus: { state: 'disconnected', configId: null, pingMs: null, error: null, systemProxyActive: false },
+        vpnStatus: {
+          state: 'disconnected',
+          configId: null,
+          activeConfigSnapshot: null,
+          pingMs: null,
+          error: null,
+          systemProxyActive: false,
+        },
         scanState: { running: false, completed: 0, total: 0, verified: 0 },
         systemDark: true,
+        isMaximized: false,
       };
 
+      let cachedAppInfo = null;
+      let cachedNetInfo = null;
       let logsCache = [];
       let activeNav = 0;
       let wideOverlay = null; // null | 'logs' | 'settings'
       let activeSettingsTab = 'general';
       let activeLogFilter = 'all';
+      let activeAddTab = 'sub';
       let searchQuery = '';
       let drawerContext = null; // { type: 'country'|'source', code?, sourceId?, title }
+      let drawerSearchQuery = '';
+      let drawerVisibleCount = 100;
+      const NODES_PAGE_SIZE = 100;
       let renameTargetSourceId = null;
       let latestReleaseDownloadUrl = null;
+      let lastXrayProgress = null;
+
+      // Dirty form guards so background scan updates never clobber unsaved edits or active drags
+      const dirtyVpnFields = new Set();
+      const dirtyScannerFields = new Set();
 
       const wideMQ = window.matchMedia('(min-width: 900px)');
+      const reducedMotionMQ = window.matchMedia('(prefers-reduced-motion: reduce)');
       const isWideMode = () => wideMQ.matches;
       const isLogsVisible = () => (isWideMode() ? wideOverlay === 'logs' : activeNav === 2);
+      const isHomeVisible = () => !document.hidden && (isWideMode() ? !wideOverlay : activeNav === 0);
 
       const $ = (id) => document.getElementById(id);
       const screens = [$('screenHome'), $('screenConfigs'), $('screenLogs'), $('screenSettings')];
@@ -3430,6 +3643,14 @@
           str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
         }
         return str;
+      }
+
+      function localizedCountryName(code, fallbackName) {
+        const cc = String(code || 'XX').toUpperCase();
+        if (state.settings.language === 'fa' && COUNTRY_NAMES_FA[cc]) {
+          return COUNTRY_NAMES_FA[cc];
+        }
+        return fallbackName || cc;
       }
 
       function escapeHtml(str) {
@@ -3447,6 +3668,17 @@
         el.classList.add('visible');
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => el.classList.remove('visible'), ms);
+      }
+
+      function updateMaximizeButton(isMax) {
+        state.isMaximized = Boolean(isMax);
+        const btn = $('btnWinMax');
+        const label = state.isMaximized ? t('restoreWindow') : t('maximize');
+        btn.title = label;
+        btn.setAttribute('aria-label', label);
+        $('winMaxIcon').innerHTML = state.isMaximized
+          ? '<rect x="1.8" y="3.4" width="6.8" height="6.8" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.25"/><path d="M3.6 3.4V2.4A1 1 0 0 1 4.6 1.4h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H8.6" fill="none" stroke="currentColor" stroke-width="1.25"/>'
+          : '<rect x="2" y="2" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3"/>';
       }
 
       // ======================================================================
@@ -3495,10 +3727,15 @@
           rs.setProperty('--status-green', '#2DD47E');
           rs.setProperty('--status-green-bg', 'rgba(15, 82, 35, 0.36)');
           rs.setProperty('--status-green-border', 'rgba(45, 212, 126, 0.56)');
+          rs.setProperty('--status-red', '#F87171');
+          rs.setProperty('--status-red-bg', 'rgba(127, 29, 29, 0.36)');
+          rs.setProperty('--status-red-border', 'rgba(248, 113, 113, 0.45)');
+          rs.setProperty('--status-red-text', '#FECACA');
+          rs.setProperty('--banner-track-bg', 'rgba(255, 255, 255, 0.16)');
           rs.setProperty('--dock-shadow', '0 14px 36px rgba(0, 0, 0, 0.65)');
           rs.setProperty('--card-shadow', 'none');
         } else {
-          // Light Paper theme (exact match to light Emerald screenshot)
+          // Light Paper theme (exact match to light Emerald screenshot + high-contrast error tokens)
           const canvas = mixRgb([255, 255, 255], accent, 0.014);
           const surface = mixRgb([238, 241, 241], accent, 0.045);
           const elevated = mixRgb([228, 232, 232], accent, 0.07);
@@ -3523,6 +3760,11 @@
           rs.setProperty('--status-green', '#16A34A');
           rs.setProperty('--status-green-bg', 'rgba(22, 163, 74, 0.12)');
           rs.setProperty('--status-green-border', 'rgba(22, 163, 74, 0.5)');
+          rs.setProperty('--status-red', '#DC2626');
+          rs.setProperty('--status-red-bg', '#FEE2E2');
+          rs.setProperty('--status-red-border', 'rgba(220, 38, 38, 0.35)');
+          rs.setProperty('--status-red-text', '#991B1B');
+          rs.setProperty('--banner-track-bg', 'rgba(17, 19, 24, 0.14)');
           rs.setProperty('--dock-shadow', '0 10px 28px rgba(17, 19, 24, 0.14)');
           rs.setProperty('--card-shadow', '0 1px 2px rgba(17, 19, 24, 0.04)');
         }
@@ -3580,18 +3822,30 @@
         document.querySelectorAll('[data-i18n]').forEach((node) => {
           node.textContent = t(node.getAttribute('data-i18n'));
         });
+        document.querySelectorAll('[data-i18n-title]').forEach((node) => {
+          const text = t(node.getAttribute('data-i18n-title'));
+          node.title = text;
+          node.setAttribute('aria-label', text);
+        });
+
         $('cfgSearchInput').placeholder = t('filterPlaceholder');
+        $('drawerSearchInput').placeholder = t('filterNodesPlaceholder');
         $('btnWideLogs').title = `${t('logs')} (Ctrl+3)`;
         $('btnWideSettings').title = `${t('settings')} (Ctrl+4)`;
+        updateMaximizeButton(state.isMaximized);
 
         positionPill($('navActivePill'), activeNav);
         positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(state.settings.theme));
         positionSeg($('langSeg'), $('langSegPill'), isFa ? 0 : 1);
         positionSeg($('settingsTabs'), $('settingsTabsPill'), ['general', 'vpn', 'scanner'].indexOf(activeSettingsTab));
         positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray'].indexOf(activeLogFilter));
+        positionSeg($('addModeSeg'), $('addModePill'), ['sub', 'paste', 'file'].indexOf(activeAddTab));
         positionSeg($('scanMethodSeg'), $('scanMethodPill'), state.settings.scanMethod === 'tcp' ? 1 : 0);
         positionSeg($('scanModeSeg'), $('scanModePill'), state.settings.scanMode === 'cold' ? 1 : 0);
         positionSeg($('homeModeSeg'), $('homeModePill'), 0);
+
+        renderRuntimeInfo();
+        if (lastXrayProgress) renderXrayDownloadProgress(lastXrayProgress);
       }
 
       function positionPill(pillEl, index) {
@@ -3671,13 +3925,26 @@
       }
 
       // ======================================================================
-      // 7. HERO WAVY POLYGON 60FPS MORPH ANIMATION
+      // 7. HERO WAVY POLYGON ANIMATION (PAUSES WHEN HIDDEN / REDUCED MOTION)
       // ======================================================================
       let heroOuterPhase = 0;
       let heroInnerPhase = 0;
       let lastAnimTs = performance.now();
+      let heroRafId = null;
+
+      function drawHeroPolygons(now) {
+        const st = state.vpnStatus.state;
+        const tSec = now / 1000;
+        const outerAmp = (st === 'connecting' ? 11.2 : 8.4) + 2.0 * Math.sin(tSec * 2.1);
+        const innerAmp = (st === 'connecting' ? 7.6 : 5.4) + 1.5 * Math.cos(tSec * 2.5);
+        $('heroOuterPoly').setAttribute('d', buildWavyPath(122, outerAmp, 10, heroOuterPhase, 110));
+        $('heroInnerPoly').setAttribute('d', buildWavyPath(82, innerAmp, 9, heroInnerPhase, 96));
+      }
 
       function animateHero(now) {
+        heroRafId = null;
+        if (!isHomeVisible() || reducedMotionMQ.matches) return;
+
         const dt = Math.min((now - lastAnimTs) / 1000, 0.08);
         lastAnimTs = now;
 
@@ -3686,14 +3953,21 @@
         heroOuterPhase += dt * speed;
         heroInnerPhase -= dt * speed * 1.35;
 
-        const tSec = now / 1000;
-        const outerAmp = (st === 'connecting' ? 11.2 : 8.4) + 2.0 * Math.sin(tSec * 2.1);
-        const innerAmp = (st === 'connecting' ? 7.6 : 5.4) + 1.5 * Math.cos(tSec * 2.5);
+        drawHeroPolygons(now);
+        heroRafId = requestAnimationFrame(animateHero);
+      }
 
-        $('heroOuterPoly').setAttribute('d', buildWavyPath(122, outerAmp, 10, heroOuterPhase, 110));
-        $('heroInnerPoly').setAttribute('d', buildWavyPath(82, innerAmp, 9, heroInnerPhase, 96));
-
-        requestAnimationFrame(animateHero);
+      function syncHeroAnimation() {
+        drawHeroPolygons(performance.now());
+        if (isHomeVisible() && !reducedMotionMQ.matches) {
+          if (heroRafId === null) {
+            lastAnimTs = performance.now();
+            heroRafId = requestAnimationFrame(animateHero);
+          }
+        } else if (heroRafId !== null) {
+          cancelAnimationFrame(heroRafId);
+          heroRafId = null;
+        }
       }
 
       // ======================================================================
@@ -3712,6 +3986,7 @@
         if (state.vpnStatus.configId) {
           const active = byId(state.vpnStatus.configId);
           if (active) return active;
+          if (state.vpnStatus.activeConfigSnapshot) return state.vpnStatus.activeConfigSnapshot;
         }
         if (state.selectedConfigId) {
           const sel = byId(state.selectedConfigId);
@@ -3723,6 +3998,43 @@
         return fastest || state.configs[0] || null;
       }
 
+      function renderXrayDownloadProgress(p) {
+        lastXrayProgress = p;
+        const banner = $('xrayDownloadBanner');
+        if (!p || p.stage === 'ready') {
+          lastXrayProgress = null;
+          banner.classList.remove('visible');
+          return;
+        }
+        banner.classList.add('visible');
+
+        let text = p.message || '';
+        if (p.stage === 'checking') text = t('xrayStageChecking');
+        else if (p.stage === 'downloading') {
+          text = t('xrayStageDownloading', { tag: p.tag || '', rec: p.mbRec || '0.0', tot: p.mbTot || '0.0' });
+        } else if (p.stage === 'verifying') text = t('xrayStageVerifying');
+        else if (p.stage === 'extracting') text = t('xrayStageExtracting');
+        else if (p.stage === 'error') text = p.message || t('xrayFailed');
+
+        $('xrayDownloadText').textContent = text;
+        $('xrayDownloadBar').style.width = `${Math.max(4, p.percent || 0)}%`;
+        banner.classList.toggle('error', p.stage === 'error');
+        banner.classList.toggle('info', p.stage !== 'error');
+      }
+
+      function renderRuntimeInfo() {
+        if (cachedNetInfo) {
+          const iface = cachedNetInfo.ifaceName || 'LAN';
+          $('homeMetaLine').innerHTML =
+            `${escapeHtml(iface)}<span>·</span>${escapeHtml(cachedNetInfo.localIp)}<span>·</span>${cachedNetInfo.socksPort} / ${cachedNetInfo.httpPort}`;
+        }
+        if (cachedAppInfo) {
+          $('updatesInstalledTitle').textContent = t('installedVersion', { v: cachedAppInfo.version });
+          $('aboutRuntimeInfo').textContent = `v${cachedAppInfo.version} · Electron ${cachedAppInfo.electron}`;
+          $('xrayBinaryStatus').textContent = cachedAppInfo.xrayInstalled ? t('xrayInstalled') : t('xrayMissing');
+        }
+      }
+
       function renderHome() {
         const vpn = state.vpnStatus;
         const pill = $('homeStatusPill');
@@ -3732,8 +4044,9 @@
           $('homeStatusText').textContent = t('connected');
           $('heroTitle').textContent = t('connected');
           const cfg = getCurrentDisplayConfig();
+          const cName = cfg ? localizedCountryName(cfg.countryCode, cfg.countryName) : '';
           $('heroSubtitle').textContent = cfg
-            ? `${cfg.countryName} · ${vpn.pingMs || cfg.pingMs || '--'}ms · ${t('connectedSub')}`
+            ? `${cName} · ${vpn.pingMs || cfg.pingMs || '--'}ms · ${t('connectedSub')}`
             : t('connectedSub');
         } else if (vpn.state === 'connecting') {
           $('homeStatusText').textContent = t('connecting');
@@ -3757,10 +4070,23 @@
           errBanner.classList.remove('visible');
         }
 
-        // System proxy quick chip
+        // System proxy quick chip reflects honest live state vs desired auto setting
         const spBtn = $('btnHomeSysProxy');
-        spBtn.classList.toggle('on', Boolean(state.settings.systemProxy));
-        $('homeSysProxyLabel').textContent = state.settings.systemProxy ? t('sysProxyOn') : t('sysProxyOff');
+        spBtn.classList.remove('on', 'active-live', 'warn');
+        if (!state.settings.systemProxy) {
+          $('homeSysProxyLabel').textContent = t('sysProxyOff');
+        } else if (vpn.state === 'connected') {
+          if (vpn.systemProxyActive) {
+            spBtn.classList.add('active-live');
+            $('homeSysProxyLabel').textContent = t('sysProxyActive');
+          } else {
+            spBtn.classList.add('warn');
+            $('homeSysProxyLabel').textContent = t('sysProxyInactive');
+          }
+        } else {
+          spBtn.classList.add('on');
+          $('homeSysProxyLabel').textContent = t('sysProxyAuto');
+        }
 
         // Server location card
         const cfg = getCurrentDisplayConfig();
@@ -3769,7 +4095,7 @@
 
         if (cfg) {
           $('homeServerFlag').innerHTML = flagSvg(cfg.countryCode);
-          $('homeServerCountry').textContent = cfg.countryName || cfg.countryCode;
+          $('homeServerCountry').textContent = localizedCountryName(cfg.countryCode, cfg.countryName);
           $('homeServerSub').innerHTML = `
             <span>${escapeHtml(cfg.protocol.toUpperCase())} · ${escapeHtml((cfg.transport || 'tcp').toUpperCase())}</span>
             <span class="amber-dot"></span>
@@ -3800,20 +4126,56 @@
         updateHeroColors();
       }
 
+      // Lightweight scan progress updater — never tears down source/country lists mid-scan
+      function updateScanProgressUI() {
+        const scanning = Boolean(state.scanState.running);
+        const pct = state.scanState.total > 0
+          ? Math.round((state.scanState.completed / state.scanState.total) * 100)
+          : 0;
+        const label = t('scanningProgress', { v: state.scanState.verified });
+        const stats = `${state.scanState.completed}/${state.scanState.total}`;
+
+        const scanBtn = $('btnScanAll');
+        scanBtn.classList.toggle('danger', scanning);
+        $('btnScanAllLabel').textContent = scanning ? t('stopScan') : t('scanAll');
+
+        const progWrap = $('scanProgressWrap');
+        progWrap.classList.toggle('visible', scanning);
+        if (scanning) {
+          $('scanProgressLabel').textContent = label;
+          $('scanProgressStats').textContent = stats;
+          $('scanProgressFill').style.width = `${pct}%`;
+        }
+
+        // Sync Nodes drawer Scan/Stop button & progress bar
+        const drawerScanBtn = $('btnScanDrawer');
+        drawerScanBtn.classList.toggle('danger', scanning);
+        drawerScanBtn.textContent = scanning ? t('stopScan') : t('scan');
+
+        const drawerProgWrap = $('drawerScanProgressWrap');
+        drawerProgWrap.classList.toggle('visible', scanning);
+        if (scanning) {
+          $('drawerScanProgressLabel').textContent = label;
+          $('drawerScanProgressStats').textContent = stats;
+          $('drawerScanProgressFill').style.width = `${pct}%`;
+        }
+      }
+
       function buildCountryGroups() {
         const q = searchQuery.trim().toLowerCase();
         const groups = new Map();
 
         for (const cfg of state.configs) {
+          const faName = COUNTRY_NAMES_FA[cfg.countryCode] || '';
           if (q) {
-            const hay = `${cfg.countryName} ${cfg.countryCode} ${cfg.name} ${cfg.host} ${cfg.protocol}`.toLowerCase();
+            const hay = `${cfg.countryName} ${faName} ${cfg.countryCode} ${cfg.name} ${cfg.host} ${cfg.protocol}`.toLowerCase();
             if (!hay.includes(q)) continue;
           }
           const cc = cfg.countryCode || 'XX';
           if (!groups.has(cc)) {
             groups.set(cc, {
               code: cc,
-              name: cfg.countryName || cc,
+              name: localizedCountryName(cc, cfg.countryName),
               configs: [],
               verifiedCount: 0,
               bestPing: null,
@@ -3849,20 +4211,7 @@
       }
 
       function renderConfigs() {
-        // Scan progress state
-        const scanning = Boolean(state.scanState.running);
-        const scanBtn = $('btnScanAll');
-        scanBtn.classList.toggle('danger', scanning);
-        $('btnScanAllLabel').textContent = scanning ? t('stopScan') : t('scanAll');
-
-        const progWrap = $('scanProgressWrap');
-        progWrap.classList.toggle('visible', scanning);
-        if (scanning) {
-          const pct = state.scanState.total > 0 ? Math.round((state.scanState.completed / state.scanState.total) * 100) : 0;
-          $('scanProgressLabel').textContent = t('scanningProgress', { v: state.scanState.verified });
-          $('scanProgressStats').textContent = `${state.scanState.completed}/${state.scanState.total}`;
-          $('scanProgressFill').style.width = `${pct}%`;
-        }
+        updateScanProgressUI();
 
         // Sources list
         const srcHost = $('sourceList');
@@ -3892,9 +4241,9 @@
               <div class="${metaCls}">${metaHtml}</div>
             </div>
             <div class="source-actions">
-              ${src.type === 'sub' ? `<button class="mini-icon-btn" data-act="refresh" title="Refresh"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>` : ''}
-              <button class="mini-icon-btn" data-act="rename" title="Rename"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
-              <button class="mini-icon-btn danger" data-act="delete" title="Delete"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+              ${src.type === 'sub' ? `<button class="mini-icon-btn" data-act="refresh" title="${escapeHtml(t('refreshSource'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>` : ''}
+              <button class="mini-icon-btn" data-act="rename" title="${escapeHtml(t('rename'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
+              <button class="mini-icon-btn danger" data-act="delete" title="${escapeHtml(t('deleteItem'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
             </div>
           `;
 
@@ -3968,7 +4317,7 @@
         }
 
         if (groups.length === 0) {
-          listHost.innerHTML = `<div class="empty-state"><p>No matches for "${escapeHtml(searchQuery)}"</p></div>`;
+          listHost.innerHTML = `<div class="empty-state"><p>${escapeHtml(t('noMatchesFor', { q: searchQuery }))}</p></div>`;
           return;
         }
 
@@ -3990,7 +4339,7 @@
               ${g.bestPing ? `<div class="ping-bars ${pm.bars}"><span></span><span></span><span></span><span></span></div>` : ''}
               <span class="ping-text ${pm.cls}">${pm.text}</span>
             </div>
-            <button class="pin-btn${isPinned ? ' pinned' : ''}" data-pin="${escapeHtml(g.code)}" title="Pin country">
+            <button class="pin-btn${isPinned ? ' pinned' : ''}" data-pin="${escapeHtml(g.code)}" title="${escapeHtml(t('pinCountry'))}">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/>
               </svg>
@@ -4013,7 +4362,12 @@
 
       function openNodesDrawer(ctx) {
         drawerContext = ctx;
+        drawerSearchQuery = '';
+        drawerVisibleCount = NODES_PAGE_SIZE;
+        $('drawerSearchInput').value = '';
+        $('btnDrawerSearchClear').classList.remove('visible');
         renderNodesDrawer();
+        updateScanProgressUI();
         openModal('modalNodes');
       }
 
@@ -4023,9 +4377,18 @@
         if (drawerContext.type === 'country') {
           nodes = state.configs.filter((c) => c.countryCode === drawerContext.code);
           $('nodesModalFlag').innerHTML = flagSvg(drawerContext.code);
+          $('nodesModalTitle').textContent = localizedCountryName(drawerContext.code, drawerContext.title);
         } else {
           nodes = state.configs.filter((c) => c.sourceId === drawerContext.sourceId);
           $('nodesModalFlag').innerHTML = '<span>⚡</span>';
+          $('nodesModalTitle').textContent = drawerContext.title;
+        }
+
+        const q = drawerSearchQuery.trim().toLowerCase();
+        if (q) {
+          nodes = nodes.filter((c) =>
+            `${c.name} ${c.host} ${c.protocol} ${c.transport}`.toLowerCase().includes(q)
+          );
         }
 
         nodes.sort((a, b) => {
@@ -4035,13 +4398,20 @@
           return a.name.localeCompare(b.name);
         });
 
-        $('nodesModalTitle').textContent = drawerContext.title;
         $('nodesModalSub').textContent = `${nodes.length} ${t('nodesWord')}`;
 
         const host = $('nodesModalList');
         host.innerHTML = '';
 
-        for (const cfg of nodes) {
+        if (nodes.length === 0) {
+          host.innerHTML = `<div class="empty-state"><p>${escapeHtml(q ? t('noMatchesFor', { q: drawerSearchQuery }) : t('noConfigsTitle'))}</p></div>`;
+          return;
+        }
+
+        const slice = nodes.slice(0, drawerVisibleCount);
+        const frag = document.createDocumentFragment();
+
+        for (const cfg of slice) {
           const isConnected = state.vpnStatus.state === 'connected' && state.vpnStatus.configId === cfg.id;
           const isSelected = state.selectedConfigId === cfg.id;
           const pm = pingMeta(cfg.pingMs);
@@ -4061,15 +4431,35 @@
               ${cfg.pingMs ? `<div class="ping-bars ${pm.bars}"><span></span><span></span><span></span><span></span></div>` : ''}
               <span class="ping-text ${pm.cls}">${pm.text}</span>
             </div>
-            <button class="mini-icon-btn" data-test="${cfg.id}" title="Test latency">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
-            </button>
-            <button class="mini-icon-btn danger" data-del="${cfg.id}" title="Delete">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
-            </button>
+            <div class="node-actions">
+              <button class="mini-icon-btn accent" data-connect="${cfg.id}" title="${escapeHtml(t('connectNow'))}">
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 3v7"/><path d="M17.2 6.8a7.2 7.2 0 1 1-10.4 0"/></svg>
+              </button>
+              <button class="mini-icon-btn" data-test="${cfg.id}" title="${escapeHtml(t('testLatency'))}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+              </button>
+              <button class="mini-icon-btn danger" data-del="${cfg.id}" title="${escapeHtml(t('deleteItem'))}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              </button>
+            </div>
           `;
 
+          const connectNode = async () => {
+            closeModal('modalNodes');
+            switchNav(0);
+            const res = await window.armin.connect(cfg.id);
+            if (res && !res.ok && !res.canceled && res.error) {
+              showToast(res.error, 3800);
+            }
+          };
+
           el.addEventListener('click', async (e) => {
+            const connBtn = e.target.closest('[data-connect]');
+            if (connBtn) {
+              e.stopPropagation();
+              await connectNode();
+              return;
+            }
             const testBtn = e.target.closest('[data-test]');
             if (testBtn) {
               e.stopPropagation();
@@ -4085,13 +4475,44 @@
               await window.armin.deleteConfig(cfg.id);
               return;
             }
-            closeModal('modalNodes');
-            switchNav(0);
-            await window.armin.connect(cfg.id);
+            // Clicking row selects the node without forcing an unintended disconnect
+            await window.armin.selectConfig(cfg.id);
+            showToast(t('selectedNode', { name: cfg.name }), 1800);
           });
 
-          host.appendChild(el);
+          el.addEventListener('dblclick', async (e) => {
+            if (e.target.closest('button')) return;
+            await connectNode();
+          });
+
+          frag.appendChild(el);
         }
+
+        if (nodes.length > drawerVisibleCount) {
+          const remaining = nodes.length - drawerVisibleCount;
+          const moreBtn = document.createElement('button');
+          moreBtn.className = 'tonal-btn';
+          moreBtn.style.width = '100%';
+          moreBtn.style.marginTop = '6px';
+          moreBtn.textContent = t('showMoreNodes', { n: remaining });
+          moreBtn.addEventListener('click', () => {
+            drawerVisibleCount += NODES_PAGE_SIZE;
+            renderNodesDrawer();
+          });
+          frag.appendChild(moreBtn);
+        }
+
+        host.appendChild(frag);
+      }
+
+      function createLogLineEl(l) {
+        const d = new Date(l.ts);
+        const ts = d.toTimeString().slice(0, 8);
+        const srcTag = l.source === 'xray' ? 'XRAY' : 'APP';
+        const div = document.createElement('div');
+        div.className = `log-line ${l.level || 'info'}`;
+        div.innerHTML = `<span class="log-ts">${ts}</span><span class="log-src ${escapeHtml(l.source)}">${srcTag}</span><span class="log-msg">${escapeHtml(l.message)}</span>`;
+        return div;
       }
 
       function renderLogs() {
@@ -4101,41 +4522,73 @@
           : logsCache.filter((l) => l.source === activeLogFilter);
 
         if (filtered.length === 0) {
-          host.innerHTML = `<div style="color:var(--ink-muted);padding:12px">${escapeHtml(t('logsEmpty'))}</div>`;
+          host.innerHTML = `<div class="logs-empty-placeholder" style="color:var(--ink-muted);padding:12px">${escapeHtml(t('logsEmpty'))}</div>`;
           return;
         }
 
         const wasNearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 48;
-        host.innerHTML = filtered
-          .map((l) => {
-            const d = new Date(l.ts);
-            const ts = d.toTimeString().slice(0, 8);
-            const srcTag = l.source === 'xray' ? 'XRAY' : 'APP';
-            return `<div class="log-line ${escapeHtml(l.level)}"><span class="log-ts">${ts}</span><span class="log-src ${escapeHtml(l.source)}">${srcTag}</span><span class="log-msg">${escapeHtml(l.message)}</span></div>`;
-          })
-          .join('');
+        host.innerHTML = '';
+        const frag = document.createDocumentFragment();
+        for (const l of filtered) {
+          frag.appendChild(createLogLineEl(l));
+        }
+        host.appendChild(frag);
 
         if (wasNearBottom) {
           host.scrollTop = host.scrollHeight;
         }
       }
 
+      function appendLogLineIncremental(entry) {
+        if (activeLogFilter !== 'all' && entry.source !== activeLogFilter) return;
+        const host = $('logsConsole');
+        const emptyPh = host.querySelector('.logs-empty-placeholder');
+        if (emptyPh) emptyPh.remove();
+
+        const wasNearBottom = host.scrollHeight - host.scrollTop - host.clientHeight < 48;
+        host.appendChild(createLogLineEl(entry));
+        while (host.children.length > 600) {
+          host.removeChild(host.firstChild);
+        }
+        if (wasNearBottom) {
+          host.scrollTop = host.scrollHeight;
+        }
+      }
+
+      function setSwitchState(id, isOn) {
+        const el = $(id);
+        el.classList.toggle('on', Boolean(isOn));
+        el.setAttribute('aria-checked', isOn ? 'true' : 'false');
+      }
+
       function renderSettings() {
         const s = state.settings;
-        $('swMinimizeToTray').classList.toggle('on', Boolean(s.minimizeToTray));
-        $('swSystemProxy').classList.toggle('on', Boolean(s.systemProxy));
-        $('swBypassLan').classList.toggle('on', Boolean(s.bypassLan));
-        $('swAllowLan').classList.toggle('on', Boolean(s.allowLan));
+        setSwitchState('swMinimizeToTray', s.minimizeToTray);
+        setSwitchState('swSystemProxy', s.systemProxy);
+        setSwitchState('swBypassLan', s.bypassLan);
+        setSwitchState('swAllowLan', s.allowLan);
 
-        if (document.activeElement !== $('inpSocksPort')) $('inpSocksPort').value = s.socksPort;
-        if (document.activeElement !== $('inpHttpPort')) $('inpHttpPort').value = s.httpPort;
-        if (document.activeElement !== $('inpDnsServer')) $('inpDnsServer').value = s.dnsServer;
+        if (!dirtyVpnFields.has('socksPort') && document.activeElement !== $('inpSocksPort')) {
+          $('inpSocksPort').value = s.socksPort;
+        }
+        if (!dirtyVpnFields.has('httpPort') && document.activeElement !== $('inpHttpPort')) {
+          $('inpHttpPort').value = s.httpPort;
+        }
+        if (!dirtyVpnFields.has('dnsServer') && document.activeElement !== $('inpDnsServer')) {
+          $('inpDnsServer').value = s.dnsServer;
+        }
 
-        $('rngConcurrency').value = s.scanConcurrency;
-        $('concurrencyValue').textContent = String(s.scanConcurrency);
-        $('rngTimeout').value = s.scanTimeoutMs;
-        $('timeoutValue').textContent = `${s.scanTimeoutMs} ms`;
-        if (document.activeElement !== $('inpTestUrl')) $('inpTestUrl').value = s.scanTestUrl;
+        if (!dirtyScannerFields.has('concurrency') && document.activeElement !== $('rngConcurrency')) {
+          $('rngConcurrency').value = s.scanConcurrency;
+          $('concurrencyValue').textContent = String(s.scanConcurrency);
+        }
+        if (!dirtyScannerFields.has('timeout') && document.activeElement !== $('rngTimeout')) {
+          $('rngTimeout').value = s.scanTimeoutMs;
+          $('timeoutValue').textContent = `${s.scanTimeoutMs} ms`;
+        }
+        if (!dirtyScannerFields.has('testUrl') && document.activeElement !== $('inpTestUrl')) {
+          $('inpTestUrl').value = s.scanTestUrl;
+        }
 
         positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(s.theme));
         positionSeg($('langSeg'), $('langSegPill'), s.language === 'fa' ? 0 : 1);
@@ -4157,6 +4610,10 @@
       // ======================================================================
       // 9. NAVIGATION, WIDE OVERLAYS, MODALS & INTERACTIONS
       // ======================================================================
+      function closeAllModals() {
+        document.querySelectorAll('.modal-overlay.open').forEach((m) => m.classList.remove('open'));
+      }
+
       function setWideOverlay(panel) {
         wideOverlay = panel === 'logs' || panel === 'settings' ? panel : null;
         $('screenLogs').classList.toggle('overlay-open', wideOverlay === 'logs');
@@ -4172,6 +4629,7 @@
         } else if (activeNav >= 2) {
           activeNav = 0;
         }
+        syncHeroAnimation();
       }
 
       function pulseConfigsPane() {
@@ -4192,10 +4650,10 @@
             activeNav = idx;
             if (idx === 1) pulseConfigsPane();
           }
-          // Keep narrow state synced in case user resizes back under 900px
           screens.forEach((sc, i) => sc.classList.toggle('active', i === activeNav));
           navButtons.forEach((btn, i) => btn.classList.toggle('active', i === activeNav));
           positionPill($('navActivePill'), activeNav);
+          syncHeroAnimation();
           return;
         }
 
@@ -4204,7 +4662,9 @@
         screens.forEach((sc, i) => sc.classList.toggle('active', i === idx));
         navButtons.forEach((btn, i) => btn.classList.toggle('active', i === idx));
         positionPill($('navActivePill'), idx);
+        if (idx === 0) positionSeg($('homeModeSeg'), $('homeModePill'), 0);
         if (idx === 2) renderLogs();
+        syncHeroAnimation();
       }
 
       function handleViewportBreakpointChange() {
@@ -4224,6 +4684,7 @@
           positionPill($('navActivePill'), activeNav);
           if (activeNav === 2) renderLogs();
         }
+        syncHeroAnimation();
       }
 
       function openModal(id) {
@@ -4245,7 +4706,7 @@
         if (btnEl) btnEl.classList.add('spinning');
         const res = await window.armin.refreshSource(sourceId);
         if (btnEl) btnEl.classList.remove('spinning');
-        showToast(res.ok ? `Updated (${res.count} configs)` : (res.error || 'Refresh failed'));
+        showToast(res.ok ? t('updatedConfigs', { n: res.count }) : (res.error || t('refreshFailed')));
       }
 
       async function refreshAppAndNetInfo() {
@@ -4253,26 +4714,51 @@
           window.armin.getNetworkInfo(),
           window.armin.getAppInfo(),
         ]);
-        $('homeMetaLine').innerHTML = `LAN<span>·</span>${escapeHtml(netInfo.localIp)}<span>·</span>${netInfo.socksPort} / ${netInfo.httpPort}`;
-        $('updatesInstalledTitle').textContent = `Installed: v${appInfo.version}`;
-        $('aboutRuntimeInfo').textContent = `v${appInfo.version} · Electron ${appInfo.electron}`;
-        $('xrayBinaryStatus').textContent = appInfo.xrayInstalled ? t('xrayInstalled') : t('xrayMissing');
+        cachedNetInfo = netInfo;
+        cachedAppInfo = appInfo;
+        renderRuntimeInfo();
+      }
+
+      function wireCardKeyboardAccess(el) {
+        el.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            el.click();
+          }
+        });
+      }
+
+      function wireEnterSubmit(inputEl, buttonEl) {
+        inputEl.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            buttonEl.click();
+          }
+        });
       }
 
       function wireEvents() {
-        // Responsive breakpoint sync
         wideMQ.addEventListener('change', handleViewportBreakpointChange);
+        reducedMotionMQ.addEventListener('change', syncHeroAnimation);
+        document.addEventListener('visibilitychange', syncHeroAnimation);
+        window.addEventListener('online', refreshAppAndNetInfo);
+        window.addEventListener('offline', refreshAppAndNetInfo);
 
         // Window buttons
         $('btnWinMin').addEventListener('click', () => window.armin.winMinimize());
-        $('btnWinMax').addEventListener('click', () => window.armin.winMaximize());
+        $('btnWinMax').addEventListener('click', async () => {
+          const isMax = await window.armin.winMaximize();
+          updateMaximizeButton(isMax);
+        });
         $('btnWinClose').addEventListener('click', () => window.armin.winClose());
 
         // Top-left wide-mode Logs & Settings buttons + Overlay back buttons
         $('btnWideLogs').addEventListener('click', () => {
+          closeAllModals();
           setWideOverlay(wideOverlay === 'logs' ? null : 'logs');
         });
         $('btnWideSettings').addEventListener('click', () => {
+          closeAllModals();
           setWideOverlay(wideOverlay === 'settings' ? null : 'settings');
         });
         $('btnLogsBack').addEventListener('click', () => setWideOverlay(null));
@@ -4288,7 +4774,10 @@
           const btn = e.target.closest('.capsule-seg-btn');
           if (!btn) return;
           if (btn.dataset.mode === 'scanner') {
-            switchNav(1);
+            positionSeg($('homeModeSeg'), $('homeModePill'), 1);
+            setTimeout(() => switchNav(1), 110);
+          } else {
+            positionSeg($('homeModeSeg'), $('homeModePill'), 0);
           }
         });
 
@@ -4302,12 +4791,18 @@
           if (state.vpnStatus.state === 'connected' || state.vpnStatus.state === 'connecting') {
             await window.armin.disconnect();
           } else {
-            await window.armin.connect(state.selectedConfigId);
+            const res = await window.armin.connect(state.selectedConfigId);
+            if (res && !res.ok && !res.canceled && res.error) {
+              showToast(res.error, 3800);
+            }
           }
         });
 
         $('btnHomeSysProxy').addEventListener('click', async () => {
-          await window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
+          const res = await window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
+          if (res && !res.ok && res.error) {
+            showToast(res.error, 3800);
+          }
         });
 
         $('btnErrorLogs').addEventListener('click', () => switchNav(2));
@@ -4316,7 +4811,11 @@
           if (isWideMode()) {
             const cfg = getCurrentDisplayConfig();
             if (cfg) {
-              openNodesDrawer({ type: 'country', code: cfg.countryCode, title: cfg.countryName || cfg.countryCode });
+              openNodesDrawer({
+                type: 'country',
+                code: cfg.countryCode,
+                title: localizedCountryName(cfg.countryCode, cfg.countryName),
+              });
             } else {
               openModal('modalAdd');
             }
@@ -4324,6 +4823,7 @@
             switchNav(1);
           }
         });
+        wireCardKeyboardAccess($('homeServerCard'));
 
         $('homeScannerCard').addEventListener('click', () => {
           if (isWideMode()) {
@@ -4333,6 +4833,7 @@
             switchNav(1);
           }
         });
+        wireCardKeyboardAccess($('homeScannerCard'));
 
         // Configs actions
         $('btnRefreshAll').addEventListener('click', async () => {
@@ -4340,7 +4841,12 @@
           btn.classList.add('spinning');
           const res = await window.armin.refreshAllSources();
           btn.classList.remove('spinning');
-          showToast(res.ok ? `Refreshed ${res.refreshed} subscription(s)` : res.errors[0] || 'Some sources failed');
+          showToast(
+            res.ok
+              ? t('refreshedSubs', { n: res.refreshed })
+              : (res.errors && res.errors[0]) || t('someSourcesFailed'),
+            3500
+          );
         });
 
         $('btnScanAll').addEventListener('click', async () => {
@@ -4348,13 +4854,13 @@
             await window.armin.stopScan();
           } else {
             const res = await window.armin.scanAll();
-            if (!res.ok && res.error) showToast(res.error);
+            if (!res.ok && res.error) showToast(res.error, 3500);
           }
         });
 
         $('btnAddOpen').addEventListener('click', () => openModal('modalAdd'));
 
-        // Search
+        // Main Configs search
         $('cfgSearchInput').addEventListener('input', (e) => {
           searchQuery = e.target.value;
           $('btnSearchClear').classList.toggle('visible', Boolean(searchQuery));
@@ -4367,23 +4873,38 @@
           renderConfigs();
         });
 
+        // Drawer search
+        $('drawerSearchInput').addEventListener('input', (e) => {
+          drawerSearchQuery = e.target.value;
+          drawerVisibleCount = NODES_PAGE_SIZE;
+          $('btnDrawerSearchClear').classList.toggle('visible', Boolean(drawerSearchQuery));
+          renderNodesDrawer();
+        });
+        $('btnDrawerSearchClear').addEventListener('click', () => {
+          drawerSearchQuery = '';
+          drawerVisibleCount = NODES_PAGE_SIZE;
+          $('drawerSearchInput').value = '';
+          $('btnDrawerSearchClear').classList.remove('visible');
+          renderNodesDrawer();
+        });
+
         // Add modal tabs
         $('addModeSeg').addEventListener('click', (e) => {
           const btn = e.target.closest('.capsule-seg-btn');
           if (!btn) return;
-          const tab = btn.dataset.addtab;
-          const idx = ['sub', 'paste', 'file'].indexOf(tab);
+          activeAddTab = btn.dataset.addtab;
+          const idx = ['sub', 'paste', 'file'].indexOf(activeAddTab);
           positionSeg($('addModeSeg'), $('addModePill'), idx);
-          $('addPaneSub').style.display = tab === 'sub' ? 'block' : 'none';
-          $('addPanePaste').style.display = tab === 'paste' ? 'block' : 'none';
-          $('addPaneFile').style.display = tab === 'file' ? 'block' : 'none';
+          $('addPaneSub').style.display = activeAddTab === 'sub' ? 'block' : 'none';
+          $('addPanePaste').style.display = activeAddTab === 'paste' ? 'block' : 'none';
+          $('addPaneFile').style.display = activeAddTab === 'file' ? 'block' : 'none';
         });
 
         $('btnSubmitSub').addEventListener('click', async () => {
           const btn = $('btnSubmitSub');
           const name = $('inpSubName').value.trim();
           const url = $('inpSubUrl').value.trim();
-          if (!url) return showToast('Enter a subscription URL');
+          if (!url) return showToast(t('enterSubUrl'));
           btn.disabled = true;
           btn.style.opacity = '0.6';
           const res = await window.armin.addSubscription(name, url);
@@ -4393,22 +4914,24 @@
             $('inpSubName').value = '';
             $('inpSubUrl').value = '';
             closeModal('modalAdd');
-            showToast(`Added ${res.count} configs`);
+            showToast(t('addedConfigs', { n: res.count }));
           } else {
-            showToast(res.error || 'Failed to add subscription', 4000);
+            showToast(res.error || t('failedAddSub'), 4000);
           }
         });
+        wireEnterSubmit($('inpSubName'), $('btnSubmitSub'));
+        wireEnterSubmit($('inpSubUrl'), $('btnSubmitSub'));
 
         $('btnSubmitPaste').addEventListener('click', async () => {
           const raw = $('inpPasteRaw').value.trim();
-          if (!raw) return showToast('Paste at least one config link');
+          if (!raw) return showToast(t('pasteAtLeastOne'));
           const res = await window.armin.addManualConfig(raw);
           if (res.ok) {
             $('inpPasteRaw').value = '';
             closeModal('modalAdd');
-            showToast(`Added ${res.count} config(s)`);
+            showToast(t('addedConfigs', { n: res.count }));
           } else {
-            showToast(res.error || 'Invalid config link', 3500);
+            showToast(res.error || t('invalidConfigLink'), 3500);
           }
         });
 
@@ -4417,20 +4940,24 @@
           if (res.canceled) return;
           if (res.ok) {
             closeModal('modalAdd');
-            showToast(`Imported ${res.count} configs`);
+            showToast(t('importedConfigs', { n: res.count }));
           } else {
-            showToast(res.error || 'Import failed', 3500);
+            showToast(res.error || t('importFailed'), 3500);
           }
         });
 
-        // Drawer scan button
+        // Drawer scan/stop button
         $('btnScanDrawer').addEventListener('click', async () => {
+          if (state.scanState.running) {
+            await window.armin.stopScan();
+            return;
+          }
           if (!drawerContext) return;
           const filter = drawerContext.type === 'country'
             ? { countryCode: drawerContext.code }
             : { sourceId: drawerContext.sourceId };
           const res = await window.armin.scanAll(filter);
-          if (!res.ok && res.error) showToast(res.error);
+          if (!res.ok && res.error) showToast(res.error, 3500);
         });
 
         // Rename modal
@@ -4440,9 +4967,10 @@
           if (res.ok) {
             closeModal('modalRename');
           } else {
-            showToast(res.error || 'Rename failed');
+            showToast(res.error || t('renameFailed'));
           }
         });
+        wireEnterSubmit($('inpRenameSource'), $('btnConfirmRename'));
 
         // Close modals on backdrop or X button
         document.querySelectorAll('[data-close-modal]').forEach((b) => {
@@ -4464,11 +4992,18 @@
         });
 
         $('btnCopyLogs').addEventListener('click', async () => {
-          const text = logsCache
+          const filtered = activeLogFilter === 'all'
+            ? logsCache
+            : logsCache.filter((l) => l.source === activeLogFilter);
+          const text = filtered
             .map((l) => `[${new Date(l.ts).toISOString()}] [${l.source.toUpperCase()}] [${l.level}] ${l.message}`)
             .join('\n');
-          await navigator.clipboard.writeText(text || '(empty)');
-          showToast(t('copiedLogs'));
+          try {
+            await navigator.clipboard.writeText(text || '(empty)');
+            showToast(t('copiedLogs'));
+          } catch (_) {
+            showToast(t('copyFailed'), 3000);
+          }
         });
 
         $('btnClearLogs').addEventListener('click', async () => {
@@ -4503,14 +5038,22 @@
         $('swMinimizeToTray').addEventListener('click', () => {
           window.armin.updateSettings({ minimizeToTray: !state.settings.minimizeToTray });
         });
-        $('swSystemProxy').addEventListener('click', () => {
-          window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
+        $('swSystemProxy').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
         });
-        $('swBypassLan').addEventListener('click', () => {
-          window.armin.updateSettings({ bypassLan: !state.settings.bypassLan });
+        $('swBypassLan').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ bypassLan: !state.settings.bypassLan });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
         });
-        $('swAllowLan').addEventListener('click', () => {
-          window.armin.updateSettings({ allowLan: !state.settings.allowLan });
+        $('swAllowLan').addEventListener('click', async () => {
+          const enabling = !state.settings.allowLan;
+          const res = await window.armin.updateSettings({ allowLan: enabling });
+          if (res && !res.ok && res.error) {
+            showToast(res.error, 3800);
+          } else if (enabling) {
+            showToast(t('allowLanWarn'), 4200);
+          }
         });
 
         $('btnOpenDataDir').addEventListener('click', () => window.armin.openDataDir());
@@ -4519,13 +5062,13 @@
         });
 
         $('btnInstallXray').addEventListener('click', async () => {
-          showToast('Downloading latest Xray-core...');
+          showToast(t('downloadingXray'));
           const res = await window.armin.ensureXray(true);
           if (res.ok) {
-            showToast('Xray-core updated!');
+            showToast(t('xrayUpdated'));
             refreshAppAndNetInfo();
           } else {
-            showToast(res.error || 'Xray download failed', 4000);
+            showToast(res.error || t('xrayFailed'), 4000);
           }
         });
 
@@ -4534,17 +5077,30 @@
           showToast(res.restored ? t('proxyRestored') : t('noProxyBackup'));
         });
 
+        // Dirty tracking for VPN fields
+        $('inpSocksPort').addEventListener('input', () => dirtyVpnFields.add('socksPort'));
+        $('inpHttpPort').addEventListener('input', () => dirtyVpnFields.add('httpPort'));
+        $('inpDnsServer').addEventListener('input', () => dirtyVpnFields.add('dnsServer'));
+
         $('btnSaveVpnPorts').addEventListener('click', async () => {
-          await window.armin.updateSettings({
+          const res = await window.armin.updateSettings({
             socksPort: parseInt($('inpSocksPort').value, 10) || 10808,
             httpPort: parseInt($('inpHttpPort').value, 10) || 10809,
             dnsServer: $('inpDnsServer').value.trim() || '1.1.1.1',
           });
+          if (res && !res.ok && res.error) {
+            showToast(res.error, 3800);
+            return;
+          }
+          dirtyVpnFields.clear();
           await refreshAppAndNetInfo();
-          showToast(t('settingsSaved'));
+          showToast(res && res.reconnected ? t('settingsSavedReconnect') : t('settingsSaved'));
         });
+        wireEnterSubmit($('inpSocksPort'), $('btnSaveVpnPorts'));
+        wireEnterSubmit($('inpHttpPort'), $('btnSaveVpnPorts'));
+        wireEnterSubmit($('inpDnsServer'), $('btnSaveVpnPorts'));
 
-        // Scanner settings
+        // Scanner settings & dirty tracking
         $('scanMethodSeg').addEventListener('click', (e) => {
           const btn = e.target.closest('.capsule-seg-btn');
           if (btn) window.armin.updateSettings({ scanMethod: btn.dataset.method });
@@ -4554,19 +5110,29 @@
           if (btn) window.armin.updateSettings({ scanMode: btn.dataset.scanmode });
         });
         $('rngConcurrency').addEventListener('input', (e) => {
+          dirtyScannerFields.add('concurrency');
           $('concurrencyValue').textContent = e.target.value;
         });
         $('rngTimeout').addEventListener('input', (e) => {
+          dirtyScannerFields.add('timeout');
           $('timeoutValue').textContent = `${e.target.value} ms`;
         });
+        $('inpTestUrl').addEventListener('input', () => dirtyScannerFields.add('testUrl'));
+
         $('btnSaveScanner').addEventListener('click', async () => {
-          await window.armin.updateSettings({
+          const res = await window.armin.updateSettings({
             scanConcurrency: parseInt($('rngConcurrency').value, 10) || 8,
             scanTimeoutMs: parseInt($('rngTimeout').value, 10) || 5000,
             scanTestUrl: $('inpTestUrl').value.trim() || 'https://www.gstatic.com/generate_204',
           });
+          if (res && !res.ok && res.error) {
+            showToast(res.error, 3800);
+            return;
+          }
+          dirtyScannerFields.clear();
           showToast(t('settingsSaved'));
         });
+        wireEnterSubmit($('inpTestUrl'), $('btnSaveScanner'));
 
         // Updates check
         $('btnCheckUpdates').addEventListener('click', async () => {
@@ -4579,7 +5145,7 @@
           const res = await window.armin.checkUpdates();
           if (!res.ok) {
             statusEl.className = 'update-status err';
-            statusEl.textContent = res.error || 'Update check failed';
+            statusEl.textContent = res.error || t('updateCheckFailed');
             return;
           }
           if (res.hasUpdate) {
@@ -4612,6 +5178,7 @@
           }
           if (e.ctrlKey && ['1', '2', '3', '4'].includes(e.key)) {
             e.preventDefault();
+            closeAllModals();
             const idx = parseInt(e.key, 10) - 1;
             if (isWideMode() && ((idx === 2 && wideOverlay === 'logs') || (idx === 3 && wideOverlay === 'settings'))) {
               setWideOverlay(null);
@@ -4622,6 +5189,7 @@
           }
           if (e.ctrlKey && e.key.toLowerCase() === 'k') {
             e.preventDefault();
+            closeAllModals();
             switchNav(1);
             setTimeout(() => $('cfgSearchInput').focus(), 80);
           }
@@ -4641,44 +5209,40 @@
         });
 
         window.armin.onVpnStatus((vpn) => {
+          const prev = state.vpnStatus.state;
           state.vpnStatus = vpn;
           renderHome();
           if ($('modalNodes').classList.contains('open')) renderNodesDrawer();
+          if (prev !== vpn.state && (vpn.state === 'connected' || vpn.state === 'disconnected')) {
+            refreshAppAndNetInfo();
+          }
         });
 
         window.armin.onScanProgress((prog) => {
           state.scanState = prog;
-          renderConfigs();
+          updateScanProgressUI();
         });
 
         window.armin.onLog((entry) => {
           logsCache.push(entry);
           if (logsCache.length > 600) logsCache.shift();
-          if (isLogsVisible()) renderLogs();
+          if (isLogsVisible()) appendLogLineIncremental(entry);
         });
 
         window.armin.onXrayDownload((p) => {
-          const banner = $('xrayDownloadBanner');
+          renderXrayDownloadProgress(p);
           if (!p || p.stage === 'ready') {
-            banner.classList.remove('visible');
             refreshAppAndNetInfo();
-            return;
-          }
-          banner.classList.add('visible');
-          $('xrayDownloadText').textContent = p.message || 'Downloading Xray-core...';
-          $('xrayDownloadBar').style.width = `${Math.max(4, p.percent || 0)}%`;
-          if (p.stage === 'error') {
-            banner.classList.remove('info');
-            banner.classList.add('error');
-          } else {
-            banner.classList.remove('error');
-            banner.classList.add('info');
           }
         });
 
         window.armin.onSystemTheme(({ dark }) => {
           state.systemDark = dark;
           if (state.settings.theme === 'system') applyTheme();
+        });
+
+        window.armin.onWindowState(({ maximized }) => {
+          updateMaximizeButton(maximized);
         });
 
         const [initial, existingLogs] = await Promise.all([
@@ -4693,7 +5257,7 @@
         renderLogs();
         handleViewportBreakpointChange();
         await refreshAppAndNetInfo();
-        requestAnimationFrame(animateHero);
+        syncHeroAnimation();
       }
 
       bootstrap();

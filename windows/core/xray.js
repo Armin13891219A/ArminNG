@@ -3,18 +3,224 @@
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
+const tls = require('tls');
+const http = require('http');
 const https = require('https');
+const crypto = require('crypto');
 const { spawn, execFile } = require('child_process');
+
+let APP_VERSION = '1.0.1';
+try {
+  APP_VERSION = require('../package.json').version || APP_VERSION;
+} catch (_) {}
 
 const XRAY_REPO = 'XTLS/Xray-core';
 const MAX_XRAY_ZIP_BYTES = 100 * 1024 * 1024; // 100 MB safety cap
 
+const VALID_SS_METHODS = new Set([
+  'aes-128-gcm',
+  'aes-256-gcm',
+  'chacha20-poly1305',
+  'chacha20-ietf-poly1305',
+  'xchacha20-poly1305',
+  'xchacha20-ietf-poly1305',
+  '2022-blake3-aes-128-gcm',
+  '2022-blake3-aes-256-gcm',
+  '2022-blake3-chacha20-poly1305',
+  'none',
+  'plain',
+]);
+
+const VALID_VMESS_CIPHERS = new Set([
+  'auto',
+  'aes-128-gcm',
+  'chacha20-poly1305',
+  'none',
+  'zero',
+]);
+
 // ============================================================================
-// BUILD XRAY OUTBOUND & FULL CONFIG JSON
+// LOCAL HTTP CONNECT PROXY SOCKET HELPER (SHARED BY XRAY, UPDATER & SUBS)
 // ============================================================================
-function buildStreamSettings(p, defaultTls = 'none') {
-  const network = (p.network || 'tcp').toLowerCase();
-  const security = (p.security || p.tls || defaultTls).toLowerCase();
+function connectViaHttpProxy(proxyPort, targetHost, targetPort, timeoutMs = 15000, signal = null) {
+  return new Promise((resolve, reject) => {
+    if (!proxyPort || proxyPort < 1 || proxyPort > 65535) {
+      reject(new Error('Invalid local HTTP proxy port'));
+      return;
+    }
+
+    let settled = false;
+    const socket = net.connect({ host: '127.0.0.1', port: Number(proxyPort) });
+    let buf = Buffer.alloc(0);
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      try {
+        socket.destroy();
+      } catch (_) {}
+      reject(err);
+    };
+
+    const onAbort = () => fail(new Error('Request aborted'));
+    const timer = setTimeout(() => fail(new Error('Local proxy tunnel timed out')), timeoutMs);
+
+    const cleanup = () => {
+      clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+      signal.addEventListener('abort', onAbort, { once: true });
+    }
+
+    const hostHeader = targetHost.includes(':') ? `[${targetHost}]` : targetHost;
+
+    socket.once('connect', () => {
+      socket.write(
+        `CONNECT ${hostHeader}:${targetPort} HTTP/1.1\r\n` +
+        `Host: ${hostHeader}:${targetPort}\r\n` +
+        `Proxy-Connection: Keep-Alive\r\n\r\n`
+      );
+    });
+
+    const onData = (chunk) => {
+      buf = Buffer.concat([buf, chunk]);
+      const idx = buf.indexOf('\r\n\r\n');
+      if (idx < 0) {
+        if (buf.length > 8192) fail(new Error('Invalid local proxy response'));
+        return;
+      }
+      const headerStr = buf.slice(0, idx).toString('latin1');
+      const statusLine = headerStr.split('\r\n')[0] || '';
+      const m = statusLine.match(/^HTTP\/1\.[01]\s+(\d{3})/);
+      const code = m ? parseInt(m[1], 10) : 0;
+      socket.removeListener('data', onData);
+      if (code !== 200) {
+        fail(new Error(`Local proxy CONNECT failed (HTTP ${code || 'unknown'})`));
+        return;
+      }
+      const leftover = buf.slice(idx + 4);
+      if (leftover.length > 0) socket.unshift(leftover);
+      settled = true;
+      cleanup();
+      resolve(socket);
+    };
+
+    socket.on('data', onData);
+    socket.on('error', (err) => fail(err));
+    socket.once('close', () => {
+      if (!settled) fail(new Error('Local proxy closed connection unexpectedly'));
+    });
+  });
+}
+
+function createProxiedHttpsAgent(proxyPort, timeoutMs = 20000, signal = null) {
+  const agent = new https.Agent({ keepAlive: false });
+  agent.createConnection = (options, cb) => {
+    const targetHost = options.host || options.hostname;
+    const targetPort = Number(options.port || 443);
+    connectViaHttpProxy(proxyPort, targetHost, targetPort, timeoutMs, signal)
+      .then((rawSocket) => {
+        const tlsOpts = {
+          socket: rawSocket,
+          rejectUnauthorized: options.rejectUnauthorized !== false,
+        };
+        const sni = options.servername || targetHost;
+        if (sni && !net.isIP(sni)) tlsOpts.servername = sni;
+        const tlsSock = tls.connect(tlsOpts);
+        cb(null, tlsSock);
+      })
+      .catch((err) => cb(err));
+  };
+  return agent;
+}
+
+function createProxiedHttpAgent(proxyPort, timeoutMs = 20000, signal = null) {
+  const agent = new http.Agent({ keepAlive: false });
+  agent.createConnection = (options, cb) => {
+    const targetHost = options.host || options.hostname;
+    const targetPort = Number(options.port || 80);
+    connectViaHttpProxy(proxyPort, targetHost, targetPort, timeoutMs, signal)
+      .then((rawSocket) => cb(null, rawSocket))
+      .catch((err) => cb(err));
+  };
+  return agent;
+}
+
+// ============================================================================
+// VALIDATE & BUILD XRAY OUTBOUND & FULL CONFIG JSON
+// ============================================================================
+function validateOutboundConfig(config) {
+  if (!config || typeof config !== 'object') {
+    throw new Error('Missing proxy config.');
+  }
+  const proto = String(config.protocol || '').toLowerCase();
+  const host = String(config.host || '').trim();
+  const port = Number(config.port);
+  const p = config.parsed || {};
+
+  if (!proto) throw new Error('Missing proxy protocol.');
+  if (!host || /\s/.test(host)) throw new Error('Invalid server hostname.');
+  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error(`Invalid server port "${config.port}".`);
+  }
+
+  if (proto === 'vmess' || proto === 'vless') {
+    const uuid = String(p.uuid || '').trim();
+    if (!uuid || /\s/.test(uuid) || uuid.length > 64) {
+      throw new Error(`Invalid ${proto.toUpperCase()} UUID.`);
+    }
+    if (proto === 'vless') {
+      const sec = String(p.security || p.tls || 'none').toLowerCase();
+      if (sec === 'reality' && !String(p.pbk || '').trim()) {
+        throw new Error('VLESS Reality config is missing publicKey (pbk).');
+      }
+    }
+    return;
+  }
+
+  if (proto === 'trojan') {
+    if (!String(p.password || '').trim()) {
+      throw new Error('Trojan config is missing password.');
+    }
+    const sec = String(p.security || p.tls || 'tls').toLowerCase();
+    if (sec === 'reality' && !String(p.pbk || '').trim()) {
+      throw new Error('Trojan Reality config is missing publicKey (pbk).');
+    }
+    return;
+  }
+
+  if (proto === 'ss' || proto === 'shadowsocks') {
+    const method = String(p.method || '').toLowerCase().trim();
+    if (!VALID_SS_METHODS.has(method)) {
+      throw new Error(`Unsupported Shadowsocks cipher "${p.method || ''}".`);
+    }
+    if (method !== 'none' && method !== 'plain' && !String(p.password || '')) {
+      throw new Error('Shadowsocks config is missing password.');
+    }
+    return;
+  }
+
+  if (proto === 'hysteria2' || proto === 'hy2') {
+    return;
+  }
+
+  throw new Error(`Unsupported protocol "${config.protocol}" for Xray-core.`);
+}
+
+function buildStreamSettings(p, defaultTls = 'none', isVmess = false) {
+  const network = String(p.network || 'tcp').toLowerCase();
+  // VMess stores cipher in legacy p.security and TLS state in p.tls
+  const rawSecurity = isVmess
+    ? (p.tls || defaultTls)
+    : (p.security || p.tls || defaultTls);
+  const security = String(rawSecurity || defaultTls).toLowerCase();
 
   const stream = {
     network: network === 'h2' ? 'http' : network,
@@ -22,19 +228,22 @@ function buildStreamSettings(p, defaultTls = 'none') {
   };
 
   if (stream.security === 'tls') {
-    stream.tlsSettings = {
-      serverName: p.sni || p.host || undefined,
+    const tlsSettings = {
       allowInsecure: Boolean(p.allowInsecure),
-      alpn: Array.isArray(p.alpn) && p.alpn.length > 0 ? p.alpn : undefined,
-      fingerprint: p.fingerprint || 'chrome',
     };
+    const sni = String(p.sni || p.host || '').trim();
+    if (sni && !net.isIP(sni)) tlsSettings.serverName = sni;
+    if (Array.isArray(p.alpn) && p.alpn.length > 0) tlsSettings.alpn = p.alpn;
+    if (p.fingerprint) tlsSettings.fingerprint = String(p.fingerprint);
+    else tlsSettings.fingerprint = 'chrome';
+    stream.tlsSettings = tlsSettings;
   } else if (stream.security === 'reality') {
     stream.realitySettings = {
-      serverName: p.sni || p.host || '',
-      fingerprint: p.fingerprint || 'chrome',
-      publicKey: p.pbk || '',
-      shortId: p.sid || '',
-      spiderX: p.spx || '/',
+      serverName: String(p.sni || p.host || '').trim(),
+      fingerprint: String(p.fingerprint || 'chrome'),
+      publicKey: String(p.pbk || '').trim(),
+      shortId: String(p.sid || '').trim(),
+      spiderX: String(p.spx || '/'),
     };
   }
 
@@ -63,7 +272,7 @@ function buildStreamSettings(p, defaultTls = 'none') {
   } else if (network === 'http' || network === 'h2') {
     stream.httpSettings = {
       path: p.path || '/',
-      host: p.host ? [p.host] : undefined,
+      host: p.host ? (Array.isArray(p.host) ? p.host : [p.host]) : undefined,
     };
   } else if (network === 'tcp' && p.headerType === 'http') {
     stream.tcpSettings = {
@@ -81,13 +290,13 @@ function buildStreamSettings(p, defaultTls = 'none') {
 }
 
 function buildOutbound(config) {
-  if (!config || !config.protocol || !config.host || !config.port) {
-    throw new Error('Incomplete proxy config.');
-  }
+  validateOutboundConfig(config);
   const p = config.parsed || {};
   const proto = config.protocol.toLowerCase();
 
   if (proto === 'vmess') {
+    const rawCipher = String(p.cipher || (p.security && p.security !== 'tls' && p.security !== 'reality' ? p.security : 'auto')).toLowerCase();
+    const cipher = VALID_VMESS_CIPHERS.has(rawCipher) ? rawCipher : 'auto';
     return {
       tag: 'proxy',
       protocol: 'vmess',
@@ -100,13 +309,13 @@ function buildOutbound(config) {
               {
                 id: p.uuid,
                 alterId: Number(p.alterId || 0),
-                security: p.security || 'auto',
+                security: cipher,
               },
             ],
           },
         ],
       },
-      streamSettings: buildStreamSettings(p, 'none'),
+      streamSettings: buildStreamSettings(p, 'none', true),
     };
   }
 
@@ -128,7 +337,7 @@ function buildOutbound(config) {
           },
         ],
       },
-      streamSettings: buildStreamSettings(p, 'none'),
+      streamSettings: buildStreamSettings(p, 'none', false),
     };
   }
 
@@ -145,7 +354,7 @@ function buildOutbound(config) {
           },
         ],
       },
-      streamSettings: buildStreamSettings(p, 'tls'),
+      streamSettings: buildStreamSettings(p, 'tls', false),
     };
   }
 
@@ -158,8 +367,8 @@ function buildOutbound(config) {
           {
             address: config.host,
             port: Number(config.port),
-            method: p.method,
-            password: p.password,
+            method: String(p.method).toLowerCase(),
+            password: p.password || '',
           },
         ],
       },
@@ -167,8 +376,39 @@ function buildOutbound(config) {
   }
 
   if (proto === 'hysteria2' || proto === 'hy2') {
-    // Xray-core v26+ native hysteria outbound (gracefully reports error if older binary rejects it)
-    return {
+    const tlsSettings = {
+      serverName: p.sni || config.host,
+      allowInsecure: Boolean(p.allowInsecure),
+      alpn: ['h3'],
+    };
+    if (p.pinSHA256) {
+      tlsSettings.pinnedPeerCertSha256 = String(p.pinSHA256).trim();
+    }
+
+    const streamSettings = {
+      network: 'hysteria',
+      security: 'tls',
+      tlsSettings,
+      hysteriaSettings: {
+        version: 2,
+        auth: p.password || '',
+      },
+    };
+
+    if (p.obfs && String(p.obfs).toLowerCase() === 'salamander' && p.obfsPassword) {
+      streamSettings.finalmask = {
+        udp: [
+          {
+            type: 'salamander',
+            settings: {
+              password: String(p.obfsPassword),
+            },
+          },
+        ],
+      };
+    }
+
+    const outbound = {
       tag: 'proxy',
       protocol: 'hysteria',
       settings: {
@@ -176,20 +416,17 @@ function buildOutbound(config) {
         address: config.host,
         port: Number(config.port),
       },
-      streamSettings: {
-        network: 'hysteria',
-        security: 'tls',
-        tlsSettings: {
-          serverName: p.sni || config.host,
-          allowInsecure: Boolean(p.allowInsecure),
-          alpn: ['h3'],
-        },
-        hysteriaSettings: {
-          version: 2,
-          auth: p.password || '',
-        },
-      },
+      streamSettings,
     };
+
+    if (p.portHopping) {
+      outbound.streamSettings.hysteriaSettings.udphop = {
+        port: String(p.portHopping),
+        interval: 30,
+      };
+    }
+
+    return outbound;
   }
 
   throw new Error(`Unsupported protocol "${config.protocol}" for Xray-core.`);
@@ -198,9 +435,12 @@ function buildOutbound(config) {
 function buildXrayConfig(config, opts = {}) {
   const socksPort = Number(opts.socksPort || 10808);
   const httpPort = Number(opts.httpPort || 10809);
+  if (socksPort === httpPort) {
+    throw new Error('SOCKS5 port and HTTP port must be different.');
+  }
   const listenAddr = opts.allowLan ? '0.0.0.0' : '127.0.0.1';
   const bypassLan = opts.bypassLan !== false;
-  const dnsServer = opts.dnsServer || '1.1.1.1';
+  const dnsServer = String(opts.dnsServer || '1.1.1.1').trim() || '1.1.1.1';
 
   const outbound = buildOutbound(config);
   const rules = [];
@@ -227,6 +467,7 @@ function buildXrayConfig(config, opts = {}) {
       loglevel: 'warning',
     },
     dns: {
+      queryStrategy: 'UseIPv4',
       servers: [dnsServer, '8.8.8.8'],
     },
     inbounds: [
@@ -274,30 +515,52 @@ function buildXrayConfig(config, opts = {}) {
       },
     ],
     routing: {
-      domainStrategy: 'AsIs',
+      domainStrategy: 'IPIfNonMatch',
       rules,
     },
   };
 }
 
 // ============================================================================
-// XRAY-CORE DOWNLOADER (FIRST-RUN GITHUB RELEASE FETCH + WINDOWS EXTRACT)
+// XRAY-CORE DOWNLOADER (PROXY-AWARE, REDIRECTS, SHA-256 VERIFIED, UNICODE-SAFE)
 // ============================================================================
-function fetchJson(url) {
+function fetchTextWithRedirects(urlStr, { proxyPort = null, timeoutMs = 15000, signal = null, accept = '*/*' } = {}, redirects = 0) {
   return new Promise((resolve, reject) => {
-    const req = https.get(
-      url,
+    if (signal && signal.aborted) {
+      reject(new Error('Download cancelled'));
+      return;
+    }
+
+    const u = new URL(urlStr);
+    const client = u.protocol === 'https:' ? https : http;
+    const agent = proxyPort
+      ? (u.protocol === 'https:' ? createProxiedHttpsAgent(proxyPort, timeoutMs, signal) : createProxiedHttpAgent(proxyPort, timeoutMs, signal))
+      : undefined;
+
+    const req = client.get(
+      urlStr,
       {
+        agent,
         headers: {
-          'User-Agent': 'ArminNg-Windows/1.2.6',
-          Accept: 'application/vnd.github+json',
+          'User-Agent': `ArminNg-Windows/${APP_VERSION}`,
+          Accept: accept,
         },
-        timeout: 15000,
+        timeout: timeoutMs,
       },
       (res) => {
+        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+          res.resume();
+          if (redirects >= 5) {
+            reject(new Error('Too many redirects'));
+            return;
+          }
+          const next = new URL(res.headers.location, urlStr).toString();
+          fetchTextWithRedirects(next, { proxyPort, timeoutMs, signal, accept }, redirects + 1).then(resolve, reject);
+          return;
+        }
         if (res.statusCode !== 200) {
           res.resume();
-          reject(new Error(`GitHub API HTTP ${res.statusCode}`));
+          reject(new Error(`HTTP ${res.statusCode}`));
           return;
         }
         let body = '';
@@ -305,113 +568,220 @@ function fetchJson(url) {
         res.on('data', (c) => {
           if (body.length < 2 * 1024 * 1024) body += c;
         });
-        res.on('end', () => {
-          try {
-            resolve(JSON.parse(body));
-          } catch (err) {
-            reject(err);
-          }
-        });
+        res.on('end', () => resolve(body));
+        res.on('error', reject);
       }
     );
+
+    const onAbort = () => req.destroy(new Error('Download cancelled'));
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    req.on('close', () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    });
     req.on('timeout', () => req.destroy(new Error('GitHub request timed out')));
     req.on('error', reject);
   });
 }
 
-function downloadFileWithProgress(url, destPath, onProgress, redirects = 0) {
+async function fetchJsonProxyAware(urlStr, opts = {}) {
+  const { proxyPort = null, signal = null } = opts;
+  try {
+    const raw = await fetchTextWithRedirects(urlStr, {
+      proxyPort,
+      signal,
+      accept: 'application/vnd.github+json',
+    });
+    return JSON.parse(raw);
+  } catch (err) {
+    if (proxyPort && !(signal && signal.aborted)) {
+      const raw = await fetchTextWithRedirects(urlStr, {
+        proxyPort: null,
+        signal,
+        accept: 'application/vnd.github+json',
+      });
+      return JSON.parse(raw);
+    }
+    throw err;
+  }
+}
+
+function downloadFileWithProgress(urlStr, destPath, onProgress, { proxyPort = null, signal = null } = {}, redirects = 0) {
   return new Promise((resolve, reject) => {
-    const req = https.get(
-      url,
+    if (signal && signal.aborted) {
+      reject(new Error('Download cancelled'));
+      return;
+    }
+
+    const u = new URL(urlStr);
+    const client = u.protocol === 'https:' ? https : http;
+    const agent = proxyPort
+      ? (u.protocol === 'https:' ? createProxiedHttpsAgent(proxyPort, 30000, signal) : createProxiedHttpAgent(proxyPort, 30000, signal))
+      : undefined;
+
+    let out = null;
+    let settled = false;
+
+    const fail = (err) => {
+      if (settled) return;
+      settled = true;
+      if (out) {
+        try {
+          out.destroy();
+        } catch (_) {}
+      }
+      fs.unlink(destPath, () => {});
+      reject(err);
+    };
+
+    const req = client.get(
+      urlStr,
       {
-        headers: { 'User-Agent': 'ArminNg-Windows/1.2.6' },
+        agent,
+        headers: { 'User-Agent': `ArminNg-Windows/${APP_VERSION}` },
         timeout: 30000,
       },
       (res) => {
         if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
           res.resume();
           if (redirects >= 5) {
-            reject(new Error('Too many redirects downloading Xray-core'));
+            fail(new Error('Too many redirects downloading Xray-core'));
             return;
           }
-          const next = new URL(res.headers.location, url).toString();
-          downloadFileWithProgress(next, destPath, onProgress, redirects + 1).then(resolve, reject);
+          const next = new URL(res.headers.location, urlStr).toString();
+          downloadFileWithProgress(next, destPath, onProgress, { proxyPort, signal }, redirects + 1).then(resolve, reject);
           return;
         }
         if (res.statusCode !== 200) {
           res.resume();
-          reject(new Error(`Download failed with HTTP ${res.statusCode}`));
+          fail(new Error(`Download failed with HTTP ${res.statusCode}`));
           return;
         }
 
         const total = parseInt(res.headers['content-length'] || '0', 10);
         if (total > MAX_XRAY_ZIP_BYTES) {
           res.destroy();
-          reject(new Error('Xray archive exceeds safety size limit.'));
+          fail(new Error('Xray archive exceeds safety size limit.'));
           return;
         }
 
-        const out = fs.createWriteStream(destPath);
+        out = fs.createWriteStream(destPath);
         let received = 0;
 
         res.on('data', (chunk) => {
           received += chunk.length;
           if (received > MAX_XRAY_ZIP_BYTES) {
             res.destroy(new Error('Xray download exceeded safety size cap.'));
-            out.destroy();
             return;
           }
           if (onProgress && total > 0) {
-            onProgress(Math.min(99, Math.round((received / total) * 100)), received, total);
+            onProgress(Math.min(94, Math.round((received / total) * 94)), received, total);
           }
         });
 
         res.pipe(out);
-        out.on('finish', () => out.close(() => resolve(destPath)));
-        out.on('error', (err) => {
-          fs.unlink(destPath, () => {});
-          reject(err);
+        out.on('finish', () => {
+          out.close(() => {
+            if (!settled) {
+              settled = true;
+              resolve(destPath);
+            }
+          });
         });
-        res.on('error', (err) => {
-          out.destroy();
-          fs.unlink(destPath, () => {});
-          reject(err);
-        });
+        out.on('error', fail);
+        res.on('error', fail);
       }
     );
-    req.on('timeout', () => req.destroy(new Error('Xray download timed out')));
-    req.on('error', reject);
+
+    const onAbort = () => {
+      req.destroy(new Error('Download cancelled'));
+      fail(new Error('Download cancelled'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    req.on('close', () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    });
+    req.on('timeout', () => {
+      req.destroy(new Error('Xray download timed out'));
+      fail(new Error('Xray download timed out'));
+    });
+    req.on('error', fail);
   });
+}
+
+function sha256File(filePath) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash('sha256');
+    const stream = fs.createReadStream(filePath);
+    stream.on('data', (d) => hash.update(d));
+    stream.on('end', () => resolve(hash.digest('hex').toLowerCase()));
+    stream.on('error', reject);
+  });
+}
+
+function parseSha256FromDgst(text) {
+  const m = String(text || '').match(/SHA2?-?256\s*=\s*([0-9a-fA-F]{64})/i);
+  return m ? m[1].toLowerCase() : null;
 }
 
 function extractZip(zipPath, destDir) {
   return new Promise((resolve, reject) => {
     if (process.platform === 'win32') {
-      // Windows 10/11 includes bsdtar (tar.exe) which extracts .zip natively and quickly
-      execFile('tar.exe', ['-xf', zipPath, '-C', destDir], { windowsHide: true }, (tarErr) => {
-        if (!tarErr) {
-          resolve();
-          return;
-        }
-        // Fallback to PowerShell Expand-Archive
-        const psCmd = `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' -DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
+      const hasNonAscii = /[^\x00-\x7F]/.test(zipPath) || /[^\x00-\x7F]/.test(destDir);
+      const runPsExpand = () => {
+        const psCmd =
+          `Expand-Archive -LiteralPath '${zipPath.replace(/'/g, "''")}' ` +
+          `-DestinationPath '${destDir.replace(/'/g, "''")}' -Force`;
+        const encoded = Buffer.from(psCmd, 'utf16le').toString('base64');
         execFile(
           'powershell.exe',
-          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', psCmd],
-          { windowsHide: true },
+          ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', encoded],
+          { windowsHide: true, timeout: 60000 },
           (psErr) => {
             if (psErr) reject(new Error(`Zip extraction failed: ${psErr.message}`));
             else resolve();
           }
         );
+      };
+
+      if (hasNonAscii) {
+        runPsExpand();
+        return;
+      }
+
+      execFile('tar.exe', ['-xf', zipPath, '-C', destDir], { windowsHide: true, timeout: 60000 }, (tarErr) => {
+        if (!tarErr) resolve();
+        else runPsExpand();
       });
     } else {
-      execFile('unzip', ['-o', zipPath, '-d', destDir], (err) => {
+      execFile('unzip', ['-o', zipPath, '-d', destDir], { timeout: 60000 }, (err) => {
         if (err) reject(new Error(`Zip extraction failed: ${err.message}`));
         else resolve();
       });
     }
   });
+}
+
+async function moveFileWithRetry(src, dst, retries = 5) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      fs.renameSync(src, dst);
+      return;
+    } catch (err) {
+      if (err && (err.code === 'EXDEV' || err.code === 'EEXIST' || err.code === 'EPERM' || err.code === 'EBUSY')) {
+        try {
+          if (fs.existsSync(dst)) fs.unlinkSync(dst);
+          fs.copyFileSync(src, dst);
+          fs.unlinkSync(src);
+          return;
+        } catch (inner) {
+          if (i === retries - 1) throw inner;
+          await new Promise((r) => setTimeout(r, 180 * (i + 1)));
+        }
+      } else {
+        throw err;
+      }
+    }
+  }
 }
 
 function selectXrayAssetName() {
@@ -442,6 +812,10 @@ class XrayManager {
     return path.join(this.xrayDir, exeName);
   }
 
+  getActiveConfigPath() {
+    return path.join(this.xrayDir, 'active-config.json');
+  }
+
   hasBinary() {
     const bin = this.getBinaryPath();
     try {
@@ -455,57 +829,136 @@ class XrayManager {
     return Boolean(this.proc && !this.proc.killed && this.proc.exitCode === null);
   }
 
-  async ensureBinary(onProgress = () => {}, forceRedownload = false) {
+  async ensureBinary(onProgress = () => {}, forceRedownload = false, opts = {}) {
     if (!forceRedownload && this.hasBinary()) {
       return this.getBinaryPath();
     }
     if (this.downloadPromise) return this.downloadPromise;
 
+    const { proxyPort = null, signal = null } = opts || {};
+
     this.downloadPromise = (async () => {
       fs.mkdirSync(this.xrayDir, { recursive: true });
       const assetName = selectXrayAssetName();
 
-      onProgress({ stage: 'checking', percent: 2, message: `Checking latest Xray-core release (${assetName})...` });
+      onProgress({ stage: 'checking', percent: 2, assetName, tag: '' });
       this.onLog('info', `Fetching latest Xray-core release metadata for ${assetName}...`);
 
-      const release = await fetchJson(`https://api.github.com/repos/${XRAY_REPO}/releases/latest`);
+      const release = await fetchJsonProxyAware(`https://api.github.com/repos/${XRAY_REPO}/releases/latest`, {
+        proxyPort,
+        signal,
+      });
       const assets = Array.isArray(release.assets) ? release.assets : [];
       const asset = assets.find((a) => a.name === assetName);
       if (!asset || !asset.browser_download_url) {
         throw new Error(`Could not find ${assetName} in Xray-core release ${release.tag_name || 'latest'}.`);
       }
 
-      const zipPath = path.join(this.xrayDir, assetName);
-      onProgress({ stage: 'downloading', percent: 5, message: `Downloading Xray-core ${release.tag_name}...` });
+      const dgstAsset = assets.find((a) => a.name === `${assetName}.dgst`);
+      let expectedSha256 = null;
+      if (dgstAsset && dgstAsset.browser_download_url) {
+        try {
+          const dgstText = await fetchTextWithRedirects(dgstAsset.browser_download_url, {
+            proxyPort,
+            signal,
+          }).catch(() => (proxyPort ? fetchTextWithRedirects(dgstAsset.browser_download_url, { signal }) : ''));
+          expectedSha256 = parseSha256FromDgst(dgstText);
+        } catch (_) {
+          // Proceed if .dgst temporarily unreachable, logged below
+        }
+      }
+
+      const zipPath = path.join(this.xrayDir, `${assetName}.download`);
+      const stagingDir = path.join(this.xrayDir, '.staging');
+      onProgress({ stage: 'downloading', percent: 5, tag: release.tag_name || '', mbRec: '0.0', mbTot: '0.0' });
       this.onLog('info', `Downloading ${asset.name} (${release.tag_name})...`);
 
-      await downloadFileWithProgress(asset.browser_download_url, zipPath, (pct, rec, tot) => {
-        const mbRec = (rec / 1024 / 1024).toFixed(1);
-        const mbTot = (tot / 1024 / 1024).toFixed(1);
-        onProgress({
-          stage: 'downloading',
-          percent: pct,
-          message: `Downloading Xray-core ${release.tag_name} (${mbRec} / ${mbTot} MB)...`,
-        });
-      });
-
-      onProgress({ stage: 'extracting', percent: 96, message: 'Extracting Xray-core...' });
-      await extractZip(zipPath, this.xrayDir);
       try {
-        fs.unlinkSync(zipPath);
-      } catch (_) {}
+        try {
+          await downloadFileWithProgress(
+            asset.browser_download_url,
+            zipPath,
+            (pct, rec, tot) => {
+              onProgress({
+                stage: 'downloading',
+                percent: pct,
+                tag: release.tag_name || '',
+                mbRec: (rec / 1024 / 1024).toFixed(1),
+                mbTot: (tot / 1024 / 1024).toFixed(1),
+              });
+            },
+            { proxyPort, signal }
+          );
+        } catch (dlErr) {
+          if (proxyPort && !(signal && signal.aborted)) {
+            await downloadFileWithProgress(
+              asset.browser_download_url,
+              zipPath,
+              (pct, rec, tot) => {
+                onProgress({
+                  stage: 'downloading',
+                  percent: pct,
+                  tag: release.tag_name || '',
+                  mbRec: (rec / 1024 / 1024).toFixed(1),
+                  mbTot: (tot / 1024 / 1024).toFixed(1),
+                });
+              },
+              { proxyPort: null, signal }
+            );
+          } else {
+            throw dlErr;
+          }
+        }
 
-      const binPath = this.getBinaryPath();
-      if (!fs.existsSync(binPath)) {
-        throw new Error('Xray binary not found after extraction.');
-      }
-      if (process.platform !== 'win32') {
-        fs.chmodSync(binPath, 0o755);
-      }
+        if (signal && signal.aborted) throw new Error('Download cancelled');
 
-      this.onLog('info', `Xray-core ${release.tag_name} installed to ${binPath}`);
-      onProgress({ stage: 'ready', percent: 100, message: `Xray-core ${release.tag_name} ready` });
-      return binPath;
+        if (expectedSha256) {
+          onProgress({ stage: 'verifying', percent: 95, tag: release.tag_name || '' });
+          const actualSha256 = await sha256File(zipPath);
+          if (actualSha256 !== expectedSha256) {
+            throw new Error(`Xray-core SHA-256 verification failed (expected ${expectedSha256.slice(0, 12)}…, got ${actualSha256.slice(0, 12)}…).`);
+          }
+          this.onLog('info', `Xray-core SHA-256 verified (${actualSha256.slice(0, 16)}…).`);
+        }
+
+        onProgress({ stage: 'extracting', percent: 97, tag: release.tag_name || '' });
+        fs.rmSync(stagingDir, { recursive: true, force: true });
+        fs.mkdirSync(stagingDir, { recursive: true });
+        await extractZip(zipPath, stagingDir);
+
+        const exeName = process.platform === 'win32' ? 'xray.exe' : 'xray';
+        const stagedBin = path.join(stagingDir, exeName);
+        if (!fs.existsSync(stagedBin)) {
+          throw new Error('Xray binary not found after extraction.');
+        }
+
+        // Move extracted files atomically into xrayDir
+        const entries = fs.readdirSync(stagingDir);
+        for (const entry of entries) {
+          const src = path.join(stagingDir, entry);
+          const dst = path.join(this.xrayDir, entry);
+          const st = fs.statSync(src);
+          if (st.isFile()) {
+            await moveFileWithRetry(src, dst);
+          }
+        }
+
+        const binPath = this.getBinaryPath();
+        if (process.platform !== 'win32') {
+          fs.chmodSync(binPath, 0o755);
+        }
+
+        this.onLog('info', `Xray-core ${release.tag_name} installed to ${binPath}`);
+        onProgress({ stage: 'ready', percent: 100, tag: release.tag_name || '' });
+        return binPath;
+      } finally {
+        try {
+          if (fs.existsSync(zipPath)) fs.unlinkSync(zipPath);
+        } catch (_) {}
+        try {
+          fs.rmSync(stagingDir, { recursive: true, force: true });
+        } catch (_) {}
+      }
     })();
 
     try {
@@ -515,7 +968,7 @@ class XrayManager {
     }
   }
 
-  async start(configObj, socksPort = 10808) {
+  async start(configObj, socksPort = 10808, signal = null) {
     if (this.isRunning()) {
       await this.stop();
     }
@@ -526,11 +979,13 @@ class XrayManager {
     }
 
     fs.mkdirSync(this.xrayDir, { recursive: true });
-    const configPath = path.join(this.xrayDir, 'active-config.json');
+    const configPath = this.getActiveConfigPath();
     fs.writeFileSync(configPath, JSON.stringify(configObj, null, 2), 'utf8');
 
     this.stopping = false;
     let earlyError = '';
+    let spawnError = null;
+    let startingUp = true;
 
     const proc = spawn(binPath, ['run', '-c', configPath], {
       cwd: this.xrayDir,
@@ -539,19 +994,29 @@ class XrayManager {
     });
     this.proc = proc;
 
-    const handleLines = (level, chunk) => {
+    proc.on('error', (err) => {
+      spawnError = err;
+      if (this.proc === proc) this.proc = null;
+      this.onLog('error', `Failed to spawn Xray-core: ${err.message}`);
+    });
+
+    const handleLines = (defaultLevel, chunk) => {
       const text = chunk.toString('utf8');
       for (const line of text.split(/\r?\n/)) {
         const clean = line.trim();
         if (!clean) continue;
-        if (level === 'error' && earlyError.length < 300) {
-          earlyError += (earlyError ? ' | ' : '') + clean;
-        }
-        const inferredLevel = /error|failed|panic/i.test(clean)
+        // Suppress benign EOF generated by startup port readiness check
+        if (startingUp && /socks.*EOF|unexpected EOF/i.test(clean)) continue;
+
+        const inferredLevel = /error|failed|panic|cannot|address already in use|bind:/i.test(clean)
           ? 'error'
           : /warn/i.test(clean)
             ? 'warn'
-            : level;
+            : defaultLevel;
+
+        if (inferredLevel === 'error' && earlyError.length < 360) {
+          earlyError += (earlyError ? ' | ' : '') + clean;
+        }
         this.onLog(inferredLevel, clean);
       }
     };
@@ -559,75 +1024,112 @@ class XrayManager {
     proc.stdout.on('data', (d) => handleLines('info', d));
     proc.stderr.on('data', (d) => handleLines('error', d));
 
-    proc.on('exit', (code, signal) => {
+    proc.on('exit', (code, signalName) => {
       const wasStopping = this.stopping;
       if (this.proc === proc) this.proc = null;
-      if (!wasStopping) {
-        this.onUnexpectedExit(code, signal);
+      if (!wasStopping && !startingUp) {
+        this.onUnexpectedExit(code, signalName);
       }
     });
 
-    // Wait until local SOCKS5 port accepts connections OR process exits early
-    const deadline = Date.now() + 4500;
-    while (Date.now() < deadline) {
-      if (!this.isRunning()) {
-        throw new Error(earlyError || 'Xray exited immediately during startup.');
-      }
-      const open = await checkLocalPort(socksPort);
-      if (open) return true;
-      await new Promise((r) => setTimeout(r, 120));
-    }
+    // Brief settle so Xray initializes before probing its local SOCKS port
+    await new Promise((r) => setTimeout(r, 180));
 
-    if (!this.isRunning()) {
-      throw new Error(earlyError || 'Xray failed to start.');
+    const deadline = Date.now() + 4500;
+    try {
+      while (Date.now() < deadline) {
+        if (signal && signal.aborted) {
+          await this.stop();
+          throw new Error('Connection cancelled.');
+        }
+        if (spawnError) {
+          throw new Error(`Could not start xray.exe (${spawnError.code || spawnError.message}). Check Windows Defender/antivirus exclusions.`);
+        }
+        if (!this.isRunning()) {
+          throw new Error(earlyError || 'Xray exited immediately during startup.');
+        }
+        const open = await checkLocalPort(socksPort);
+        if (open) {
+          startingUp = false;
+          return true;
+        }
+        await new Promise((r) => setTimeout(r, 130));
+      }
+
+      if (spawnError) {
+        throw new Error(`Could not start xray.exe (${spawnError.message}).`);
+      }
+      if (!this.isRunning()) {
+        throw new Error(earlyError || 'Xray failed to start.');
+      }
+      throw new Error(`Xray did not open local SOCKS5 port ${socksPort} within timeout.`);
+    } catch (err) {
+      startingUp = false;
+      await this.stop().catch(() => {});
+      throw err;
     }
-    throw new Error(`Xray did not open local SOCKS5 port ${socksPort} within timeout.`);
+  }
+
+  cleanupActiveConfig() {
+    try {
+      const p = this.getActiveConfigPath();
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch (_) {}
   }
 
   async stop() {
     const proc = this.proc;
-    if (!proc) return;
     this.stopping = true;
     this.proc = null;
 
-    await new Promise((resolve) => {
-      let settled = false;
-      const done = () => {
-        if (!settled) {
-          settled = true;
-          resolve();
+    if (proc) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        };
+        if (proc.exitCode !== null) {
+          done();
+          return;
         }
-      };
-      proc.once('exit', done);
-      try {
-        proc.kill();
-      } catch (_) {
-        done();
-      }
-      setTimeout(() => {
+        proc.once('exit', done);
         try {
-          if (proc.exitCode === null) proc.kill('SIGKILL');
-        } catch (_) {}
-        done();
-      }, 1500);
-    });
+          proc.kill();
+        } catch (_) {
+          done();
+        }
+        setTimeout(() => {
+          try {
+            if (proc.exitCode === null) proc.kill('SIGKILL');
+          } catch (_) {}
+          done();
+        }, 1500);
+      });
+    }
+
+    this.cleanupActiveConfig();
   }
 
   stopSync() {
     const proc = this.proc;
-    if (!proc) return;
     this.stopping = true;
     this.proc = null;
-    try {
-      proc.kill();
-    } catch (_) {}
+    if (proc) {
+      try {
+        proc.kill();
+      } catch (_) {}
+    }
+    this.cleanupActiveConfig();
   }
 }
 
 function checkLocalPort(port) {
   return new Promise((resolve) => {
     const sock = net.connect({ host: '127.0.0.1', port });
-    sock.setTimeout(400);
+    sock.setTimeout(350);
     sock.once('connect', () => {
       sock.destroy();
       resolve(true);
@@ -644,6 +1146,11 @@ function checkLocalPort(port) {
 }
 
 module.exports = {
+  APP_VERSION,
+  connectViaHttpProxy,
+  createProxiedHttpAgent,
+  createProxiedHttpsAgent,
+  validateOutboundConfig,
   buildOutbound,
   buildXrayConfig,
   XrayManager,

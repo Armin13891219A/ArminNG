@@ -58,4 +58,5 @@ contextBridge.exposeInMainWorld('armin', {
   onLog: (cb) => subscribe('event:log', cb),
   onXrayDownload: (cb) => subscribe('event:xrayDownload', cb),
   onSystemTheme: (cb) => subscribe('event:systemTheme', cb),
+  onWindowState: (cb) => subscribe('event:windowState', cb),
 });

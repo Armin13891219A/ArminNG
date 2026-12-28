@@ -2,14 +2,18 @@
 
 const http = require('http');
 const https = require('https');
+const net = require('net');
+const dns = require('dns');
 const crypto = require('crypto');
+const xrayCore = require('./xray');
 
+const APP_VERSION = xrayCore.APP_VERSION || '1.0.1';
 const MAX_SUB_BYTES = 10 * 1024 * 1024; // 10 MB hard cap
 const MAX_REDIRECTS = 5;
 const FETCH_TIMEOUT_MS = 20000;
 
 // ============================================================================
-// COUNTRY DATABASE & DETECTOR (Flags, Names EN/FA, ISO2 tokens)
+// COUNTRY DATABASE & DETECTOR (Flags, ISO2, Names EN/FA)
 // ============================================================================
 const COUNTRIES = {
   DE: { name: 'Germany', aliases: ['germany', 'deutschland', 'frankfurt', 'berlin', 'munich', 'nuremberg', 'falkenstein', 'آلمان'] },
@@ -65,7 +69,7 @@ const COUNTRIES = {
   RS: { name: 'Serbia', aliases: ['serbia', 'belgrade'] },
   CY: { name: 'Cyprus', aliases: ['cyprus', 'قبرس'] },
   AL: { name: 'Albania', aliases: ['albania', 'tirana'] },
-  IR: { name: 'Iran', aliases: ['iran', 'tehran', 'ایران'] },
+  IR: { name: 'Iran', aliases: ['iran', 'tehran', 'ایران', 'تهران'] },
   VN: { name: 'Vietnam', aliases: ['vietnam', 'hanoi', 'ho chi minh'] },
   TH: { name: 'Thailand', aliases: ['thailand', 'bangkok'] },
   MY: { name: 'Malaysia', aliases: ['malaysia', 'kuala lumpur'] },
@@ -75,10 +79,26 @@ const COUNTRIES = {
 };
 
 // Ambiguous 2-letter codes that collide with common proxy terms unless bracketed/flagged
-const AMBIGUOUS_ISO = new Set(['IN', 'ID', 'IS', 'IT', 'OR', 'TO', 'WS', 'GR', 'AL', 'AM', 'AT', 'BE', 'NO', 'ME']);
+const AMBIGUOUS_ISO = new Set(['IN', 'ID', 'IS', 'IT', 'OR', 'TO', 'WS', 'GR', 'AL', 'AM', 'AT', 'BE', 'NO', 'ME', 'IR']);
+
+// Phrases in Persian/English server labels indicating target audience ("for Iran"), not server location
+const IRAN_AUDIENCE_RE = /(?:مخصوص\s*ایران|برای\s*ایران|ویژه\s*ایران|ایرانسل|همراه\s*اول|رایتل|for\s+iran|iran\s*(?:cell|mci|mtn|ok|ready|direct|access))/i;
+
+function matchAlias(combined, lower, aliases) {
+  for (const alias of aliases) {
+    if (/^[a-z\s]+$/.test(alias)) {
+      const re = new RegExp(`(?:^|[^a-z])${escapeRegex(alias)}(?:$|[^a-z])`, 'i');
+      if (re.test(lower)) return true;
+    } else if (combined.includes(alias)) {
+      return true;
+    }
+  }
+  return false;
+}
 
 function detectCountry(name, host = '') {
-  const combined = `${name || ''} ${host || ''}`;
+  const safeName = String(name || '');
+  const combined = `${safeName} ${host || ''}`;
 
   // 1. Unicode Regional Indicator Emoji Flag (e.g. 🇩🇪 -> DE)
   const chars = Array.from(combined);
@@ -94,41 +114,40 @@ function detectCountry(name, host = '') {
     }
   }
 
-  // 2. Explicit country / city names (EN + FA)
-  const lower = combined.toLowerCase();
-  for (const [code, info] of Object.entries(COUNTRIES)) {
-    for (const alias of info.aliases) {
-      if (/^[a-z\s]+$/.test(alias)) {
-        const re = new RegExp(`(?:^|[^a-z])${escapeRegex(alias)}(?:$|[^a-z])`, 'i');
-        if (re.test(lower)) {
-          return { countryCode: code, countryName: info.name };
-        }
-      } else if (combined.includes(alias)) {
-        return { countryCode: code, countryName: info.name };
-      }
-    }
-  }
-
-  // 3. Explicit bracketed ISO code like [DE], (NL), | FI |
+  // 2. Explicit bracketed ISO code like [DE], (NL), | FI |
   const bracketRe = /[\[\(\|]\s*([A-Z]{2})\s*[\]\)\|]/g;
   let m;
-  while ((m = bracketRe.exec(name || '')) !== null) {
+  while ((m = bracketRe.exec(safeName)) !== null) {
     const code = m[1].toUpperCase();
     if (COUNTRIES[code]) return { countryCode: code, countryName: COUNTRIES[code].name };
   }
 
-  // 4. Standalone ISO2 token like "DE-01", "NL_2", "FI 110ms"
+  // 3. Standalone ISO2 token like "DE-01", "NL_2", "FI 110ms"
   const tokenRe = /(?:^|[\s\-_|/])([A-Z]{2})(?=$|[\s\-_|/\d])/g;
-  while ((m = tokenRe.exec(name || '')) !== null) {
+  while ((m = tokenRe.exec(safeName)) !== null) {
     const code = m[1].toUpperCase();
     if (COUNTRIES[code] && !AMBIGUOUS_ISO.has(code)) {
       return { countryCode: code, countryName: COUNTRIES[code].name };
     }
   }
 
+  // 4. Explicit non-IR country / city names (EN + FA) so "Germany مخصوص ایران" resolves to Germany
+  const lower = combined.toLowerCase();
+  for (const [code, info] of Object.entries(COUNTRIES)) {
+    if (code === 'IR') continue;
+    if (matchAlias(combined, lower, info.aliases)) {
+      return { countryCode: code, countryName: info.name };
+    }
+  }
+
   // 5. UK shorthand -> GB
-  if (/(?:^|[^a-z])uk(?:$|[^a-z])/i.test(name || '')) {
+  if (/(?:^|[^a-z])uk(?:$|[^a-z])/i.test(safeName)) {
     return { countryCode: 'GB', countryName: COUNTRIES.GB.name };
+  }
+
+  // 6. Iran fallback only when not an audience tag ("مخصوص ایران" / "for Iran" / "Irancell")
+  if (!IRAN_AUDIENCE_RE.test(combined) && matchAlias(combined, lower, COUNTRIES.IR.aliases)) {
+    return { countryCode: 'IR', countryName: COUNTRIES.IR.name };
   }
 
   return { countryCode: 'XX', countryName: 'Unknown' };
@@ -140,6 +159,13 @@ function escapeRegex(s) {
 
 function makeId(prefix = 'id') {
   return `${prefix}_${crypto.randomBytes(6).toString('hex')}`;
+}
+
+function parseBool(val) {
+  if (typeof val === 'boolean') return val;
+  if (typeof val === 'number') return val === 1;
+  const s = String(val || '').trim().toLowerCase();
+  return s === '1' || s === 'true' || s === 'yes';
 }
 
 function decodeBase64Flexible(str) {
@@ -162,23 +188,109 @@ function safeDecodeURIComponent(str) {
   }
 }
 
-// ============================================================================
-// SUBSCRIPTION URL VALIDATION & FETCHING (SSRF + SIZE CAP + REDIRECT CAP)
-// ============================================================================
-function isPrivateHost(hostname) {
-  const h = String(hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!h) return true;
-  if (h === 'localhost' || h === '::1' || h === '0.0.0.0' || h.endsWith('.local')) return true;
-  if (/^127\./.test(h)) return true;
-  if (/^10\./.test(h)) return true;
-  if (/^192\.168\./.test(h)) return true;
-  if (/^169\.254\./.test(h)) return true;
-  const m172 = h.match(/^172\.(\d+)\./);
-  if (m172) {
-    const n = parseInt(m172[1], 10);
-    if (n >= 16 && n <= 31) return true;
+function tryParseUrl(rawUri) {
+  const trimmed = String(rawUri || '').trim();
+  try {
+    return new URL(trimmed);
+  } catch (_) {
+    // Sanitize real-world proxy URIs with unencoded spaces or characters in fragment/userinfo
+    try {
+      const hashIdx = trimmed.indexOf('#');
+      const main = hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed;
+      const frag = hashIdx >= 0 ? trimmed.slice(hashIdx + 1) : '';
+      const schemeEnd = main.indexOf('://');
+      if (schemeEnd < 0) return null;
+      const scheme = main.slice(0, schemeEnd + 3);
+      const rest = main.slice(schemeEnd + 3);
+
+      const qIdx = rest.indexOf('?');
+      const authAndPath = qIdx >= 0 ? rest.slice(0, qIdx) : rest;
+      const query = qIdx >= 0 ? rest.slice(qIdx) : '';
+
+      const slashIdx = authAndPath.indexOf('/');
+      let authority = slashIdx >= 0 ? authAndPath.slice(0, slashIdx) : authAndPath;
+      const pathPart = slashIdx >= 0 ? authAndPath.slice(slashIdx) : '';
+
+      const atIdx = authority.lastIndexOf('@');
+      if (atIdx >= 0) {
+        const userInfo = authority.slice(0, atIdx);
+        const hostPort = authority.slice(atIdx + 1);
+        const encodedUser = userInfo.replace(/[\s#@?\\<>"{}|^`\[\]]/g, (c) => encodeURIComponent(c));
+        authority = `${encodedUser}@${hostPort}`;
+      }
+
+      const safeFrag = frag ? `#${encodeURIComponent(safeDecodeURIComponent(frag))}` : '';
+      const rebuilt = `${scheme}${authority}${pathPart.replace(/\s/g, '%20')}${query.replace(/\s/g, '%20')}${safeFrag}`;
+      return new URL(rebuilt);
+    } catch (_) {
+      return null;
+    }
   }
-  if (/^fc|^fd|^fe80:/i.test(h)) return true;
+}
+
+// ============================================================================
+// SUBSCRIPTION URL VALIDATION & FETCHING (DNS SSRF + PROXY + SIZE CAP)
+// ============================================================================
+function isPrivateIpv4(ip) {
+  const parts = String(ip).split('.').map((n) => parseInt(n, 10));
+  if (parts.length !== 4 || parts.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return true;
+  const [a, b] = parts;
+  if (a === 0) return true; // 0.0.0.0/8
+  if (a === 10) return true; // 10.0.0.0/8
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT 100.64.0.0/10
+  if (a === 127) return true; // 127.0.0.0/8
+  if (a === 169 && b === 254) return true; // Link-local
+  if (a === 172 && b >= 16 && b <= 31) return true; // 172.16.0.0/12
+  if (a === 192 && b === 168) return true; // 192.168.0.0/16
+  if (a === 192 && b === 0 && parts[2] === 0) return true; // 192.0.0.0/24
+  if (a === 198 && (b === 18 || b === 19)) return true; // Benchmark 198.18.0.0/15
+  if (a >= 224) return true; // Multicast & Reserved
+  return false;
+}
+
+function isPrivateIp(rawIp) {
+  const ip = String(rawIp || '').toLowerCase().trim().replace(/^\[|\]$/g, '').split('%')[0];
+  const ver = net.isIP(ip);
+  if (ver === 4) return isPrivateIpv4(ip);
+  if (ver !== 6) return false;
+
+  if (ip === '::' || ip === '::1') return true;
+  if (/^fc|^fd|^fe[89ab]|^ff/i.test(ip)) return true;
+
+  // IPv4-mapped IPv6 dotted form: ::ffff:127.0.0.1
+  const mappedDot = ip.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
+  if (mappedDot) return isPrivateIpv4(mappedDot[1]);
+
+  // IPv4-mapped IPv6 hex form normalized by WHATWG URL: ::ffff:7f00:1
+  const mappedHex = ip.match(/^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+  if (mappedHex) {
+    const hi = parseInt(mappedHex[1], 16);
+    const lo = parseInt(mappedHex[2], 16);
+    const v4 = `${(hi >> 8) & 255}.${hi & 255}.${(lo >> 8) & 255}.${lo & 255}`;
+    return isPrivateIpv4(v4);
+  }
+
+  // NAT64 well-known prefix 64:ff9b::/96
+  if (/^64:ff9b:/i.test(ip)) return true;
+
+  return false;
+}
+
+function isPrivateHost(hostname) {
+  const h = String(hostname || '').toLowerCase().trim().replace(/^\[|\]$/g, '');
+  if (!h) return true;
+  if (
+    h === 'localhost' ||
+    h.endsWith('.localhost') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h === '::1' ||
+    h === '::' ||
+    h === '0.0.0.0'
+  ) {
+    return true;
+  }
+  if (net.isIP(h)) return isPrivateIp(h);
   return false;
 }
 
@@ -200,6 +312,38 @@ function validateSubscriptionUrl(rawUrl) {
   return parsed.toString();
 }
 
+function resolveAndValidateHost(hostname) {
+  return new Promise((resolve, reject) => {
+    const clean = String(hostname || '').replace(/^\[|\]$/g, '');
+    if (net.isIP(clean)) {
+      if (isPrivateIp(clean)) {
+        reject(new Error('Local or private network IP addresses are blocked for security.'));
+      } else {
+        resolve({ address: clean, family: net.isIP(clean) });
+      }
+      return;
+    }
+
+    dns.lookup(clean, { all: true, verbatim: true }, (err, records) => {
+      if (err) {
+        reject(err);
+        return;
+      }
+      if (!Array.isArray(records) || records.length === 0) {
+        reject(new Error(`Could not resolve hostname "${clean}".`));
+        return;
+      }
+      for (const rec of records) {
+        if (isPrivateIp(rec.address)) {
+          reject(new Error(`Blocked subscription host "${clean}" resolving to private IP (${rec.address}).`));
+          return;
+        }
+      }
+      resolve(records[0]);
+    });
+  });
+}
+
 function inferSourceName(urlStr) {
   try {
     const u = new URL(urlStr);
@@ -218,70 +362,87 @@ function inferSourceName(urlStr) {
   }
 }
 
-function fetchSubscription(urlStr, redirectCount = 0) {
+async function fetchSubscriptionOnce(urlStr, { proxyPort = null, signal = null } = {}, redirectCount = 0) {
+  const validUrl = validateSubscriptionUrl(urlStr);
+  const u = new URL(validUrl);
+
+  let pinned = null;
+  if (!proxyPort) {
+    pinned = await resolveAndValidateHost(u.hostname);
+  }
+
   return new Promise((resolve, reject) => {
-    let validUrl;
-    try {
-      validUrl = validateSubscriptionUrl(urlStr);
-    } catch (err) {
-      reject(err);
+    if (signal && signal.aborted) {
+      reject(new Error('Subscription download cancelled.'));
       return;
     }
 
-    const u = new URL(validUrl);
     const client = u.protocol === 'https:' ? https : http;
-
-    const req = client.get(
-      validUrl,
-      {
-        headers: {
-          'User-Agent': 'ArminNg/1.2.6 (Windows; Xray)',
-          Accept: '*/*',
-        },
-        timeout: FETCH_TIMEOUT_MS,
+    const reqOpts = {
+      headers: {
+        'User-Agent': `ArminNg/${APP_VERSION} (Windows; Xray)`,
+        Accept: '*/*',
       },
-      (res) => {
-        if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-          res.resume();
-          if (redirectCount >= MAX_REDIRECTS) {
-            reject(new Error('Too many HTTP redirects while fetching subscription.'));
-            return;
-          }
-          const nextUrl = new URL(res.headers.location, validUrl).toString();
-          fetchSubscription(nextUrl, redirectCount + 1).then(resolve, reject);
+      timeout: FETCH_TIMEOUT_MS,
+    };
+
+    if (proxyPort) {
+      reqOpts.agent = u.protocol === 'https:'
+        ? xrayCore.createProxiedHttpsAgent(proxyPort, FETCH_TIMEOUT_MS, signal)
+        : xrayCore.createProxiedHttpAgent(proxyPort, FETCH_TIMEOUT_MS, signal);
+    } else if (pinned) {
+      reqOpts.lookup = (_host, _opts, cb) => {
+        if (typeof _opts === 'function') _opts(null, pinned.address, pinned.family);
+        else cb(null, pinned.address, pinned.family);
+      };
+    }
+
+    const req = client.get(validUrl, reqOpts, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirectCount >= MAX_REDIRECTS) {
+          reject(new Error('Too many HTTP redirects while fetching subscription.'));
           return;
         }
-
-        if (res.statusCode < 200 || res.statusCode >= 300) {
-          res.resume();
-          reject(new Error(`Server responded with HTTP ${res.statusCode}`));
-          return;
-        }
-
-        const contentLen = parseInt(res.headers['content-length'] || '0', 10);
-        if (contentLen > MAX_SUB_BYTES) {
-          res.destroy();
-          reject(new Error(`Subscription exceeds ${MAX_SUB_BYTES / 1024 / 1024} MB size cap.`));
-          return;
-        }
-
-        const chunks = [];
-        let total = 0;
-        res.on('data', (chunk) => {
-          total += chunk.length;
-          if (total > MAX_SUB_BYTES) {
-            res.destroy(new Error(`Subscription exceeded ${MAX_SUB_BYTES / 1024 / 1024} MB size cap.`));
-            return;
-          }
-          chunks.push(chunk);
-        });
-        res.on('end', () => {
-          resolve(Buffer.concat(chunks).toString('utf8'));
-        });
-        res.on('error', reject);
+        const nextUrl = new URL(res.headers.location, validUrl).toString();
+        fetchSubscriptionOnce(nextUrl, { proxyPort, signal }, redirectCount + 1).then(resolve, reject);
+        return;
       }
-    );
 
+      if (res.statusCode < 200 || res.statusCode >= 300) {
+        res.resume();
+        reject(new Error(`Server responded with HTTP ${res.statusCode}`));
+        return;
+      }
+
+      const contentLen = parseInt(res.headers['content-length'] || '0', 10);
+      if (contentLen > MAX_SUB_BYTES) {
+        res.destroy();
+        reject(new Error(`Subscription exceeds ${MAX_SUB_BYTES / 1024 / 1024} MB size cap.`));
+        return;
+      }
+
+      const chunks = [];
+      let total = 0;
+      res.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > MAX_SUB_BYTES) {
+          res.destroy(new Error(`Subscription exceeded ${MAX_SUB_BYTES / 1024 / 1024} MB size cap.`));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => {
+        resolve(Buffer.concat(chunks).toString('utf8'));
+      });
+      res.on('error', reject);
+    });
+
+    const onAbort = () => req.destroy(new Error('Subscription download cancelled.'));
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    req.on('close', () => {
+      if (signal) signal.removeEventListener('abort', onAbort);
+    });
     req.on('timeout', () => {
       req.destroy(new Error('Subscription download timed out.'));
     });
@@ -289,19 +450,32 @@ function fetchSubscription(urlStr, redirectCount = 0) {
   });
 }
 
+async function fetchSubscription(urlStr, opts = {}) {
+  const { proxyPort = null, signal = null } = opts || {};
+  if (proxyPort) {
+    try {
+      return await fetchSubscriptionOnce(urlStr, { proxyPort, signal }, 0);
+    } catch (err) {
+      if (signal && signal.aborted) throw err;
+      // If active VPN proxy failed, fall back cleanly to direct (with DNS SSRF protection)
+      return fetchSubscriptionOnce(urlStr, { proxyPort: null, signal }, 0);
+    }
+  }
+  return fetchSubscriptionOnce(urlStr, { proxyPort: null, signal }, 0);
+}
+
 // ============================================================================
 // PROTOCOL PARSERS (vmess, vless, trojan, ss, hysteria2, Clash YAML, JSON)
 // ============================================================================
 function parseVmessUri(uri, sourceId) {
   const payload = uri.slice('vmess://'.length).trim();
-  let jsonStr;
   try {
-    jsonStr = decodeBase64Flexible(payload);
+    const jsonStr = decodeBase64Flexible(payload);
     const obj = JSON.parse(jsonStr);
     const host = String(obj.add || '').trim();
     const port = parseInt(obj.port, 10);
     const uuid = String(obj.id || '').trim();
-    if (!host || !port || !uuid) return null;
+    if (!host || !port || port < 1 || port > 65535 || !uuid) return null;
 
     const transport = String(obj.net || 'tcp').toLowerCase();
     const tls = String(obj.tls || '').toLowerCase() === 'tls' ? 'tls' : 'none';
@@ -323,16 +497,18 @@ function parseVmessUri(uri, sourceId) {
       parsed: {
         uuid,
         alterId: parseInt(obj.aid || '0', 10) || 0,
-        security: String(obj.scy || 'auto'),
+        cipher: String(obj.scy || 'auto'),
         network: transport,
         headerType: String(obj.type || 'none'),
         host: String(obj.host || ''),
         path: String(obj.path || ''),
+        serviceName: String(obj.path || ''),
+        mode: String(obj.type || ''),
         tls,
         sni: String(obj.sni || obj.host || ''),
         alpn: obj.alpn ? String(obj.alpn).split(',').map((s) => s.trim()).filter(Boolean) : [],
         fingerprint: String(obj.fp || ''),
-        allowInsecure: Boolean(obj.insecure || obj.skipCertVerify),
+        allowInsecure: parseBool(obj.insecure) || parseBool(obj.skipCertVerify) || parseBool(obj.allowInsecure),
       },
       pingMs: null,
       verified: false,
@@ -344,16 +520,12 @@ function parseVmessUri(uri, sourceId) {
 }
 
 function parseVlessUri(uri, sourceId) {
-  let u;
-  try {
-    u = new URL(uri);
-  } catch (_) {
-    return null;
-  }
+  const u = tryParseUrl(uri);
+  if (!u) return null;
   const uuid = safeDecodeURIComponent(u.username);
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const port = parseInt(u.port || '443', 10);
-  if (!uuid || !host || !port) return null;
+  if (!uuid || !host || !port || port < 1 || port > 65535) return null;
 
   const q = u.searchParams;
   const transport = (q.get('type') || 'tcp').toLowerCase();
@@ -380,8 +552,8 @@ function parseVlessUri(uri, sourceId) {
       network: transport,
       headerType: q.get('headerType') || 'none',
       host: q.get('host') || '',
-      path: safeDecodeURIComponent(q.get('path') || ''),
-      serviceName: safeDecodeURIComponent(q.get('serviceName') || ''),
+      path: q.get('path') || '',
+      serviceName: q.get('serviceName') || '',
       mode: q.get('mode') || '',
       security,
       sni: q.get('sni') || q.get('host') || '',
@@ -389,8 +561,8 @@ function parseVlessUri(uri, sourceId) {
       fingerprint: q.get('fp') || 'chrome',
       pbk: q.get('pbk') || '',
       sid: q.get('sid') || '',
-      spx: safeDecodeURIComponent(q.get('spx') || ''),
-      allowInsecure: q.get('allowInsecure') === '1' || q.get('insecure') === '1',
+      spx: q.get('spx') || '',
+      allowInsecure: parseBool(q.get('allowInsecure')) || parseBool(q.get('insecure')),
     },
     pingMs: null,
     verified: false,
@@ -399,16 +571,12 @@ function parseVlessUri(uri, sourceId) {
 }
 
 function parseTrojanUri(uri, sourceId) {
-  let u;
-  try {
-    u = new URL(uri);
-  } catch (_) {
-    return null;
-  }
-  const password = safeDecodeURIComponent(u.username);
+  const u = tryParseUrl(uri);
+  if (!u) return null;
+  const password = safeDecodeURIComponent(u.username + (u.password ? `:${u.password}` : ''));
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const port = parseInt(u.port || '443', 10);
-  if (!password || !host || !port) return null;
+  if (!password || !host || !port || port < 1 || port > 65535) return null;
 
   const q = u.searchParams;
   const transport = (q.get('type') || 'tcp').toLowerCase();
@@ -433,15 +601,17 @@ function parseTrojanUri(uri, sourceId) {
       network: transport,
       headerType: q.get('headerType') || 'none',
       host: q.get('host') || '',
-      path: safeDecodeURIComponent(q.get('path') || ''),
-      serviceName: safeDecodeURIComponent(q.get('serviceName') || ''),
+      path: q.get('path') || '',
+      serviceName: q.get('serviceName') || '',
+      mode: q.get('mode') || '',
       security,
       sni: q.get('sni') || q.get('peer') || q.get('host') || host,
       alpn: (q.get('alpn') || '').split(',').map((s) => s.trim()).filter(Boolean),
       fingerprint: q.get('fp') || '',
       pbk: q.get('pbk') || '',
       sid: q.get('sid') || '',
-      allowInsecure: q.get('allowInsecure') === '1' || q.get('insecure') === '1',
+      spx: q.get('spx') || '',
+      allowInsecure: parseBool(q.get('allowInsecure')) || parseBool(q.get('insecure')),
     },
     pingMs: null,
     verified: false,
@@ -456,9 +626,13 @@ function parseShadowsocksUri(uri, sourceId) {
     const name = hashIdx >= 0 ? safeDecodeURIComponent(withoutScheme.slice(hashIdx + 1)).trim() : '';
     let mainPart = hashIdx >= 0 ? withoutScheme.slice(0, hashIdx) : withoutScheme;
 
-    // Strip query params if present (plugin etc.)
+    let plugin = '';
     const qIdx = mainPart.indexOf('?');
-    if (qIdx >= 0) mainPart = mainPart.slice(0, qIdx);
+    if (qIdx >= 0) {
+      const qs = new URLSearchParams(mainPart.slice(qIdx + 1));
+      plugin = qs.get('plugin') || '';
+      mainPart = mainPart.slice(0, qIdx);
+    }
 
     let method = '';
     let password = '';
@@ -468,37 +642,37 @@ function parseShadowsocksUri(uri, sourceId) {
     if (mainPart.includes('@')) {
       const atIdx = mainPart.lastIndexOf('@');
       const userInfoRaw = mainPart.slice(0, atIdx);
-      const hostPort = mainPart.slice(atIdx + 1);
+      const hostPort = mainPart.slice(atIdx + 1).replace(/\/+$/, '');
 
+      // Decode percent-encoding first (fixes %3D/%2B/%2F in base64 userinfo)
       let userInfo = safeDecodeURIComponent(userInfoRaw);
       if (!userInfo.includes(':')) {
-        userInfo = decodeBase64Flexible(userInfoRaw);
+        userInfo = decodeBase64Flexible(userInfo);
       }
       const colonIdx = userInfo.indexOf(':');
       if (colonIdx < 0) return null;
-      method = userInfo.slice(0, colonIdx);
+      method = userInfo.slice(0, colonIdx).trim();
       password = userInfo.slice(colonIdx + 1);
 
       const hp = splitHostPort(hostPort);
       host = hp.host;
       port = hp.port;
     } else {
-      // Legacy full-base64: method:password@host:port
-      const decoded = decodeBase64Flexible(mainPart);
+      const decoded = decodeBase64Flexible(safeDecodeURIComponent(mainPart));
       const atIdx = decoded.lastIndexOf('@');
       if (atIdx < 0) return null;
       const userInfo = decoded.slice(0, atIdx);
-      const hostPort = decoded.slice(atIdx + 1);
+      const hostPort = decoded.slice(atIdx + 1).replace(/\/+$/, '');
       const colonIdx = userInfo.indexOf(':');
       if (colonIdx < 0) return null;
-      method = userInfo.slice(0, colonIdx);
+      method = userInfo.slice(0, colonIdx).trim();
       password = userInfo.slice(colonIdx + 1);
       const hp = splitHostPort(hostPort);
       host = hp.host;
       port = hp.port;
     }
 
-    if (!method || !host || !port) return null;
+    if (!method || !host || !port || port < 1 || port > 65535) return null;
     const finalName = name || `${host}:${port}`;
     const country = detectCountry(finalName, host);
 
@@ -517,6 +691,7 @@ function parseShadowsocksUri(uri, sourceId) {
       parsed: {
         method,
         password,
+        plugin,
       },
       pingMs: null,
       verified: false,
@@ -528,19 +703,28 @@ function parseShadowsocksUri(uri, sourceId) {
 }
 
 function parseHysteria2Uri(uri, sourceId) {
-  let u;
-  try {
-    const normalized = uri.replace(/^hy2:\/\//i, 'hysteria2://');
-    u = new URL(normalized);
-  } catch (_) {
-    return null;
+  let normalized = uri.replace(/^hy2:\/\//i, 'hysteria2://');
+  let portHopping = '';
+
+  // Support port-hopping ranges like host:20000-50000 before URL parsing
+  const hopMatch = normalized.match(/^(hysteria2:\/\/(?:[^@/?#]+@)?(?:\[[^\]]+\]|[^:/?#]+)):(\d+-\d+(?:,\d+(?:-\d+)?)*)([/?#]|$)/i);
+  if (hopMatch) {
+    portHopping = hopMatch[2];
+    const firstPort = portHopping.split(/[-,]/)[0];
+    normalized = `${hopMatch[1]}:${firstPort}${hopMatch[3]}${normalized.slice(hopMatch[0].length)}`;
   }
+
+  const u = tryParseUrl(normalized);
+  if (!u) return null;
   const auth = safeDecodeURIComponent(u.username + (u.password ? `:${u.password}` : ''));
   const host = u.hostname.replace(/^\[|\]$/g, '');
   const port = parseInt(u.port || '443', 10);
-  if (!host || !port) return null;
+  if (!host || !port || port < 1 || port > 65535) return null;
 
   const q = u.searchParams;
+  if (!portHopping && q.get('mport')) {
+    portHopping = q.get('mport').trim();
+  }
   const name = safeDecodeURIComponent(u.hash.replace(/^#/, '')).trim() || `${host}:${port}`;
   const country = detectCountry(name, host);
 
@@ -561,8 +745,9 @@ function parseHysteria2Uri(uri, sourceId) {
       sni: q.get('sni') || host,
       obfs: q.get('obfs') || '',
       obfsPassword: q.get('obfs-password') || '',
-      allowInsecure: q.get('insecure') === '1' || q.get('allowInsecure') === '1',
+      allowInsecure: parseBool(q.get('insecure')) || parseBool(q.get('allowInsecure')),
       pinSHA256: q.get('pinSHA256') || '',
+      portHopping,
     },
     pingMs: null,
     verified: false,
@@ -599,8 +784,40 @@ function parseSingleUri(line, sourceId) {
 }
 
 // ============================================================================
-// BASIC CLASH YAML PARSER (handles flow-style `{ ... }` and block-style proxies)
+// CLASH YAML PARSER (FLOW `{ ... }` + ARBITRARY-DEPTH BLOCK INDENTATION STACK)
 // ============================================================================
+function parseInlineYamlArray(str) {
+  const inner = str.trim().replace(/^\[/, '').replace(/\]$/, '');
+  const items = [];
+  let cur = '';
+  let quote = null;
+  let depth = 0;
+
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i];
+    if (quote) {
+      if (ch === quote && inner[i - 1] !== '\\') quote = null;
+      cur += ch;
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      cur += ch;
+      continue;
+    }
+    if (ch === '{' || ch === '[') depth++;
+    if (ch === '}' || ch === ']') depth = Math.max(0, depth - 1);
+    if (depth === 0 && ch === ',') {
+      if (cur.trim()) items.push(cleanYamlValue(cur));
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  if (cur.trim()) items.push(cleanYamlValue(cur));
+  return items;
+}
+
 function parseInlineYamlObject(str) {
   const inner = str.trim().replace(/^\{/, '').replace(/\}$/, '');
   const obj = {};
@@ -612,15 +829,8 @@ function parseInlineYamlObject(str) {
 
   const commit = () => {
     const k = key.trim().replace(/^["']|["']$/g, '');
-    let v = val.trim();
     if (k) {
-      if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-        v = v.slice(1, -1);
-      } else if (v === 'true') v = true;
-      else if (v === 'false') v = false;
-      else if (/^\d+$/.test(v)) v = parseInt(v, 10);
-      else if (v.startsWith('{') && v.endsWith('}')) v = parseInlineYamlObject(v);
-      obj[k] = v;
+      obj[k] = cleanYamlValue(val);
     }
     key = '';
     val = '';
@@ -659,13 +869,39 @@ function parseInlineYamlObject(str) {
   return obj;
 }
 
+function cleanYamlValue(raw) {
+  let v = String(raw || '').trim();
+  if (!v) return '';
+  if (v.startsWith('{') && v.endsWith('}')) return parseInlineYamlObject(v);
+  if (v.startsWith('[') && v.endsWith(']')) return parseInlineYamlArray(v);
+  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
+    return v.slice(1, -1);
+  }
+  // Strip inline YAML comments outside quotes
+  const hashIdx = v.search(/\s+#/);
+  if (hashIdx >= 0) v = v.slice(0, hashIdx).trim();
+  if (v === 'true') return true;
+  if (v === 'false') return false;
+  if (/^\d+$/.test(v)) return parseInt(v, 10);
+  return v;
+}
+
 function parseClashYaml(text, sourceId) {
   if (!/(?:^|\n)proxies\s*:/m.test(text)) return [];
   const lines = text.split(/\r?\n/);
   const rawObjects = [];
   let inProxies = false;
+  let itemIndent = -1;
   let current = null;
-  let subKey = null;
+  let stack = []; // [{ indent, obj, lastKey }]
+
+  const flushCurrent = () => {
+    if (current) {
+      rawObjects.push(current);
+      current = null;
+      stack = [];
+    }
+  };
 
   for (const line of lines) {
     const trimmed = line.trim();
@@ -673,54 +909,98 @@ function parseClashYaml(text, sourceId) {
 
     if (/^proxies\s*:/i.test(line)) {
       inProxies = true;
+      itemIndent = -1;
       continue;
     }
-    if (inProxies && /^\S/.test(line) && !line.startsWith('-')) {
-      break; // Next top-level section
+
+    const indent = line.search(/\S/);
+    if (inProxies && indent === 0 && !trimmed.startsWith('-')) {
+      break; // Next top-level YAML key
     }
     if (!inProxies) continue;
 
+    // Flow-style proxy item: `  - { name: ..., type: ... }`
     if (/^\s*-\s*\{.*\}\s*$/.test(line)) {
-      if (current) {
-        rawObjects.push(current);
-        current = null;
-      }
+      flushCurrent();
       const braceStart = line.indexOf('{');
       rawObjects.push(parseInlineYamlObject(line.slice(braceStart)));
       continue;
     }
 
-    if (/^\s*-\s+\S+/.test(line)) {
-      if (current) rawObjects.push(current);
-      current = {};
-      subKey = null;
-      const rest = line.replace(/^\s*-\s+/, '');
-      const kv = rest.match(/^([^:]+):\s*(.*)$/);
-      if (kv) {
-        current[kv[1].trim()] = cleanYamlScalar(kv[2]);
+    // Sequence item `- ...`
+    if (/^-\s+/.test(trimmed)) {
+      // Determine whether this is a new proxy item or a nested list item (e.g. alpn:\n  - h2)
+      const isNewProxy = itemIndent === -1 || indent <= itemIndent;
+      if (isNewProxy) {
+        flushCurrent();
+        itemIndent = indent;
+        current = {};
+        const keyIndent = indent + 2;
+        stack = [{ indent: keyIndent, obj: current, lastKey: null }];
+
+        const rest = trimmed.replace(/^-\s+/, '');
+        const kv = rest.match(/^([^:]+):\s*(.*)$/);
+        if (kv) {
+          const k = kv[1].trim().replace(/^["']|["']$/g, '');
+          const vRaw = kv[2].trim();
+          if (!vRaw) {
+            current[k] = {};
+            stack[0].lastKey = k;
+          } else {
+            current[k] = cleanYamlValue(vRaw);
+            stack[0].lastKey = k;
+          }
+        }
+        continue;
+      }
+
+      // Nested list element (e.g. alpn / host)
+      if (current && stack.length > 0) {
+        while (stack.length > 1 && indent < stack[stack.length - 1].indent) {
+          stack.pop();
+        }
+        const top = stack[stack.length - 1];
+        if (top && top.lastKey) {
+          const parentVal = top.obj[top.lastKey];
+          if (!Array.isArray(parentVal)) {
+            top.obj[top.lastKey] = [];
+          }
+          top.obj[top.lastKey].push(cleanYamlValue(trimmed.replace(/^-\s+/, '')));
+        }
       }
       continue;
     }
 
-    if (current) {
-      const indent = line.search(/\S/);
+    // Key-value pair inside current proxy object
+    if (current && stack.length > 0) {
       const kv = trimmed.match(/^([^:]+):\s*(.*)$/);
-      if (kv) {
-        const k = kv[1].trim();
-        const vRaw = kv[2].trim();
-        if (indent >= 6 && subKey && typeof current[subKey] === 'object') {
-          current[subKey][k] = cleanYamlScalar(vRaw);
-        } else if (!vRaw) {
-          current[k] = {};
-          subKey = k;
-        } else {
-          current[k] = vRaw.startsWith('{') && vRaw.endsWith('}') ? parseInlineYamlObject(vRaw) : cleanYamlScalar(vRaw);
-          subKey = null;
-        }
+      if (!kv) continue;
+      const k = kv[1].trim().replace(/^["']|["']$/g, '');
+      const vRaw = kv[2].trim();
+
+      // Pop stack back to parent level for this indentation
+      while (stack.length > 1 && indent < stack[stack.length - 1].indent) {
+        stack.pop();
+      }
+
+      let target = stack[stack.length - 1];
+      // If more indented than current frame and parent had a nested map key, descend into it
+      if (indent > target.indent && target.lastKey && target.obj[target.lastKey] && typeof target.obj[target.lastKey] === 'object' && !Array.isArray(target.obj[target.lastKey])) {
+        const nextFrame = { indent, obj: target.obj[target.lastKey], lastKey: null };
+        stack.push(nextFrame);
+        target = nextFrame;
+      }
+
+      if (!vRaw) {
+        target.obj[k] = {};
+        target.lastKey = k;
+      } else {
+        target.obj[k] = cleanYamlValue(vRaw);
+        target.lastKey = k;
       }
     }
   }
-  if (current) rawObjects.push(current);
+  flushCurrent();
 
   const nodes = [];
   for (const p of rawObjects) {
@@ -730,15 +1010,16 @@ function parseClashYaml(text, sourceId) {
   return nodes;
 }
 
-function cleanYamlScalar(raw) {
-  let v = String(raw || '').trim();
-  if ((v.startsWith('"') && v.endsWith('"')) || (v.startsWith("'") && v.endsWith("'"))) {
-    return v.slice(1, -1);
+function stableHash(obj) {
+  return crypto.createHash('sha256').update(JSON.stringify(obj)).digest('hex').slice(0, 16);
+}
+
+function normalizeAlpn(val) {
+  if (Array.isArray(val)) return val.map((s) => String(s).trim()).filter(Boolean);
+  if (typeof val === 'string' && val.trim()) {
+    return val.split(',').map((s) => s.trim()).filter(Boolean);
   }
-  if (v === 'true') return true;
-  if (v === 'false') return false;
-  if (/^\d+$/.test(v)) return parseInt(v, 10);
-  return v;
+  return [];
 }
 
 function clashProxyToConfig(p, sourceId) {
@@ -746,15 +1027,47 @@ function clashProxyToConfig(p, sourceId) {
   const type = String(p.type).toLowerCase();
   const host = String(p.server).trim();
   const port = parseInt(p.port, 10);
+  if (!host || !port || port < 1 || port > 65535) return null;
+
   const name = String(p.name || `${host}:${port}`).trim();
   const country = detectCountry(name, host);
-  const wsOpts = p['ws-opts'] || {};
-  const grpcOpts = p['grpc-opts'] || {};
-  const realityOpts = p['reality-opts'] || {};
+  const wsOpts = (p['ws-opts'] && typeof p['ws-opts'] === 'object') ? p['ws-opts'] : {};
+  const grpcOpts = (p['grpc-opts'] && typeof p['grpc-opts'] === 'object') ? p['grpc-opts'] : {};
+  const realityOpts = (p['reality-opts'] && typeof p['reality-opts'] === 'object') ? p['reality-opts'] : {};
+  const h2Opts = (p['h2-opts'] && typeof p['h2-opts'] === 'object') ? p['h2-opts'] : {};
+  const httpOpts = (p['http-opts'] && typeof p['http-opts'] === 'object') ? p['http-opts'] : {};
+
+  const wsHost = (wsOpts.headers && (wsOpts.headers.Host || wsOpts.headers.host)) || '';
+  const h2Host = Array.isArray(h2Opts.host) ? h2Opts.host[0] : (h2Opts.host || '');
+  const httpHost = (httpOpts.headers && (httpOpts.headers.Host || httpOpts.headers.host)) || '';
+  const resolvedHostHeader = String(
+    wsHost || h2Host || (Array.isArray(httpHost) ? httpHost[0] : httpHost) || p.servername || p.sni || ''
+  );
+  const resolvedPath = String(
+    wsOpts.path || h2Opts.path || (Array.isArray(httpOpts.path) ? httpOpts.path[0] : httpOpts.path) || ''
+  );
+  const alpn = normalizeAlpn(p.alpn);
 
   if (type === 'vmess' && p.uuid) {
     const transport = String(p.network || 'tcp').toLowerCase();
-    const tls = p.tls ? 'tls' : 'none';
+    const tls = parseBool(p.tls) ? 'tls' : 'none';
+    const parsed = {
+      uuid: String(p.uuid),
+      alterId: parseInt(p.alterId || '0', 10) || 0,
+      cipher: String(p.cipher || 'auto'),
+      network: transport,
+      headerType: 'none',
+      host: resolvedHostHeader,
+      path: resolvedPath,
+      serviceName: String(grpcOpts['grpc-service-name'] || ''),
+      mode: '',
+      tls,
+      sni: String(p.servername || p.sni || ''),
+      alpn,
+      fingerprint: String(p['client-fingerprint'] || ''),
+      allowInsecure: parseBool(p['skip-cert-verify']),
+    };
+    const fp = stableHash({ type, host, port, parsed });
     return {
       id: makeId('cfg'),
       sourceId,
@@ -766,21 +1079,8 @@ function clashProxyToConfig(p, sourceId) {
       tls,
       countryCode: country.countryCode,
       countryName: country.countryName,
-      raw: `clash-vmess://${p.uuid}@${host}:${port}#${encodeURIComponent(name)}`,
-      parsed: {
-        uuid: String(p.uuid),
-        alterId: parseInt(p.alterId || '0', 10) || 0,
-        security: String(p.cipher || 'auto'),
-        network: transport,
-        headerType: 'none',
-        host: String((wsOpts.headers && wsOpts.headers.Host) || p.servername || ''),
-        path: String(wsOpts.path || ''),
-        tls,
-        sni: String(p.servername || p.sni || ''),
-        alpn: [],
-        fingerprint: String(p['client-fingerprint'] || ''),
-        allowInsecure: Boolean(p['skip-cert-verify']),
-      },
+      raw: `clash-vmess://${fp}@${host}:${port}#${encodeURIComponent(name)}`,
+      parsed,
       pingMs: null,
       verified: false,
       lastTestedAt: null,
@@ -790,7 +1090,27 @@ function clashProxyToConfig(p, sourceId) {
   if (type === 'vless' && p.uuid) {
     const transport = String(p.network || 'tcp').toLowerCase();
     const hasReality = Boolean(realityOpts['public-key']);
-    const security = hasReality ? 'reality' : p.tls ? 'tls' : 'none';
+    const security = hasReality ? 'reality' : parseBool(p.tls) ? 'tls' : 'none';
+    const parsed = {
+      uuid: String(p.uuid),
+      encryption: 'none',
+      flow: String(p.flow || ''),
+      network: transport,
+      headerType: 'none',
+      host: resolvedHostHeader,
+      path: resolvedPath,
+      serviceName: String(grpcOpts['grpc-service-name'] || ''),
+      mode: '',
+      security,
+      sni: String(p.servername || p.sni || ''),
+      alpn,
+      fingerprint: String(p['client-fingerprint'] || 'chrome'),
+      pbk: String(realityOpts['public-key'] || ''),
+      sid: String(realityOpts['short-id'] || ''),
+      spx: String(realityOpts['spider-x'] || ''),
+      allowInsecure: parseBool(p['skip-cert-verify']),
+    };
+    const fp = stableHash({ type, host, port, parsed });
     return {
       id: makeId('cfg'),
       sourceId,
@@ -802,26 +1122,8 @@ function clashProxyToConfig(p, sourceId) {
       tls: security,
       countryCode: country.countryCode,
       countryName: country.countryName,
-      raw: `clash-vless://${p.uuid}@${host}:${port}#${encodeURIComponent(name)}`,
-      parsed: {
-        uuid: String(p.uuid),
-        encryption: 'none',
-        flow: String(p.flow || ''),
-        network: transport,
-        headerType: 'none',
-        host: String((wsOpts.headers && wsOpts.headers.Host) || p.servername || ''),
-        path: String(wsOpts.path || ''),
-        serviceName: String(grpcOpts['grpc-service-name'] || ''),
-        mode: '',
-        security,
-        sni: String(p.servername || p.sni || ''),
-        alpn: [],
-        fingerprint: String(p['client-fingerprint'] || 'chrome'),
-        pbk: String(realityOpts['public-key'] || ''),
-        sid: String(realityOpts['short-id'] || ''),
-        spx: '',
-        allowInsecure: Boolean(p['skip-cert-verify']),
-      },
+      raw: `clash-vless://${fp}@${host}:${port}#${encodeURIComponent(name)}`,
+      parsed,
       pingMs: null,
       verified: false,
       lastTestedAt: null,
@@ -830,6 +1132,26 @@ function clashProxyToConfig(p, sourceId) {
 
   if (type === 'trojan' && p.password) {
     const transport = String(p.network || 'tcp').toLowerCase();
+    const hasReality = Boolean(realityOpts['public-key']);
+    const security = hasReality ? 'reality' : 'tls';
+    const parsed = {
+      password: String(p.password),
+      network: transport,
+      headerType: 'none',
+      host: resolvedHostHeader,
+      path: resolvedPath,
+      serviceName: String(grpcOpts['grpc-service-name'] || ''),
+      mode: '',
+      security,
+      sni: String(p.sni || p.servername || host),
+      alpn,
+      fingerprint: String(p['client-fingerprint'] || ''),
+      pbk: String(realityOpts['public-key'] || ''),
+      sid: String(realityOpts['short-id'] || ''),
+      spx: String(realityOpts['spider-x'] || ''),
+      allowInsecure: parseBool(p['skip-cert-verify']),
+    };
+    const fp = stableHash({ type, host, port, parsed });
     return {
       id: makeId('cfg'),
       sourceId,
@@ -838,23 +1160,11 @@ function clashProxyToConfig(p, sourceId) {
       host,
       port,
       transport,
-      tls: 'tls',
+      tls: security,
       countryCode: country.countryCode,
       countryName: country.countryName,
-      raw: `clash-trojan://${encodeURIComponent(p.password)}@${host}:${port}#${encodeURIComponent(name)}`,
-      parsed: {
-        password: String(p.password),
-        network: transport,
-        headerType: 'none',
-        host: String((wsOpts.headers && wsOpts.headers.Host) || p.sni || ''),
-        path: String(wsOpts.path || ''),
-        serviceName: String(grpcOpts['grpc-service-name'] || ''),
-        security: 'tls',
-        sni: String(p.sni || p.servername || host),
-        alpn: [],
-        fingerprint: String(p['client-fingerprint'] || ''),
-        allowInsecure: Boolean(p['skip-cert-verify']),
-      },
+      raw: `clash-trojan://${fp}@${host}:${port}#${encodeURIComponent(name)}`,
+      parsed,
       pingMs: null,
       verified: false,
       lastTestedAt: null,
@@ -862,6 +1172,12 @@ function clashProxyToConfig(p, sourceId) {
   }
 
   if (type === 'ss' && p.cipher && p.password) {
+    const parsed = {
+      method: String(p.cipher),
+      password: String(p.password),
+      plugin: String(p.plugin || ''),
+    };
+    const fp = stableHash({ type, host, port, parsed });
     return {
       id: makeId('cfg'),
       sourceId,
@@ -873,11 +1189,8 @@ function clashProxyToConfig(p, sourceId) {
       tls: 'none',
       countryCode: country.countryCode,
       countryName: country.countryName,
-      raw: `clash-ss://${p.cipher}@${host}:${port}#${encodeURIComponent(name)}`,
-      parsed: {
-        method: String(p.cipher),
-        password: String(p.password),
-      },
+      raw: `clash-ss://${fp}@${host}:${port}#${encodeURIComponent(name)}`,
+      parsed,
       pingMs: null,
       verified: false,
       lastTestedAt: null,
@@ -885,6 +1198,16 @@ function clashProxyToConfig(p, sourceId) {
   }
 
   if (type === 'hysteria2' && p.password) {
+    const parsed = {
+      password: String(p.password),
+      sni: String(p.sni || host),
+      obfs: String(p.obfs || ''),
+      obfsPassword: String(p['obfs-password'] || ''),
+      allowInsecure: parseBool(p['skip-cert-verify']),
+      pinSHA256: String(p.fingerprint || ''),
+      portHopping: String(p.ports || ''),
+    };
+    const fp = stableHash({ type, host, port, parsed });
     return {
       id: makeId('cfg'),
       sourceId,
@@ -896,14 +1219,8 @@ function clashProxyToConfig(p, sourceId) {
       tls: 'tls',
       countryCode: country.countryCode,
       countryName: country.countryName,
-      raw: `hy2://${encodeURIComponent(p.password)}@${host}:${port}#${encodeURIComponent(name)}`,
-      parsed: {
-        password: String(p.password),
-        sni: String(p.sni || host),
-        obfs: String(p.obfs || ''),
-        obfsPassword: String(p['obfs-password'] || ''),
-        allowInsecure: Boolean(p['skip-cert-verify']),
-      },
+      raw: `clash-hy2://${fp}@${host}:${port}#${encodeURIComponent(name)}`,
+      parsed,
       pingMs: null,
       verified: false,
       lastTestedAt: null,
@@ -999,7 +1316,10 @@ function parseSubscriptionContent(rawText, sourceId) {
 module.exports = {
   COUNTRIES,
   makeId,
+  parseBool,
   detectCountry,
+  isPrivateIp,
+  isPrivateHost,
   validateSubscriptionUrl,
   inferSourceName,
   fetchSubscription,

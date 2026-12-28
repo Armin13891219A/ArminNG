@@ -7,11 +7,18 @@ const path = require('path');
 const { spawn } = require('child_process');
 const xrayCore = require('./xray');
 
+const APP_VERSION = xrayCore.APP_VERSION || '1.0.1';
+
 // ============================================================================
 // REAL TCP CONNECT PING
 // ============================================================================
-function tcpConnectOnce(host, port, timeoutMs = 4500) {
+function tcpConnectOnce(host, port, timeoutMs = 4500, signal = null) {
   return new Promise((resolve) => {
+    if (signal && signal.aborted) {
+      resolve({ ok: false, latencyMs: null, error: 'Cancelled' });
+      return;
+    }
+
     const started = process.hrtime.bigint();
     let settled = false;
     const socket = new net.Socket();
@@ -19,6 +26,7 @@ function tcpConnectOnce(host, port, timeoutMs = 4500) {
     const finish = (ok, error = null) => {
       if (settled) return;
       settled = true;
+      if (signal) signal.removeEventListener('abort', onAbort);
       const elapsedMs = Math.max(1, Math.round(Number(process.hrtime.bigint() - started) / 1e6));
       try {
         socket.destroy();
@@ -26,34 +34,48 @@ function tcpConnectOnce(host, port, timeoutMs = 4500) {
       resolve(ok ? { ok: true, latencyMs: elapsedMs } : { ok: false, latencyMs: null, error });
     };
 
+    const onAbort = () => finish(false, 'Cancelled');
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
     socket.setTimeout(timeoutMs);
     socket.once('connect', () => finish(true));
     socket.once('timeout', () => finish(false, 'TCP connect timeout'));
     socket.once('error', (err) => finish(false, err.message || 'TCP error'));
 
     try {
-      socket.connect(port, host);
+      socket.connect(Number(port), host);
     } catch (err) {
       finish(false, err.message);
     }
   });
 }
 
-async function testTcpConfig(config, { mode = 'warm', timeoutMs = 4500 } = {}) {
+async function testTcpConfig(config, { mode = 'warm', timeoutMs = 4500, signal = null } = {}) {
   if (mode === 'warm') {
-    const first = await tcpConnectOnce(config.host, config.port, timeoutMs);
-    if (!first.ok) return first;
-    const second = await tcpConnectOnce(config.host, config.port, timeoutMs);
+    const first = await tcpConnectOnce(config.host, config.port, timeoutMs, signal);
+    if (!first.ok || (signal && signal.aborted)) return first;
+    const second = await tcpConnectOnce(config.host, config.port, timeoutMs, signal);
     return second.ok ? second : first;
   }
-  return tcpConnectOnce(config.host, config.port, timeoutMs);
+  return tcpConnectOnce(config.host, config.port, timeoutMs, signal);
 }
 
 // ============================================================================
 // PURE-NODE SOCKS5 -> TLS -> HTTPS GET PROBE (REAL IN-TUNNEL VERIFICATION)
 // ============================================================================
-function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'https://www.gstatic.com/generate_204', timeoutMs = 6000 }) {
+function probeThroughSocks5({
+  socksHost = '127.0.0.1',
+  socksPort,
+  testUrl = 'https://www.gstatic.com/generate_204',
+  timeoutMs = 6000,
+  signal = null,
+}) {
   return new Promise((resolve) => {
+    if (signal && signal.aborted) {
+      resolve({ ok: false, latencyMs: null, error: 'Cancelled' });
+      return;
+    }
+
     let parsedUrl;
     try {
       parsedUrl = new URL(testUrl);
@@ -62,7 +84,7 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
       return;
     }
 
-    const targetHost = parsedUrl.hostname;
+    const targetHost = parsedUrl.hostname.replace(/^\[|\]$/g, '');
     const targetPort = parseInt(parsedUrl.port || (parsedUrl.protocol === 'https:' ? '443' : '80'), 10);
     const reqPath = `${parsedUrl.pathname || '/'}${parsedUrl.search || ''}`;
 
@@ -76,6 +98,7 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
+      if (signal) signal.removeEventListener('abort', onAbort);
       try {
         if (tlsSocket) tlsSocket.destroy();
       } catch (_) {}
@@ -84,6 +107,9 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
       } catch (_) {}
       resolve(result);
     };
+
+    const onAbort = () => done({ ok: false, latencyMs: null, error: 'Cancelled' });
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
     timer = setTimeout(() => {
       done({ ok: false, latencyMs: null, error: `Tunnel probe timed out after ${timeoutMs}ms` });
@@ -110,7 +136,6 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
           return;
         }
 
-        // Send CONNECT command with domain name (ATYP = 0x03)
         const hostBuf = Buffer.from(targetHost, 'utf8');
         const reqBuf = Buffer.alloc(4 + 1 + hostBuf.length + 2);
         reqBuf[0] = 0x05; // VER
@@ -148,14 +173,16 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
           return;
         }
 
-        // SOCKS5 tunnel is open! Hand off socket to TLS (or plain HTTP)
+        const leftover = acc.slice(needed);
         rawSocket.removeListener('data', onRawData);
+        if (leftover.length > 0) rawSocket.unshift(leftover);
         stage = 'http';
 
+        const hostHeader = targetHost.includes(':') ? `[${targetHost}]` : targetHost;
         const httpRequest =
           `GET ${reqPath} HTTP/1.1\r\n` +
-          `Host: ${targetHost}\r\n` +
-          `User-Agent: ArminNg/1.2.6\r\n` +
+          `Host: ${hostHeader}\r\n` +
+          `User-Agent: ArminNg/${APP_VERSION}\r\n` +
           `Connection: close\r\n\r\n`;
 
         const handleHttpStream = (stream) => {
@@ -186,11 +213,15 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
         };
 
         if (parsedUrl.protocol === 'https:') {
-          tlsSocket = tls.connect({
+          const tlsOpts = {
             socket: rawSocket,
-            servername: targetHost,
             rejectUnauthorized: true,
-          });
+          };
+          // RFC 6066: never send IP literal as TLS SNI servername
+          if (!net.isIP(targetHost)) {
+            tlsOpts.servername = targetHost;
+          }
+          tlsSocket = tls.connect(tlsOpts);
           tlsSocket.once('secureConnect', () => {
             tlsSocket.write(httpRequest);
           });
@@ -204,14 +235,13 @@ function probeThroughSocks5({ socksHost = '127.0.0.1', socksPort, testUrl = 'htt
 
     rawSocket.on('data', onRawData);
     rawSocket.once('connect', () => {
-      // SOCKS5 greeting: version 5, 1 auth method, 0x00 (no auth)
       rawSocket.write(Buffer.from([0x05, 0x01, 0x00]));
     });
   });
 }
 
 // ============================================================================
-// EPHEMERAL MULTI-OUTBOUND XRAY BATCH SCANNER (REAL HTTPS-THROUGH-PROXY TESTS)
+// EPHEMERAL MULTI-OUTBOUND XRAY BATCH SCANNER (ISOLATED + RACE-SAFE)
 // ============================================================================
 function allocateFreePorts(count) {
   return new Promise((resolve, reject) => {
@@ -230,8 +260,7 @@ function allocateFreePorts(count) {
     const next = () => {
       if (ports.length >= count) {
         cleanup();
-        // Wait a tick for OS sockets to release
-        setTimeout(() => resolve(ports), 30);
+        setTimeout(() => resolve(ports), 35);
         return;
       }
       const srv = net.createServer();
@@ -254,10 +283,14 @@ function allocateFreePorts(count) {
   });
 }
 
-function waitForPortOpen(port, timeoutMs = 3500) {
+function waitForPortOpen(port, timeoutMs = 3500, signal = null, isProcessDead = () => false) {
   return new Promise((resolve) => {
     const deadline = Date.now() + timeoutMs;
     const attempt = () => {
+      if ((signal && signal.aborted) || isProcessDead()) {
+        resolve(false);
+        return;
+      }
       const sock = net.connect({ host: '127.0.0.1', port });
       sock.once('connect', () => {
         sock.destroy();
@@ -265,7 +298,7 @@ function waitForPortOpen(port, timeoutMs = 3500) {
       });
       sock.once('error', () => {
         sock.destroy();
-        if (Date.now() < deadline) {
+        if (Date.now() < deadline && !(signal && signal.aborted) && !isProcessDead()) {
           setTimeout(attempt, 80);
         } else {
           resolve(false);
@@ -276,11 +309,63 @@ function waitForPortOpen(port, timeoutMs = 3500) {
   });
 }
 
+function terminateChildAndWait(proc) {
+  return new Promise((resolve) => {
+    if (!proc || proc.exitCode !== null) {
+      resolve();
+      return;
+    }
+    let settled = false;
+    const done = () => {
+      if (!settled) {
+        settled = true;
+        resolve();
+      }
+    };
+    proc.once('exit', done);
+    try {
+      proc.kill();
+    } catch (_) {
+      done();
+    }
+    setTimeout(() => {
+      try {
+        if (proc.exitCode === null) proc.kill('SIGKILL');
+      } catch (_) {}
+      done();
+    }, 1200);
+  });
+}
+
+async function unlinkWithRetry(filePath, retries = 4) {
+  for (let i = 0; i < retries; i++) {
+    try {
+      if (fs.existsSync(filePath)) fs.unlinkSync(filePath);
+      return;
+    } catch (_) {
+      await new Promise((r) => setTimeout(r, 80 * (i + 1)));
+    }
+  }
+}
+
+function cleanupStaleScanFiles(tempDir) {
+  try {
+    if (!tempDir || !fs.existsSync(tempDir)) return;
+    for (const f of fs.readdirSync(tempDir)) {
+      if (/^scan_.*\.json$/i.test(f)) {
+        try {
+          fs.unlinkSync(path.join(tempDir, f));
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
 async function scanHttpsBatch(batch, options) {
   const { xrayBinPath, tempDir, mode, timeoutMs, testUrl, signal, onResult } = options;
   fs.mkdirSync(tempDir, { recursive: true });
 
-  // Filter out configs that cannot build a valid Xray outbound
+  // Pre-validate every config so obviously malformed configs never enter the shared Xray batch
   const runnable = [];
   for (const cfg of batch) {
     try {
@@ -292,7 +377,28 @@ async function scanHttpsBatch(batch, options) {
   }
   if (runnable.length === 0) return;
 
-  const ports = await allocateFreePorts(runnable.length);
+  await runVerifiedBatch(runnable, { xrayBinPath, tempDir, mode, timeoutMs, testUrl, signal, onResult });
+}
+
+async function runVerifiedBatch(runnable, options) {
+  const { xrayBinPath, tempDir, mode, timeoutMs, testUrl, signal, onResult } = options;
+  if (signal && signal.aborted) {
+    for (const item of runnable) {
+      onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: 'Cancelled' });
+    }
+    return;
+  }
+
+  let ports;
+  try {
+    ports = await allocateFreePorts(runnable.length);
+  } catch (err) {
+    for (const item of runnable) {
+      onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: `Port allocation failed: ${err.message}` });
+    }
+    return;
+  }
+
   const inbounds = [];
   const outbounds = [];
   const rules = [];
@@ -301,7 +407,7 @@ async function scanHttpsBatch(batch, options) {
     const inTag = `in_${idx}`;
     const outTag = `out_${idx}`;
     item.port = ports[idx];
-    item.outbound.tag = outTag;
+    const outCopy = { ...item.outbound, tag: outTag };
 
     inbounds.push({
       tag: inTag,
@@ -310,7 +416,7 @@ async function scanHttpsBatch(batch, options) {
       protocol: 'socks',
       settings: { udp: false },
     });
-    outbounds.push(item.outbound);
+    outbounds.push(outCopy);
     rules.push({
       type: 'field',
       inboundTag: [inTag],
@@ -328,34 +434,72 @@ async function scanHttpsBatch(batch, options) {
   const cfgFile = path.join(tempDir, `scan_${Date.now()}_${Math.random().toString(16).slice(2)}.json`);
   fs.writeFileSync(cfgFile, JSON.stringify(configObj), 'utf8');
 
-  const proc = spawn(xrayBinPath, ['run', '-c', cfgFile], {
-    windowsHide: true,
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-
+  let proc;
+  let spawnErr = null;
+  let procExited = false;
   let stderrBuf = '';
-  proc.stderr.on('data', (d) => {
-    if (stderrBuf.length < 2048) stderrBuf += d.toString('utf8');
-  });
-
-  const killProc = () => {
-    try {
-      if (!proc.killed) proc.kill();
-    } catch (_) {}
-  };
-
-  const onAbort = () => killProc();
-  if (signal) signal.addEventListener('abort', onAbort, { once: true });
 
   try {
-    const ready = await waitForPortOpen(ports[0], 4000);
-    if (!ready || (signal && signal.aborted)) {
-      const errMsg = signal && signal.aborted
-        ? 'Scan cancelled'
-        : `Scanner Xray startup failed${stderrBuf ? ': ' + stderrBuf.trim().slice(0, 140) : ''}`;
+    proc = spawn(xrayBinPath, ['run', '-c', cfgFile], {
+      windowsHide: true,
+      stdio: ['ignore', 'pipe', 'pipe'],
+    });
+  } catch (err) {
+    await unlinkWithRetry(cfgFile);
+    for (const item of runnable) {
+      onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: `Failed to spawn Xray: ${err.message}` });
+    }
+    return;
+  }
+
+  proc.on('error', (err) => {
+    spawnErr = err;
+    procExited = true;
+  });
+  proc.on('exit', () => {
+    procExited = true;
+  });
+
+  const collectErr = (d) => {
+    if (stderrBuf.length < 2048) stderrBuf += d.toString('utf8');
+  };
+  proc.stderr.on('data', collectErr);
+  proc.stdout.on('data', collectErr);
+
+  const onAbort = () => {
+    try {
+      if (proc && proc.exitCode === null) proc.kill();
+    } catch (_) {}
+  };
+  if (signal) signal.addEventListener('abort', onAbort, { once: true });
+
+  let batchStartupFailed = false;
+  let startupErrMsg = '';
+
+  try {
+    // Wait for all batch ports to open (prevents ECONNREFUSED on high-concurrency batches)
+    const readiness = await Promise.all(
+      ports.map((p) => waitForPortOpen(p, 4200, signal, () => procExited || Boolean(spawnErr)))
+    );
+    const allReady = readiness.every(Boolean);
+
+    if (signal && signal.aborted) {
       for (const item of runnable) {
-        onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: errMsg });
+        onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: 'Cancelled' });
       }
+      return;
+    }
+
+    if (spawnErr) {
+      for (const item of runnable) {
+        onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: `Xray spawn error: ${spawnErr.message}` });
+      }
+      return;
+    }
+
+    if (!allReady) {
+      batchStartupFailed = true;
+      startupErrMsg = `Scanner Xray startup failed${stderrBuf ? ': ' + stderrBuf.trim().slice(0, 140) : ''}`;
       return;
     }
 
@@ -370,6 +514,7 @@ async function scanHttpsBatch(batch, options) {
           socksPort: item.port,
           testUrl,
           timeoutMs,
+          signal,
         });
         if (!first.ok) {
           onResult({ configId: item.cfg.id, ok: false, latencyMs: null, error: first.error });
@@ -381,6 +526,7 @@ async function scanHttpsBatch(batch, options) {
             socksPort: item.port,
             testUrl,
             timeoutMs,
+            signal,
           });
           const best = second.ok ? second : first;
           onResult({ configId: item.cfg.id, ok: true, latencyMs: best.latencyMs });
@@ -391,10 +537,20 @@ async function scanHttpsBatch(batch, options) {
     );
   } finally {
     if (signal) signal.removeEventListener('abort', onAbort);
-    killProc();
-    try {
-      fs.unlinkSync(cfgFile);
-    } catch (_) {}
+    await terminateChildAndWait(proc);
+    await unlinkWithRetry(cfgFile);
+  }
+
+  // If the shared batch failed to start (e.g. one config rejected by Xray or transient port collision),
+  // bisect the batch so bad configs are isolated without failing valid configs.
+  if (batchStartupFailed) {
+    if (runnable.length <= 1) {
+      onResult({ configId: runnable[0].cfg.id, ok: false, latencyMs: null, error: startupErrMsg });
+      return;
+    }
+    const mid = Math.ceil(runnable.length / 2);
+    await runVerifiedBatch(runnable.slice(0, mid), options);
+    await runVerifiedBatch(runnable.slice(mid), options);
   }
 }
 
@@ -417,7 +573,6 @@ async function scanConfigs(configs, options) {
   const safeConcurrency = Math.max(1, Math.min(32, parseInt(concurrency, 10) || 8));
 
   if (method === 'https' && xrayBinPath) {
-    // Run batches of `safeConcurrency` simultaneously inside one temporary Xray instance per batch
     for (let i = 0; i < configs.length; i += safeConcurrency) {
       if (signal && signal.aborted) break;
       const batch = configs.slice(i, i + safeConcurrency);
@@ -440,7 +595,7 @@ async function scanConfigs(configs, options) {
     while (idx < configs.length) {
       if (signal && signal.aborted) return;
       const cfg = configs[idx++];
-      const res = await testTcpConfig(cfg, { mode, timeoutMs });
+      const res = await testTcpConfig(cfg, { mode, timeoutMs, signal });
       onResult({ configId: cfg.id, ok: res.ok, latencyMs: res.latencyMs, error: res.error || null });
     }
   };
@@ -453,4 +608,5 @@ module.exports = {
   tcpConnectOnce,
   probeThroughSocks5,
   scanConfigs,
+  cleanupStaleScanFiles,
 };
