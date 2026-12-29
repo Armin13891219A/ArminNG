@@ -3512,10 +3512,11 @@ html[dir=rtl] .gauge-pct b{letter-spacing:-1.6px!important}
 .accent-swatch.selected .accent-ring-path{opacity:1}
 .accent-fill-path{transform:none;transition:transform .2s ease}
 .accent-swatch.selected .accent-fill-path{transform:scale(.9444)}
-.accent-check{position:absolute;inset:0;width:44px;height:44px;display:none;place-items:center;opacity:1;transform:none}
-.accent-swatch.selected .accent-check{display:grid}
-.accent-m3-clover{position:absolute;inset:0;width:44px;height:44px;display:grid;place-items:center}
-.accent-swatch.selected .accent-m3-clover{display:none}
+.accent-check{position:absolute;inset:0;width:44px;height:44px;display:none!important;place-items:center;opacity:1!important;visibility:visible;transform:none!important;z-index:2;pointer-events:none}
+.accent-swatch.selected .accent-check{display:grid!important}
+.accent-check svg{width:16px!important;height:16px!important;display:block}
+.accent-m3-clover{position:absolute;inset:0;width:44px;height:44px;display:grid;place-items:center;z-index:1}
+.accent-swatch.selected .accent-m3-clover{display:none!important;opacity:0!important;visibility:hidden!important}
 .accent-swatch:hover .accent-dot-wrap,.accent-swatch:active .accent-dot-wrap{transform:none}
 /* 4 Nav exact dock60 r30 pad5 item50 r25 icon18 label9.5 gap2 */
 .bottom-nav{height:60px!important;border-radius:30px!important;padding:5px!important;display:flex}
@@ -5670,10 +5671,16 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           const key = sw.dataset.accent;
           const preset = M3_PRESETS[key];
           const tone = preset[dark ? 'dark' : 'light'];
-          sw.classList.toggle('selected', key === activeKey);
+          const isSelected = key === activeKey;
+          sw.classList.toggle('selected', isSelected);
+          sw.setAttribute('aria-pressed', String(isSelected));
           sw.querySelector('.accent-fill-path').setAttribute('fill', tone.primary);
           sw.querySelector('.accent-ring-path').setAttribute('stroke', tone.primary);
-          sw.querySelector('.accent-check').style.color = tone.onPrimary;
+          const checkEl = sw.querySelector('.accent-check');
+          checkEl.style.color = tone.onPrimary;
+          checkEl.style.display = isSelected ? 'grid' : 'none';
+          const cloverEl = sw.querySelector('.accent-m3-clover');
+          if (cloverEl) cloverEl.style.display = isSelected ? 'none' : 'grid';
           const dotA = sw.querySelector('.m3-dot-a'); if (dotA) dotA.setAttribute('fill', tone.onPrimary);
           const dotB = sw.querySelector('.m3-dot-b'); if (dotB) dotB.setAttribute('fill', tone.primaryContainer);
           const dotC = sw.querySelector('.m3-dot-c'); if (dotC) dotC.setAttribute('fill', tone.secondaryContainer);
