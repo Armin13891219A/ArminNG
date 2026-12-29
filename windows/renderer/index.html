@@ -3330,7 +3330,41 @@ box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 10px 28px rgba(0,0,0,.45)!impor
 .modal-overlay .sheet,.sheet{border-radius:27px 27px 0 0!important}
 @media(max-width:899px){.screen{padding-inline:18px!important}}
 @media(min-width:900px){.screen{padding-inline:22px!important}}
-</style>
+    /* 18. Exact Kotlin spacing (HomeScreen/ConfigsScreen/LogsSettingsScreens/SplitTunnelSheet) */
+    .screen{padding:4px 18px 112px!important}
+    #screenHome{display:flex;flex-direction:column;gap:14px}
+    #screenHome>*{margin-top:0!important;margin-bottom:0!important}
+    .home-top-row{padding:16px 4px 10px}
+    .status-pill{padding:6px 11px!important}
+    .engine-seg{width:204px!important;height:36px!important}
+    .hero-zone{padding:12px 0 6px!important}
+    .hero-labels{margin-top:10px}
+    .section-eyebrow{padding-inline:4px!important;margin:0!important}
+    .server-card{border-radius:20px!important;padding:13px 14px!important;gap:12px!important}
+    .telemetry-card{border-radius:20px!important;padding:14px!important}
+    .telemetry-inner{display:flex;flex-direction:column;gap:12px}
+    .telemetry-btn-row{gap:8px!important}
+    .telemetry-btn{height:38px!important;border-radius:10px!important}
+    .scanner-summary-card{border-radius:18px!important;padding:12px 14px!important;gap:10px!important;background:var(--surface,#0F0F12)!important;margin-top:14px!important}
+    .scanner-icon-box{background:none!important;border:none!important;width:18px!important;height:18px!important;padding:0!important}
+    .scanner-icon-box svg{width:18px;height:18px}
+    .scanner-title{font-size:13px!important;font-weight:600!important}
+    .scanner-sub{font-size:11px!important;color:#A0A0AC!important}
+    #screenConfigs{padding:16px 0 124px!important;display:flex;flex-direction:column;gap:12px}
+    #screenConfigs>*{margin-inline:18px}
+    .configs-header{padding-inline:0}
+    .source-card,.country-card{padding:12px 13px!important}
+    .pinned-card{border-radius:16px!important;padding:14px!important}
+    .pinned-row{gap:10px!important;padding-inline:18px}
+    #screenLogs{padding:0 18px 120px!important}
+    .logs-header{padding:14px 0!important}
+    #screenSettings{padding:0 18px 124px!important}
+    .settings-header{padding:16px 0 10px!important}
+    .settings-list{display:flex;flex-direction:column;gap:16px}
+    .sheet{border-radius:24px 24px 0 0!important;padding:18px 18px 26px!important}
+    .sheet-body{display:flex;flex-direction:column;gap:12px}
+    @media(max-width:899px){.screen{padding-bottom:124px!important}}
+  </style>
 </head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
