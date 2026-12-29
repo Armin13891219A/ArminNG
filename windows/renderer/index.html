@@ -3214,7 +3214,69 @@
       .home-mode-seg .capsule-seg-btn { padding: 6px 8px; font-size: 12px; }
     }
 
-  </style>
+  
+/* ===== 14. Android 1.3.3 visual parity (Obsidian / M3 Expressive) ===== */
+:root{--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:28px;--sp-7:36px}
+body{background:#000!important;font-family:"Dastkhat Bar","Vazirmatn",system-ui,sans-serif;letter-spacing:0!important}
+*{letter-spacing:0}
+.m3-card,.server-card,.scanner-hero-card,.setting-card,.source-card,.country-card,.pinned-card,.card{background:#141416!important;border:none!important;border-radius:28px!important;box-shadow:none!important;padding:22px!important}
+h1,h2,.screen-title,.configs-title,.hero-title{font-weight:800!important;letter-spacing:0!important}
+.hero-title{font-size:34px!important}.hero-subtitle{color:#9a9aa3!important;font-size:15px!important}
+.capsule-seg{border:none!important;background:#1c1c1f!important;border-radius:999px!important;padding:5px!important}
+.home-mode-seg{width:230px!important;height:52px!important}.engine-seg{width:min(340px,92vw)!important;height:48px!important;margin-inline:auto}
+.capsule-seg button{border-radius:999px!important;white-space:nowrap!important;font-weight:700!important;font-size:14px!important}
+.hero-zone{position:relative;padding:28px 0 8px!important}
+.hero-btn{width:230px!important;height:230px!important;position:relative}
+.hero-aura{inset:-18px!important;border-radius:42% 58% 55% 45%/48% 42% 58% 52%!important;background:color-mix(in srgb,var(--accent) 22%,transparent)!important;animation:blobMorph 7s ease-in-out infinite alternate}
+.hero-ripple{inset:6px!important;border-radius:58% 42% 45% 55%/45% 58% 42% 55%!important;background:color-mix(in srgb,var(--accent) 30%,transparent)!important;animation:blobMorph 5.5s ease-in-out infinite alternate-reverse}
+@keyframes blobMorph{to{border-radius:55% 45% 42% 58%/52% 55% 45% 48%;transform:rotate(14deg) scale(1.04)}}
+body.connecting .hero-aura,body.connecting .hero-ripple{animation-duration:1.6s}
+.hero-svg{filter:drop-shadow(0 10px 28px rgba(0,0,0,.5))}
+body.connected .hero-aura{background:rgba(52,199,89,.25)!important}
+.server-card{padding:24px!important}.scanner-hero-card{margin-top:18px!important}
+.home-action-row,.ping-next-speed{display:flex!important;gap:10px!important;background:#141416!important;border:none!important;border-radius:28px!important;padding:14px!important}
+.home-action-row button,.ping-next-speed button{flex:1;border:none!important;background:#1e1e21!important;border-radius:999px!important;padding:14px 8px!important;white-space:nowrap;font-weight:700}
+.scanner-progress-track,.scan-progress-track,.progress-track{background:transparent!important;height:14px!important;overflow:visible!important;border:none!important}
+.scanner-progress-fill,.scan-progress-fill,.progress-fill{background:transparent!important}
+.wavy-svg{width:100%;height:14px;display:block;overflow:visible}
+input[type=search],.search-input,.search-box{border:none!important;border-radius:999px!important;background:#1c1c1f!important;padding:16px 20px!important}
+.accent-swatch .accent-dot-wrap,.accent-dot-wrap{border-radius:46% 54% 52% 48%/52% 46% 54% 48%!important;width:56px!important;height:56px!important}
+.accent-name{display:block;text-align:center;margin-top:6px;white-space:nowrap}
+.bottom-nav-wrap{position:fixed!important;left:50%!important;transform:translateX(-50%);bottom:18px!important;z-index:60}
+.bottom-nav{background:#1a1a1d!important;border:none!important;border-radius:999px!important;padding:6px!important;box-shadow:0 12px 36px rgba(0,0,0,.55)!important}
+.nav-item{border-radius:999px!important;padding:10px 18px!important;white-space:nowrap!important}
+.nav-item.active{background:var(--accent-container)!important}
+@media(min-width:900px){.bottom-nav-wrap{display:none!important}}
+::-webkit-scrollbar{width:10px;height:10px}::-webkit-scrollbar-thumb{background:#333;border-radius:99px}::-webkit-scrollbar-track{background:transparent}
+html,body{overflow-x:hidden!important}
+
+/* ===== 15. Saadi render fixes ===== */
+/* 1 hero: no disc, only two wavy polygons */
+.hero-aura,.hero-ripple{display:none!important}
+.hero-btn{background:transparent!important;border:none!important;box-shadow:none!important}
+body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
+/* 2 narrow floating nav: wide pill, 4 equal items */
+.bottom-nav-wrap{left:14px!important;right:14px!important;transform:none!important;width:auto!important;bottom:14px!important}
+.bottom-nav{display:flex!important;width:100%!important;height:68px!important;padding:6px!important}
+.nav-item{flex:1 1 0!important;min-width:0!important;padding:6px 2px!important;gap:3px!important;font-size:11px!important;white-space:nowrap!important;overflow:hidden}
+.nav-item span{white-space:nowrap}
+@media(max-width:899px){.screen{padding-bottom:118px!important}}
+/* 3 Ping/Next/Speed: one borderless surface */
+.home-actions{background:#141416!important;border:none!important;border-radius:28px!important;padding:10px!important;gap:4px!important}
+.home-action-btn{border:none!important;background:transparent!important;border-radius:20px!important;box-shadow:none!important}
+.home-action-btn:hover:not(:disabled){background:#1e1e21!important;border:none!important}
+.home-action-btn.busy,.home-action-btn.ok,.home-action-btn.err{border:none!important;background:#1e1e21!important}
+/* 4 scanner stats borderless + wavy pinned bar */
+.scanner-stat-tile{border:none!important;background:#1a1a1d!important;border-radius:20px!important;padding:16px 10px!important;box-shadow:none!important}
+.scanner-hero-card{border:none!important}
+.pinned-bar-track{height:14px!important;background:transparent!important;overflow:visible!important;border:none!important}
+.pinned-bar-fill{background:transparent!important}
+.banner-bar-track{height:14px!important;background:transparent!important;overflow:visible!important}
+/* 5 proxy chip small, merged under engine row */
+.home-engine-row{flex-wrap:wrap!important;justify-content:center!important}
+.proxy-quick-chip{font-size:11px!important;padding:5px 12px!important;min-height:28px!important;opacity:.85;border:none!important;background:#1a1a1d!important}
+.home-meta-line{text-align:center!important}
+</style>
 </head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
@@ -7472,5 +7534,34 @@
       bootstrap();
     })();
   </script>
+
+<script>
+/* WavyLinearProgressIndicator: animated sine, wavelength 28px, amplitude flattens near 0/100% */
+(function(){
+ const tracks=document.querySelectorAll('.scanner-progress-track,.scan-progress-track,.progress-track,.pinned-bar-track,.banner-bar-track');
+ function initWavy(){document.querySelectorAll('.scanner-progress-track,.scan-progress-track,.progress-track,.pinned-bar-track,.banner-bar-track').forEach(track=>{
+  if(track.dataset.wavy) return; track.dataset.wavy=1; const fill=track.querySelector('[class*="progress-fill"],[class*="bar-fill"]'); if(!fill) return;
+  const svg=document.createElementNS('http://www.w3.org/2000/svg','svg'); svg.setAttribute('class','wavy-svg'); svg.setAttribute('preserveAspectRatio','none');
+  const trackPath=document.createElementNS(svg.namespaceURI,'path'); trackPath.setAttribute('stroke','#2c2c30'); trackPath.setAttribute('stroke-width','4'); trackPath.setAttribute('stroke-linecap','round'); trackPath.setAttribute('fill','none');
+  const wave=document.createElementNS(svg.namespaceURI,'path'); wave.setAttribute('stroke','var(--accent)'); wave.setAttribute('stroke-width','4'); wave.setAttribute('stroke-linecap','round'); wave.setAttribute('fill','none');
+  svg.append(trackPath,wave); track.appendChild(svg); fill.style.display='none';
+  let phase=0;
+  function pct(){const w=parseFloat(fill.style.width); if(!isNaN(w)) return Math.min(100,Math.max(0,w)); const r=fill.getBoundingClientRect(),t=track.getBoundingClientRect(); return t.width?Math.min(100,r.width/t.width*100):0;}
+  function draw(){const W=track.clientWidth||300,H=14,cy=H/2,p=pct(),xEnd=W*p/100;
+   svg.setAttribute('viewBox',`0 0 ${W} ${H}`);
+   trackPath.setAttribute('d',`M ${Math.min(W,xEnd+10)} ${cy} H ${W-2}`);
+   const amp=4*Math.sin(Math.PI*Math.min(1,Math.max(0,p/100))); let d='';
+   for(let x=2;x<=Math.max(2,xEnd);x+=2){const y=cy+amp*Math.sin((x/28)*Math.PI*2+phase); d+=(x===2?'M':'L')+x.toFixed(1)+' '+y.toFixed(1)+' ';}
+   wave.setAttribute('d',d); phase+=0.18; requestAnimationFrame(draw);}
+  draw();
+ });}
+ initWavy(); new MutationObserver(()=>initWavy()).observe(document.body,{childList:true,subtree:true});
+ /* hero connecting state mirror */
+ const obs=new MutationObserver(()=>{const t=(document.getElementById('heroTitle')?.textContent||'').toLowerCase();
+  document.body.classList.toggle('connecting',/connecting|در حال/.test(t));
+  document.body.classList.toggle('connected',/connected|متصل/.test(t)&&!/connecting/.test(t));});
+ obs.observe(document.body,{subtree:true,characterData:true,childList:true});
+})();
+</script>
 </body>
 </html>
