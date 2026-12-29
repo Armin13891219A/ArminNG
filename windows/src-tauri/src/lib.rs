@@ -1,9 +1,9 @@
 mod configs;
+mod parity;
 mod firefox;
 mod proxy;
 mod scanner;
 mod state;
-mod updater;
 mod xray;
 
 use configs::{
@@ -12,12 +12,16 @@ use configs::{
     DEFAULT_SUB_URL, MAX_SUB_BYTES,
 };
 use firefox::FirefoxManager;
-use scanner::{probe_geo_through_socks5, probe_through_socks5, scan_configs, ScanOptions};
+use scanner::{
+    probe_geo_through_socks5, probe_through_socks5, probe_through_socks5_mode, scan_configs,
+    ScanOptions,
+};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use state::{
     load_state, now_ms, save_state, FirefoxAccount, FirefoxAccountPublic, FirefoxPublicState,
     LogEntry, PersistedState, ProxyConfig, PublicState, ScanState, SettingsPatch, SourceItem,
+    SpeedTestState,
     VpnStatus, XrayDownloadProgress, MAX_LOG_ENTRIES,
 };
 use std::collections::{HashMap, HashSet};
@@ -37,6 +41,8 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
 use xray::{build_xray_config, XrayConfigOptions, XrayManager};
 
+const GITHUB_OWNER: &str = "ArminDevA";
+const GITHUB_REPO: &str = "ArminNG";
 const TRAY_ID: &str = "main-tray";
 
 struct AppRuntime {
@@ -52,6 +58,10 @@ struct AppRuntime {
     scan_cancel: StdMutex<Option<watch::Sender<bool>>>,
     is_quitting: AtomicBool,
     connect_gen: AtomicU64,
+    speed_state: StdMutex<SpeedTestState>,
+    speed_cancel: AtomicBool,
+    failed_nodes: StdMutex<HashSet<String>>,
+    last_auto_scan_ms: AtomicU64,
     xray: Arc<XrayManager>,
     firefox: Arc<FirefoxManager>,
 }
@@ -157,6 +167,11 @@ impl AppRuntime {
             selected_config_id: persisted.selected_config_id,
             vpn_status,
             scan_state,
+            speed_test: self
+                .speed_state
+                .lock()
+                .map(|g| g.clone())
+                .unwrap_or_default(),
             firefox,
             has_proxy_backup: self.proxy_backup_path.exists(),
             system_dark,
@@ -461,12 +476,23 @@ async fn connect_vpn_impl(
     rt: &Arc<AppRuntime>,
     requested_config_id: Option<String>,
 ) -> Value {
+    connect_vpn_impl_preempt(app, rt, requested_config_id, false).await
+}
+
+/// `preempt=true` (Next Node / reload) cancels an in-flight Connecting
+/// attempt via the connect generation counter instead of refusing.
+async fn connect_vpn_impl_preempt(
+    app: &AppHandle,
+    rt: &Arc<AppRuntime>,
+    requested_config_id: Option<String>,
+    preempt: bool,
+) -> Value {
     let already_connecting = rt
         .vpn_status
         .lock()
         .map(|v| v.state == "connecting")
         .unwrap_or(false);
-    if already_connecting {
+    if already_connecting && !preempt {
         return json!({ "ok": false, "error": "Connection attempt already in progress." });
     }
 
@@ -593,6 +619,14 @@ async fn connect_vpn_impl(
                     allow_lan: settings.allow_lan,
                     bypass_lan: settings.bypass_lan,
                     dns_server: &settings.dns_server,
+                    routing_mode: &settings.routing_mode,
+                    dns_preset: &settings.dns_preset,
+                    custom_doh_url: &settings.custom_doh_url,
+                    bypass_domains: &settings.bypass_domains,
+                    block_quic: settings.block_quic,
+                    tls_fragment: settings.tls_fragment,
+                    enable_local_proxy: settings.enable_local_proxy,
+                    system_proxy: settings.system_proxy,
                 },
             )?;
 
@@ -738,6 +772,7 @@ async fn connect_vpn_impl(
                     "Connected honestly! In-tunnel HTTPS probe succeeded in {latency_ms}ms (HTTP {status_code})."
                 ),
             );
+            spawn_connection_monitor(app.clone(), rt.clone(), my_gen);
 
             Ok((
                 latency_ms,
@@ -761,8 +796,19 @@ async fn connect_vpn_impl(
             "countryName": cn,
         }),
         Err(err) if err == "__CANCELED__" => {
-            rt.xray.stop().await;
-            let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            // Only tear down if no newer attempt (Next Node) took over.
+            let superseded = rt
+                .vpn_status
+                .lock()
+                .map(|v| {
+                    (v.state == "connecting" || v.state == "connected")
+                        && v.config_id.as_deref() != Some(target.id.as_str())
+                })
+                .unwrap_or(false);
+            if !superseded {
+                rt.xray.stop().await;
+                let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            }
             json!({ "ok": false, "canceled": true })
         }
         Err(message) => {
@@ -1083,6 +1129,10 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
 
 async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool) -> Value {
     rt.connect_gen.fetch_add(1, Ordering::SeqCst);
+    rt.speed_cancel.store(true, Ordering::SeqCst);
+    if let Ok(mut f) = rt.failed_nodes.lock() {
+        f.clear();
+    }
     rt.xray.stop().await;
     rt.firefox.stop().await;
 
@@ -1127,7 +1177,7 @@ async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool
 }
 
 // ============================================================================
-// NETWORK INFO & UPDATE CHECKER (GitHub-primary + Drive fallback, signed manifest)
+// NETWORK INFO & GITHUB RELEASES UPDATE CHECKER (windows-v* RELEASES)
 // ============================================================================
 fn detect_local_ipv4() -> String {
     UdpSocket::bind("0.0.0.0:0")
@@ -1139,10 +1189,159 @@ fn detect_local_ipv4() -> String {
         .unwrap_or_else(|_| "127.0.0.1".to_string())
 }
 
+fn parse_semver(tag: &str) -> (u64, u64, u64) {
+    let cleaned = tag
+        .trim()
+        .strip_prefix("windows-v")
+        .or_else(|| tag.trim().strip_prefix("WINDOWS-V"))
+        .or_else(|| tag.trim().strip_prefix('v'))
+        .or_else(|| tag.trim().strip_prefix('V'))
+        .unwrap_or(tag.trim());
+    let base = cleaned.split('-').next().unwrap_or(cleaned);
+    let mut parts = base.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
+    (
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+        parts.next().unwrap_or(0),
+    )
+}
+
+#[derive(Deserialize)]
+struct GhReleaseListItem {
+    tag_name: Option<String>,
+    draft: Option<bool>,
+    prerelease: Option<bool>,
+    html_url: Option<String>,
+    published_at: Option<String>,
+    body: Option<String>,
+    assets: Option<Vec<GhReleaseAsset>>,
+}
+
+#[derive(Deserialize)]
+struct GhReleaseAsset {
+    name: Option<String>,
+    browser_download_url: Option<String>,
+}
+
 async fn check_github_updates_impl(installed_version: &str) -> Value {
-    // GitHub-primary + Drive fallback with Ed25519-signed manifest,
-    // mirroring Android AppUpdater. See updater.rs.
-    updater::check_updates(installed_version).await
+    let releases_url = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases");
+    let api_url =
+        format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=30");
+
+    let client = match reqwest::Client::builder()
+        .timeout(Duration::from_secs(12))
+        .user_agent(format!("ArminNg-Windows/{installed_version}"))
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installedVersion": installed_version,
+                "error": format!("HTTP client error: {e}"),
+                "releasesUrl": releases_url,
+            });
+        }
+    };
+
+    let resp = match client
+        .get(&api_url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+    {
+        Ok(r) => r,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installedVersion": installed_version,
+                "error": if e.is_timeout() { "Update check timed out".into() } else { e.to_string() },
+                "releasesUrl": releases_url,
+            });
+        }
+    };
+
+    if !resp.status().is_success() {
+        return json!({
+            "ok": false,
+            "installedVersion": installed_version,
+            "error": format!("GitHub API returned HTTP {}", resp.status().as_u16()),
+            "releasesUrl": releases_url,
+        });
+    }
+
+    let list: Vec<GhReleaseListItem> = match resp.json().await {
+        Ok(v) => v,
+        Err(e) => {
+            return json!({
+                "ok": false,
+                "installedVersion": installed_version,
+                "error": format!("Failed to parse release metadata: {e}"),
+                "releasesUrl": releases_url,
+            });
+        }
+    };
+
+    let best = list
+        .into_iter()
+        .filter(|r| !r.draft.unwrap_or(false) && !r.prerelease.unwrap_or(false))
+        .filter(|r| {
+            r.tag_name
+                .as_deref()
+                .map(|t| t.to_ascii_lowercase().starts_with("windows-v"))
+                .unwrap_or(false)
+        })
+        .max_by_key(|r| parse_semver(r.tag_name.as_deref().unwrap_or("0.0.0")));
+
+    let Some(rel) = best else {
+        return json!({
+            "ok": true,
+            "installedVersion": installed_version,
+            "latestVersion": installed_version,
+            "latestTag": format!("windows-v{installed_version}"),
+            "hasUpdate": false,
+            "releaseUrl": releases_url,
+            "downloadUrl": releases_url,
+            "publishedAt": Value::Null,
+            "notes": "",
+        });
+    };
+
+    let latest_tag = rel.tag_name.unwrap_or_default();
+    let latest_ver = latest_tag
+        .strip_prefix("windows-v")
+        .or_else(|| latest_tag.strip_prefix("WINDOWS-V"))
+        .or_else(|| latest_tag.strip_prefix('v'))
+        .unwrap_or(&latest_tag)
+        .to_string();
+    let has_update = parse_semver(&latest_ver) > parse_semver(installed_version);
+
+    let html_url = rel.html_url.unwrap_or_else(|| releases_url.clone());
+    let win_asset_url = rel
+        .assets
+        .unwrap_or_default()
+        .into_iter()
+        .find(|a| {
+            a.name
+                .as_deref()
+                .map(|n| n.to_ascii_lowercase().ends_with(".exe"))
+                .unwrap_or(false)
+        })
+        .and_then(|a| a.browser_download_url);
+
+    let notes: String = rel.body.unwrap_or_default().chars().take(600).collect();
+
+    json!({
+        "ok": true,
+        "installedVersion": installed_version,
+        "latestVersion": if latest_ver.is_empty() { installed_version.to_string() } else { latest_ver },
+        "latestTag": if latest_tag.is_empty() { format!("windows-v{installed_version}") } else { latest_tag },
+        "hasUpdate": has_update,
+        "releaseUrl": html_url,
+        "downloadUrl": win_asset_url.unwrap_or(html_url),
+        "publishedAt": rel.published_at,
+        "notes": notes,
+    })
 }
 
 // ============================================================================
@@ -1344,6 +1543,448 @@ async fn add_subscription_impl(
 }
 
 // ============================================================================
+// ANDROID PARITY: NEXT NODE / RELOAD / PING / SPEED / MONITOR / BACKUP
+// ============================================================================
+
+/// Auto-failover + idle-disconnect monitor. Spawned on each successful
+/// Xray connect; exits when the connect generation moves on (disconnect,
+/// next node, reload) so stale monitors never act.
+fn spawn_connection_monitor(app: AppHandle, rt: Arc<AppRuntime>, gen: u64) {
+    tauri::async_runtime::spawn(async move {
+        let mut consecutive_failures = 0u32;
+        loop {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            if rt.connect_gen.load(Ordering::SeqCst) != gen || rt.is_quitting.load(Ordering::SeqCst)
+            {
+                return;
+            }
+            let (settings, status) = {
+                let settings = rt
+                    .persisted
+                    .lock()
+                    .map(|p| p.settings.clone())
+                    .unwrap_or_default();
+                let status = rt.vpn_status.lock().map(|v| v.clone()).unwrap_or_default();
+                (settings, status)
+            };
+            if status.state != "connected" {
+                return;
+            }
+            if settings.idle_disconnect_min > 0 {
+                if let Some(connected_at) = status.connected_at {
+                    let idle_ms = settings.idle_disconnect_min as u64 * 60_000;
+                    if now_ms().saturating_sub(connected_at) >= idle_ms {
+                        rt.add_log(&app, "app", "info", "Idle disconnect timer reached; disconnecting.");
+                        disconnect_vpn_impl(&app, &rt, false).await;
+                        return;
+                    }
+                }
+            }
+            if !settings.auto_failover {
+                consecutive_failures = 0;
+                continue;
+            }
+            let probe = probe_through_socks5(
+                "127.0.0.1",
+                settings.socks_port,
+                "https://www.gstatic.com/generate_204",
+                8000,
+            )
+            .await;
+            if rt.connect_gen.load(Ordering::SeqCst) != gen {
+                return;
+            }
+            if probe.ok {
+                consecutive_failures = 0;
+            } else {
+                consecutive_failures += 1;
+                rt.add_log(
+                    &app,
+                    "app",
+                    "warn",
+                    &format!("Auto-failover health check failed ({consecutive_failures}/2)."),
+                );
+                if consecutive_failures >= 2 {
+                    rt.add_log(&app, "app", "warn", "Auto-failover: switching to next node.");
+                    let _ = next_node_impl(&app, &rt).await;
+                    return;
+                }
+            }
+        }
+    });
+}
+
+async fn next_node_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
+    let status = rt.vpn_status.lock().map(|v| v.clone()).unwrap_or_default();
+    if status.state != "connected" && status.state != "connecting" {
+        return json!({ "ok": false, "error": "Next Node needs a connected or connecting tunnel." });
+    }
+    if status.engine == "firefox" {
+        // Firefox: pick next reachable server excluding the current one.
+        let current = status
+            .config_id
+            .as_deref()
+            .and_then(|id| id.strip_prefix("fx:"))
+            .unwrap_or("")
+            .to_string();
+        let next = {
+            let Ok(p) = rt.persisted.lock() else {
+                return json!({ "ok": false, "error": "State lock failed." });
+            };
+            p.firefox
+                .servers
+                .iter()
+                .filter(|s| s.id != current && s.reachable && s.ping_ms.is_some())
+                .min_by_key(|s| s.ping_ms.unwrap_or(u64::MAX))
+                .or_else(|| p.firefox.servers.iter().find(|s| s.id != current))
+                .map(|s| s.id.clone())
+        };
+        let Some(server_id) = next else {
+            return json!({ "ok": false, "error": "No other Firefox server available; current connection left untouched." });
+        };
+        if let Ok(mut p) = rt.persisted.lock() {
+            p.firefox.selected_server_id = Some(server_id.clone());
+        }
+        rt.save_and_emit_state(app);
+        rt.connect_gen.fetch_add(1, Ordering::SeqCst); // cancel in-flight attempt
+        let res = connect_firefox_impl(app, rt).await;
+        return json!({ "ok": res.get("ok").cloned().unwrap_or(json!(false)),
+                       "engine": "firefox", "serverId": server_id, "connect": res });
+    }
+
+    let current_id = status.config_id.clone().unwrap_or_default();
+    let mut exclude: HashSet<String> = rt
+        .failed_nodes
+        .lock()
+        .map(|f| f.clone())
+        .unwrap_or_default();
+    if !current_id.is_empty() {
+        exclude.insert(current_id.clone());
+    }
+    let candidate = {
+        let Ok(p) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        let cands: Vec<(String, bool, Option<u64>)> = p
+            .configs
+            .iter()
+            .map(|c| (c.id.clone(), c.verified, c.ping_ms))
+            .collect();
+        parity::pick_next_id(&cands, &exclude)
+    };
+    let Some(next_id) = candidate else {
+        // Honest no-candidate: current attempt/connection stays untouched.
+        return json!({ "ok": false, "error": "No other node available; current connection left untouched." });
+    };
+    if let Ok(mut f) = rt.failed_nodes.lock() {
+        if !current_id.is_empty() {
+            f.insert(current_id.clone());
+        }
+    }
+    rt.add_log(app, "app", "info", "Next Node: switching to the next best node.");
+    let res = connect_vpn_impl_preempt(app, rt, Some(next_id.clone()), true).await;
+    let ok = res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+    if !ok {
+        if let Ok(mut f) = rt.failed_nodes.lock() {
+            f.insert(next_id.clone());
+        }
+    }
+    json!({ "ok": ok, "engine": "xray", "configId": next_id,
+            "previousConfigId": current_id, "connect": res })
+}
+
+async fn ping_test_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
+    let status = rt.vpn_status.lock().map(|v| v.clone()).unwrap_or_default();
+    if status.state != "connected" {
+        return json!({ "ok": false, "error": "Ping test needs a connected tunnel." });
+    }
+    let settings = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.clone())
+        .unwrap_or_default();
+    let snap = status.active_config_snapshot.clone();
+    let use_tcp = settings.delay_test_type == "tcp"
+        && snap
+            .as_ref()
+            .map(|c| !matches!(c.protocol.to_ascii_lowercase().as_str(), "hysteria" | "hysteria2" | "hy2" | "firefox"))
+            .unwrap_or(false);
+
+    let (ok, ping_ms, error, method): (bool, Option<u64>, Option<String>, &str) = if use_tcp {
+        let c = snap.clone().unwrap();
+        let t0 = std::time::Instant::now();
+        match tokio::time::timeout(
+            Duration::from_millis(settings.scan_timeout_ms.max(3000)),
+            tokio::net::TcpStream::connect((c.host.as_str(), c.port)),
+        )
+        .await
+        {
+            Ok(Ok(_stream)) => (true, Some(t0.elapsed().as_millis().max(1) as u64), None, "tcp"),
+            Ok(Err(e)) => (false, None, Some(format!("TCP connect failed: {e}")), "tcp"),
+            Err(_) => (false, None, Some("TCP connect timed out".into()), "tcp"),
+        }
+    } else {
+        let probe = probe_through_socks5_mode(
+            "127.0.0.1",
+            settings.socks_port,
+            "https://www.gstatic.com/generate_204",
+            settings.scan_timeout_ms.max(8000),
+            &settings.delay_test_mode,
+        )
+        .await;
+        (probe.ok, probe.latency_ms, probe.error, "https")
+    };
+
+    if ok {
+        if let Some(ms) = ping_ms {
+            let mut vpn = status.clone();
+            vpn.ping_ms = Some(ms);
+            if let Some(s) = vpn.active_config_snapshot.as_mut() {
+                s.ping_ms = Some(ms);
+                s.last_tested_at = Some(now_ms());
+            }
+            rt.set_vpn_status(app, vpn);
+            if let (Ok(mut p), Some(cid)) = (rt.persisted.lock(), status.config_id.clone()) {
+                if let Some(c) = p.configs.iter_mut().find(|c| c.id == cid) {
+                    c.ping_ms = Some(ms);
+                    c.verified = true;
+                    c.last_tested_at = Some(now_ms());
+                }
+            }
+            rt.save_and_emit_state(app);
+        }
+    }
+    json!({ "ok": ok, "pingMs": ping_ms, "method": method,
+            "mode": settings.delay_test_mode, "error": error,
+            "testedAtMs": now_ms() })
+}
+
+fn set_speed_state(app: &AppHandle, rt: &Arc<AppRuntime>, st: SpeedTestState) {
+    if let Ok(mut g) = rt.speed_state.lock() {
+        *g = st.clone();
+    }
+    let _ = app.emit("event:speedTest", &st);
+    rt.emit_state_only(app);
+}
+
+async fn speed_stream_download(
+    client: &reqwest::Client,
+    host: &str,
+    bytes: u64,
+    rt: &Arc<AppRuntime>,
+    count_progress: bool,
+) -> Result<(u64, u64, u64), String> {
+    use futures_util::StreamExt;
+    let url = format!("https://{host}/__down?bytes={bytes}");
+    let resp = tokio::time::timeout(
+        Duration::from_millis(parity::SPEED_ROUND_DEADLINE_MS),
+        client.get(&url).send(),
+    )
+    .await
+    .map_err(|_| "Speed test download timed out".to_string())?
+    .map_err(|e| format!("Speed test download failed: {e}"))?;
+    if !resp.status().is_success() {
+        return Err(format!("Speed test server replied HTTP {}", resp.status().as_u16()));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut received: u64 = 0;
+    let mut first_ms: u64 = 0;
+    let start = std::time::Instant::now();
+    while received < bytes {
+        if rt.speed_cancel.load(Ordering::SeqCst) {
+            return Err("__CANCELED__".into());
+        }
+        let chunk = tokio::time::timeout(Duration::from_millis(3000), stream.next())
+            .await
+            .map_err(|_| "Speed test download stalled".to_string())?;
+        let Some(chunk) = chunk else { break };
+        let chunk = chunk.map_err(|e| format!("Speed test download failed: {e}"))?;
+        if first_ms == 0 {
+            first_ms = now_ms();
+        }
+        let take = (chunk.len() as u64).min(bytes - received);
+        received += take;
+        if count_progress {
+            if let Ok(mut g) = rt.speed_state.lock() {
+                g.bytes_transferred += take;
+            }
+        }
+        if start.elapsed().as_millis() as u64 > parity::SPEED_ROUND_DEADLINE_MS {
+            break;
+        }
+    }
+    Ok((received, if first_ms == 0 { now_ms() } else { first_ms }, now_ms()))
+}
+
+async fn speed_stream_upload(
+    client: &reqwest::Client,
+    host: &str,
+    bytes: u64,
+    rt: &Arc<AppRuntime>,
+) -> Result<(u64, u64, u64), String> {
+    // Body is yielded in chunks so cancel/progress are real; bytes only
+    // count as measured once the server answers 200 (Android rule).
+    let rt_body = rt.clone();
+    let mut sent: u64 = 0;
+    let body_stream = futures_util::stream::poll_fn(move |_| {
+        if rt_body.speed_cancel.load(Ordering::SeqCst) || sent >= bytes {
+            return std::task::Poll::Ready(None);
+        }
+        let n = (bytes - sent).min(16_384);
+        sent += n;
+        if let Ok(mut g) = rt_body.speed_state.lock() {
+            g.bytes_transferred += n;
+        }
+        std::task::Poll::Ready(Some(Ok::<Vec<u8>, std::io::Error>(vec![0xA5u8; n as usize])))
+    });
+    let first_ms = now_ms();
+    let url = format!("https://{host}/__up?bytes={bytes}");
+    let resp = tokio::time::timeout(
+        Duration::from_millis(parity::SPEED_ROUND_DEADLINE_MS),
+        client
+            .post(&url)
+            .header("Content-Type", "application/octet-stream")
+            .header("Content-Length", bytes.to_string())
+            .body(reqwest::Body::wrap_stream(body_stream))
+            .send(),
+    )
+    .await
+    .map_err(|_| "Speed test upload timed out".to_string())?
+    .map_err(|e| format!("Speed test upload failed: {e}"))?;
+    if rt.speed_cancel.load(Ordering::SeqCst) {
+        return Err("__CANCELED__".into());
+    }
+    if !resp.status().is_success() {
+        return Err(format!("Speed test server replied HTTP {}", resp.status().as_u16()));
+    }
+    Ok((bytes, first_ms, now_ms()))
+}
+
+async fn speed_test_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
+    let status = rt.vpn_status.lock().map(|v| v.clone()).unwrap_or_default();
+    if status.state != "connected" {
+        return json!({ "ok": false, "error": "Speed test needs a connected tunnel." });
+    }
+    let already = rt
+        .speed_state
+        .lock()
+        .map(|g| g.phase == "downloading" || g.phase == "uploading")
+        .unwrap_or(false);
+    if already {
+        return json!({ "ok": false, "error": "A speed test is already running." });
+    }
+    let settings = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.clone())
+        .unwrap_or_default();
+    let proxy = match reqwest::Proxy::all(format!("socks5h://127.0.0.1:{}", settings.socks_port)) {
+        Ok(p) => p,
+        Err(e) => return json!({ "ok": false, "error": format!("Invalid SOCKS5 proxy: {e}") }),
+    };
+    let client = match reqwest::Client::builder()
+        .proxy(proxy)
+        .user_agent("ArminNg-SpeedTest")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => return json!({ "ok": false, "error": format!("HTTP client error: {e}") }),
+    };
+
+    rt.speed_cancel.store(false, Ordering::SeqCst);
+    set_speed_state(app, rt, SpeedTestState {
+        phase: "downloading".into(),
+        ..SpeedTestState::default()
+    });
+
+    // Warm-up (25 KB, discarded) then 2x225 KB down, 2x225 KB up.
+    // Planned body bytes 925_000 <= 1_000_000 budget, same as Android.
+    let _ = speed_stream_download(&client, parity::SPEED_SERVER_HOST, parity::SPEED_WARMUP_BYTES, rt, false).await;
+
+    let run_phase = |samples: Vec<Result<(u64, u64, u64), String>>| -> Result<(u64, f64), String> {
+        let mut ok_samples: Vec<(u64, u64, u64)> = Vec::new();
+        let mut last_err: Option<String> = None;
+        for s in samples {
+            match s {
+                Ok(v) => ok_samples.push(v),
+                Err(e) => {
+                    if e == "__CANCELED__" {
+                        return Err(e);
+                    }
+                    last_err = Some(e);
+                }
+            }
+        }
+        let bytes: u64 = ok_samples.iter().map(|s| s.0).sum();
+        let rate = parity::aggregate_mbps(&ok_samples);
+        if bytes < parity::SPEED_MIN_MEASURED_BYTES || rate <= 0.0 {
+            return Err(last_err.unwrap_or_else(|| "Speed test moved too little data".into()));
+        }
+        Ok((bytes, rate))
+    };
+
+    let (d1, d2) = tokio::join!(
+        speed_stream_download(&client, parity::SPEED_STREAM_HOSTS[0], parity::SPEED_DOWNLOAD_STREAM_BYTES, rt, true),
+        speed_stream_download(&client, parity::SPEED_STREAM_HOSTS[1], parity::SPEED_DOWNLOAD_STREAM_BYTES, rt, true)
+    );
+    let (download_bytes, download_mbps) = match run_phase(vec![d1, d2]) {
+        Ok(v) => v,
+        Err(e) => return finish_speed_error(app, rt, e),
+    };
+
+    {
+        let mut st = rt.speed_state.lock().map(|g| g.clone()).unwrap_or_default();
+        st.phase = "uploading".into();
+        st.download_mbps = Some(download_mbps);
+        set_speed_state(app, rt, st);
+    }
+    let (u1, u2) = tokio::join!(
+        speed_stream_upload(&client, parity::SPEED_STREAM_HOSTS[0], parity::SPEED_UPLOAD_STREAM_BYTES, rt),
+        speed_stream_upload(&client, parity::SPEED_STREAM_HOSTS[1], parity::SPEED_UPLOAD_STREAM_BYTES, rt)
+    );
+    let (upload_bytes, upload_mbps) = match run_phase(vec![u1, u2]) {
+        Ok(v) => v,
+        Err(e) => return finish_speed_error(app, rt, e),
+    };
+
+    let tested_at = now_ms();
+    let total = download_bytes + upload_bytes;
+    set_speed_state(app, rt, SpeedTestState {
+        phase: "done".into(),
+        download_mbps: Some(download_mbps),
+        upload_mbps: Some(upload_mbps),
+        bytes_transferred: total,
+        tested_at_ms: Some(tested_at),
+        error: None,
+    });
+    rt.add_log(app, "app", "info", &format!(
+        "Speed test through tunnel: down {download_mbps:.1} Mbps, up {upload_mbps:.1} Mbps ({total} bytes)."
+    ));
+    json!({ "ok": true, "downloadMbps": download_mbps, "uploadMbps": upload_mbps,
+            "downloadBytes": download_bytes, "uploadBytes": upload_bytes,
+            "bytesTransferred": total, "testedAtMs": tested_at,
+            "serverHost": parity::SPEED_SERVER_HOST,
+            "budgetBytes": parity::SPEED_TOTAL_BUDGET_BYTES })
+}
+
+fn finish_speed_error(app: &AppHandle, rt: &Arc<AppRuntime>, err: String) -> Value {
+    if err == "__CANCELED__" {
+        set_speed_state(app, rt, SpeedTestState {
+            phase: "canceled".into(),
+            ..SpeedTestState::default()
+        });
+        return json!({ "ok": false, "canceled": true });
+    }
+    set_speed_state(app, rt, SpeedTestState {
+        phase: "error".into(),
+        error: Some(err.clone()),
+        ..SpeedTestState::default()
+    });
+    rt.add_log(app, "app", "error", &format!("Speed test failed: {err}"));
+    json!({ "ok": false, "error": err })
+}
+
+// ============================================================================
 // TAURI IPC COMMANDS
 // ============================================================================
 #[tauri::command]
@@ -1465,7 +2106,8 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
         if let Some(v) = patch.accent {
             if matches!(
                 v.as_str(),
-                "materialYou" | "blue" | "emerald" | "violet" | "rose"
+                "materialYou" | "blue" | "emerald" | "violet" | "rose" | "amber" | "cyan"
+                    | "monochrome"
             ) {
                 s.accent = v;
             }
@@ -1523,6 +2165,61 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
         if let Some(v) = patch.scan_test_url {
             s.scan_test_url = v;
         }
+        if let Some(v) = patch.auto_failover {
+            s.auto_failover = v;
+        }
+        if let Some(v) = patch.routing_mode {
+            if matches!(v.as_str(), "global" | "bypassLan" | "bypassIran") {
+                s.routing_mode = v;
+            }
+        }
+        if let Some(v) = patch.dns_preset {
+            if matches!(v.as_str(), "cloudflare" | "google" | "quad9" | "adguard" | "custom") {
+                s.dns_preset = v;
+            }
+        }
+        if let Some(v) = patch.custom_doh_url {
+            s.custom_doh_url = v;
+        }
+        if let Some(v) = patch.bypass_domains {
+            s.bypass_domains = v;
+        }
+        if let Some(v) = patch.block_quic {
+            s.block_quic = v;
+        }
+        if let Some(v) = patch.tls_fragment {
+            s.tls_fragment = v;
+        }
+        if let Some(v) = patch.enable_local_proxy {
+            s.enable_local_proxy = v;
+        }
+        if let Some(v) = patch.idle_disconnect_min {
+            s.idle_disconnect_min = v;
+        }
+        if let Some(v) = patch.auto_scan_interval_min {
+            s.auto_scan_interval_min = v;
+        }
+        if let Some(v) = patch.skip_private_hosts {
+            s.skip_private_hosts = v;
+        }
+        if let Some(v) = patch.batch_concurrency {
+            s.batch_concurrency = v;
+        }
+        // Delay-test aliases stay synced with the scan equivalents.
+        if let Some(v) = patch.delay_test_mode {
+            if matches!(v.as_str(), "warm" | "cold") {
+                s.delay_test_mode = v.clone();
+                s.scan_mode = v;
+            }
+        }
+        if let Some(v) = patch.delay_test_type {
+            if matches!(v.as_str(), "https" | "tcp") {
+                s.delay_test_type = v.clone();
+                s.scan_method = v;
+            }
+        }
+        s.delay_test_mode = s.scan_mode.clone();
+        s.delay_test_type = s.scan_method.clone();
 
         s.sanitize();
 
@@ -1531,7 +2228,14 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
             || prev.http_port != s.http_port
             || prev.allow_lan != s.allow_lan
             || prev.bypass_lan != s.bypass_lan
-            || prev.dns_server != s.dns_server;
+            || prev.dns_server != s.dns_server
+            || prev.routing_mode != s.routing_mode
+            || prev.dns_preset != s.dns_preset
+            || prev.custom_doh_url != s.custom_doh_url
+            || prev.bypass_domains != s.bypass_domains
+            || prev.block_quic != s.block_quic
+            || prev.tls_fragment != s.tls_fragment
+            || prev.enable_local_proxy != s.enable_local_proxy;
 
         (prev, s.clone(), xray_changed, engine_diff)
     };
@@ -1568,7 +2272,32 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
 
     if engine_changed {
         if is_connected {
-            disconnect_vpn_impl(&app, &rt, false).await;
+            // Live engine switch: stop the old engine, start the new
+            // one and probe before claiming Connected (connect_*_impl
+            // do the probe; failure surfaces as an honest error).
+            disconnect_vpn_impl(&app, &rt, true).await;
+            rt.save_and_emit_state(&app);
+            let conn_res = if next.vpn_engine == "firefox" {
+                connect_firefox_impl(&app, &rt).await
+            } else {
+                connect_vpn_impl(&app, &rt, active_config_id.clone()).await
+            };
+            reconnected = conn_res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
+            if !reconnected && !conn_res.get("canceled").and_then(|v| v.as_bool()).unwrap_or(false) {
+                live_error = conn_res
+                    .get("error")
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.to_string());
+                if conn_res.get("needsAccount").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    return json!({
+                        "ok": false,
+                        "error": live_error,
+                        "needsAccount": true,
+                        "reconnected": false,
+                        "settings": rt.persisted.lock().map(|p| p.settings.clone()).unwrap_or(next),
+                    });
+                }
+            }
         } else if let Ok(mut v) = rt.vpn_status.lock() {
             v.engine = next.vpn_engine.clone();
             let snap = v.clone();
@@ -1653,6 +2382,139 @@ async fn vpn_connect(app: AppHandle, config_id: Option<String>) -> Value {
 async fn vpn_disconnect(app: AppHandle) -> Value {
     let rt = app.state::<Arc<AppRuntime>>().inner().clone();
     disconnect_vpn_impl(&app, &rt, false).await
+}
+
+#[tauri::command]
+async fn vpn_next_node(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    next_node_impl(&app, &rt).await
+}
+
+#[tauri::command]
+async fn vpn_reload(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let status = rt.vpn_status.lock().map(|v| v.clone()).unwrap_or_default();
+    if status.engine == "firefox" {
+        rt.connect_gen.fetch_add(1, Ordering::SeqCst);
+        return connect_firefox_impl(&app, &rt).await;
+    }
+    match status.config_id.clone() {
+        Some(cid) => connect_vpn_impl_preempt(&app, &rt, Some(cid), true).await,
+        None => json!({ "ok": false, "error": "Nothing to reload; no node was connected." }),
+    }
+}
+
+#[tauri::command]
+async fn vpn_ping_test(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    ping_test_impl(&app, &rt).await
+}
+
+#[tauri::command]
+async fn vpn_speed_test(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    speed_test_impl(&app, &rt).await
+}
+
+#[tauri::command]
+fn vpn_speed_test_cancel(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    rt.speed_cancel.store(true, Ordering::SeqCst);
+    json!({ "ok": true })
+}
+
+/// Windows JSON backup (settings + sources + configs + pins).
+/// Firefox account tokens are deliberately excluded. This is NOT the
+/// Android AES-GCM encrypted envelope; see PARITY_FA.md.
+#[tauri::command]
+fn backup_export(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let Ok(p) = rt.persisted.lock() else {
+        return json!({ "ok": false, "error": "State lock failed." });
+    };
+    let payload = json!({
+        "format": "arminng-windows-backup",
+        "version": 1,
+        "exportedAtMs": now_ms(),
+        "settings": p.settings,
+        "sources": p.sources,
+        "configs": p.configs,
+        "pinnedCountries": p.pinned_countries,
+        "selectedConfigId": p.selected_config_id,
+    });
+    json!({ "ok": true, "backup": payload.to_string(),
+            "sources": p.sources.len(), "configs": p.configs.len() })
+}
+
+#[tauri::command]
+async fn backup_import(app: AppHandle, backup_text: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let parsed: Value = match serde_json::from_str(&backup_text) {
+        Ok(v) => v,
+        Err(e) => return json!({ "ok": false, "error": format!("Invalid backup JSON: {e}") }),
+    };
+    if parsed.get("format").and_then(|v| v.as_str()) != Some("arminng-windows-backup") {
+        return json!({ "ok": false, "error": "Not an ArminNg Windows backup (Android encrypted backups are not importable here)." });
+    }
+    let settings: crate::state::AppSettings = match parsed
+        .get("settings")
+        .cloned()
+        .map(serde_json::from_value)
+        .transpose()
+    {
+        Ok(Some(s)) => s,
+        _ => return json!({ "ok": false, "error": "Backup settings are missing or invalid." }),
+    };
+    let sources: Vec<SourceItem> = parsed
+        .get("sources")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let configs: Vec<ProxyConfig> = parsed
+        .get("configs")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let pinned: Vec<String> = parsed
+        .get("pinnedCountries")
+        .cloned()
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    let selected = parsed
+        .get("selectedConfigId")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string());
+
+    disconnect_vpn_impl(&app, &rt, true).await;
+    let (ns, nc) = (sources.len(), configs.len());
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.settings = settings;
+        p.settings.sanitize();
+        p.sources = sources;
+        p.configs = configs;
+        p.pinned_countries = pinned;
+        p.selected_config_id = selected.filter(|id| p.configs.iter().any(|c| &c.id == id));
+    }
+    rt.save_and_emit_state(&app);
+    rt.add_log(&app, "app", "info", &format!("Backup imported: {ns} sources, {nc} configs."));
+    json!({ "ok": true, "sources": ns, "configs": nc })
+}
+
+/// Export raw config links (Android ResultsExporter equivalent).
+#[tauri::command]
+fn configs_export_text(app: AppHandle, source_id: Option<String>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let Ok(p) = rt.persisted.lock() else {
+        return json!({ "ok": false, "error": "State lock failed." });
+    };
+    let links: Vec<&str> = p
+        .configs
+        .iter()
+        .filter(|c| source_id.as_deref().map(|sid| c.source_id == sid).unwrap_or(true))
+        .map(|c| c.raw.trim())
+        .filter(|r| !r.is_empty())
+        .collect();
+    json!({ "ok": true, "count": links.len(), "text": links.join("\n") })
 }
 
 #[tauri::command]
@@ -2269,6 +3131,238 @@ async fn firefox_signin_cancel(app: AppHandle, signin_id: String) -> Value {
     json!({ "ok": true })
 }
 
+/// Power on/off for the Firefox engine from its own panel (Android
+/// parity): on = switch engine to Firefox and connect with probe;
+/// off = disconnect. Never claims Connected before the probe passes
+/// (connect_firefox_impl owns that).
+#[tauri::command]
+async fn firefox_set_power(app: AppHandle, on: bool) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if !on {
+        return disconnect_vpn_impl(&app, &rt, false).await;
+    }
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.settings.vpn_engine = "firefox".into();
+    }
+    rt.save_and_emit_state(&app);
+    connect_firefox_impl(&app, &rt).await
+}
+
+/// Web sign-in, same flow as Android (FirefoxSheet WebView +
+/// FirefoxCoreManager WebChannel hook): open the official
+/// accounts.firefox.com page in a separate window, answer
+/// fxaccounts:fxa_status / can_link_account in-page, and capture the
+/// sessionToken from fxaccounts:login. The token is handed straight
+/// to the daemon (/api/signin/browser); it is never stored or logged.
+/// Capture uses a blocked navigation to a reserved .invalid host with
+/// the payload in the fragment, intercepted in on_navigation before
+/// anything is loaded, so no token ever leaves the machine.
+#[tauri::command]
+async fn firefox_web_login(app: AppHandle, email: Option<String>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if let Err(e) = rt.firefox.ensure_running(&rt.data_dir).await {
+        return fx_err(&rt, &app, e);
+    }
+    if let Some(win) = app.get_webview_window("fxa-login") {
+        let _ = win.set_focus();
+        return json!({ "ok": true, "alreadyOpen": true });
+    }
+    let email = email.unwrap_or_default().trim().to_string();
+    let mut login_url =
+        "https://accounts.firefox.com/?context=fx_desktop_v3&service=sync&action=email".to_string();
+    if email.contains('@') {
+        login_url.push_str(&format!("&email={}", urlencoding_simple(&email)));
+    }
+    let parsed = match login_url.parse::<tauri::Url>() {
+        Ok(u) => u,
+        Err(e) => return fx_err(&rt, &app, format!("Invalid Firefox login URL: {e}")),
+    };
+    let app_nav = app.clone();
+    let rt_nav = rt.clone();
+    let fallback_email = email.clone();
+    let built = tauri::WebviewWindowBuilder::new(
+        &app,
+        "fxa-login",
+        tauri::WebviewUrl::External(parsed),
+    )
+    .title("Sign in to Firefox")
+    .inner_size(520.0, 720.0)
+    .min_inner_size(380.0, 560.0)
+    .center()
+    .initialization_script(FXA_WEBCHANNEL_HOOK_JS)
+    .on_navigation(move |url| {
+        let host = url.host_str().unwrap_or_default().to_ascii_lowercase();
+        if host == "fxa-capture.arminng.invalid" {
+            let fragment = url.fragment().unwrap_or_default().to_string();
+            let app2 = app_nav.clone();
+            let rt2 = rt_nav.clone();
+            let fallback = fallback_email.clone();
+            tauri::async_runtime::spawn(async move {
+                handle_fxa_capture(&app2, &rt2, &fragment, &fallback).await;
+            });
+            return false;
+        }
+        // Same allow-list as Android isAllowedAuthNavigationUrl.
+        url.scheme() == "https"
+            && (host == "accounts.firefox.com"
+                || host.ends_with(".accounts.firefox.com")
+                || host == "firefox.com"
+                || host.ends_with(".firefox.com")
+                || host == "mozilla.org"
+                || host.ends_with(".mozilla.org")
+                || host == "mozilla.net"
+                || host.ends_with(".mozilla.net")
+                || host == "challenges.cloudflare.com"
+                || host == "www.google.com"
+                || host == "www.gstatic.com"
+                || host == "recaptcha.net"
+                || host.ends_with(".recaptcha.net")
+                || host == "hcaptcha.com"
+                || host.ends_with(".hcaptcha.com"))
+    })
+    .build();
+    match built {
+        Ok(_) => {
+            rt.add_log(&app, "firefox", "info", "Firefox web sign-in window opened.");
+            json!({ "ok": true })
+        }
+        Err(e) => fx_err(&rt, &app, format!("Could not open Firefox web sign-in: {e}")),
+    }
+}
+
+fn urlencoding_simple(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    for b in raw.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' | b'@' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
+async fn handle_fxa_capture(
+    app: &AppHandle,
+    rt: &Arc<AppRuntime>,
+    fragment: &str,
+    fallback_email: &str,
+) {
+    let decoded = percent_decode(fragment);
+    let payload: Value = serde_json::from_str(&decoded).unwrap_or(Value::Null);
+    let token = payload
+        .get("sessionToken")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let captured_email = payload
+        .get("email")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let email = if captured_email.is_empty() {
+        fallback_email.trim().to_string()
+    } else {
+        captured_email
+    };
+    if !firefox::is_valid_session_token(&token) {
+        rt.add_log(app, "firefox", "warn", "FxA web login ignored: invalid session token format.");
+        return;
+    }
+    if email.is_empty() {
+        let _ = app.emit(
+            "event:firefoxWebLogin",
+            json!({ "ok": false, "error": "Firefox web sign-in did not return an email. Use email + password instead." }),
+        );
+        return;
+    }
+    if let Some(win) = app.get_webview_window("fxa-login") {
+        let _ = win.close();
+    }
+    // Token goes straight to the daemon; never persisted or logged.
+    match rt.firefox.signin_browser(&email, &token).await {
+        Ok(state) => {
+            rt.add_log(app, "firefox", "info", "Firefox web sign-in captured; finishing with the core.");
+            if state.step == "done" {
+                let _ = fx_sync_and_emit(app, rt).await;
+            }
+            let _ = app.emit(
+                "event:firefoxWebLogin",
+                json!({ "ok": true, "signin": state.to_json() }),
+            );
+        }
+        Err(e) => {
+            let _ = fx_err(rt, app, e.clone());
+            let _ = app.emit("event:firefoxWebLogin", json!({ "ok": false, "error": e }));
+        }
+    }
+}
+
+fn percent_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or("");
+            if let Ok(v) = u8::from_str_radix(hex, 16) {
+                out.push(v);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// WebChannel hook mirroring Android buildWebChannelHookJs: answers
+/// fxa_status / can_link_account in-page and, on fxaccounts:login,
+/// hands {email, sessionToken} to Rust via a blocked .invalid
+/// navigation (intercepted before load). Only runs on the trusted
+/// accounts.firefox.com origin.
+const FXA_WEBCHANNEL_HOOK_JS: &str = r#"
+(function () {
+  if (location.hostname !== 'accounts.firefox.com' &&
+      !location.hostname.endsWith('.accounts.firefox.com')) return;
+  if (window.__armanHooked) return;
+  window.__armanHooked = true;
+  var reply = function (id, messageId, command, data) {
+    var detail = { id: id, message: { messageId: messageId, command: command, data: data } };
+    window.dispatchEvent(new CustomEvent('WebChannelMessageToContent', { detail: detail }));
+    document.dispatchEvent(new CustomEvent('WebChannelMessageToContent', { detail: detail }));
+  };
+  var sent = '';
+  var onChannel = function (e) {
+    var d = e.detail;
+    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (err) { return; } }
+    if (!d || !d.message) return;
+    var cmd = d.message.command;
+    var messageId = ('messageId' in d.message) ? d.message.messageId : null;
+    if (cmd === 'fxaccounts:fxa_status') {
+      reply(d.id, messageId, cmd, { capabilities: {}, signedInUser: null });
+    } else if (cmd === 'fxaccounts:can_link_account') {
+      reply(d.id, messageId, cmd, { ok: true });
+    } else if (cmd === 'fxaccounts:login' || cmd === 'fxaccounts:oauth_login') {
+      var data = d.message.data || {};
+      var tok = String(data.sessionToken || data.token || '').trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(tok) || tok === sent) return;
+      sent = tok;
+      var payload = encodeURIComponent(JSON.stringify({
+        email: String(data.email || ''), sessionToken: tok
+      }));
+      location.assign('https://fxa-capture.arminng.invalid/#' + payload);
+    }
+  };
+  window.addEventListener('WebChannelMessageToChrome', onChannel, true);
+  document.addEventListener('WebChannelMessageToChrome', onChannel, true);
+})();
+"#;
+
 #[tauri::command]
 async fn firefox_remove_account(app: AppHandle, account_id: String) -> Value {
     let rt = app.state::<Arc<AppRuntime>>().inner().clone();
@@ -2408,6 +3502,9 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
         }
     }
 
+    if settings.skip_private_hosts {
+        targets.retain(|c| !parity::is_private_host(&c.host));
+    }
     if targets.is_empty() {
         return json!({ "ok": false, "error": "No configs to scan." });
     }
@@ -2492,7 +3589,7 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
         ScanOptions {
             method: settings.scan_method,
             mode: settings.scan_mode,
-            concurrency: settings.scan_concurrency as usize,
+            concurrency: (settings.scan_concurrency.min(settings.batch_concurrency) as usize).max(1),
             timeout_ms: settings.scan_timeout_ms,
             test_url: settings.scan_test_url,
             xray_bin_path,
@@ -2758,10 +3855,6 @@ pub fn run() {
             let state_path = data_dir.join("state.json");
             let proxy_backup_path = data_dir.join("proxy-backup.json");
             let xray_dir = data_dir.join("xray");
-            // Installer-bundled Xray resources (tauri.conf.json
-            // bundle.resources). Without resolving resource_dir the
-            // bundled xray.exe was never found at runtime.
-            let bundled_xray_dir = app.path().resource_dir().ok();
 
             let mut startup_logs: Vec<(&'static str, String)> = Vec::new();
 
@@ -2911,13 +4004,7 @@ pub fn run() {
                 }
             });
 
-            let xray_mgr = Arc::new(XrayManager::new(
-                xray_dir,
-                bundled_xray_dir,
-                on_xray_log,
-                on_xray_exit,
-            ));
-            xray_mgr.seed_bundled_resources();
+            let xray_mgr = Arc::new(XrayManager::new(xray_dir, on_xray_log, on_xray_exit));
             let fx_mgr = Arc::new(FirefoxManager::new(on_fx_log));
             fx_mgr.set_resource_dir(app.path().resource_dir().ok());
             let runtime = Arc::new(AppRuntime {
@@ -2936,6 +4023,10 @@ pub fn run() {
                 scan_cancel: StdMutex::new(None),
                 is_quitting: AtomicBool::new(false),
                 connect_gen: AtomicU64::new(0),
+                speed_state: StdMutex::new(SpeedTestState::default()),
+                speed_cancel: AtomicBool::new(false),
+                failed_nodes: StdMutex::new(HashSet::new()),
+                last_auto_scan_ms: AtomicU64::new(now_ms()),
                 xray: xray_mgr,
                 firefox: fx_mgr,
             });
@@ -2965,6 +4056,37 @@ pub fn run() {
                 let rt_bg = runtime.clone();
                 tauri::async_runtime::spawn(async move {
                     let _ = refresh_single_source_impl(&app_bg, &rt_bg, &sub_id).await;
+                });
+            }
+
+            // Auto-scan interval loop (Android autoIntervalMin): checks
+            // every minute; runs a normal scan when the interval elapses.
+            {
+                let app_bg = app_handle.clone();
+                let rt_bg = runtime.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_secs(60)).await;
+                        if rt_bg.is_quitting.load(Ordering::SeqCst) {
+                            return;
+                        }
+                        let interval_min = rt_bg
+                            .persisted
+                            .lock()
+                            .map(|p| p.settings.auto_scan_interval_min)
+                            .unwrap_or(0);
+                        if interval_min == 0 {
+                            continue;
+                        }
+                        let due = now_ms().saturating_sub(rt_bg.last_auto_scan_ms.load(Ordering::SeqCst))
+                            >= interval_min as u64 * 60_000;
+                        let scanning = rt_bg.scan_state.lock().map(|s| s.running).unwrap_or(false);
+                        if due && !scanning {
+                            rt_bg.last_auto_scan_ms.store(now_ms(), Ordering::SeqCst);
+                            rt_bg.add_log(&app_bg, "app", "info", "Auto-scan interval reached; scanning.");
+                            let _ = scan_start(app_bg.clone(), None).await;
+                        }
+                    }
                 });
             }
 
@@ -3012,6 +4134,15 @@ pub fn run() {
             update_settings,
             vpn_connect,
             vpn_disconnect,
+            vpn_next_node,
+            vpn_reload,
+            vpn_ping_test,
+            vpn_speed_test,
+            vpn_speed_test_cancel,
+            backup_export,
+            backup_import,
+            configs_export_text,
+            firefox_web_login,
             config_select,
             proxy_restore,
             xray_ensure,
@@ -3034,6 +4165,8 @@ pub fn run() {
             firefox_select_account,
             firefox_select_server,
             firefox_ping_servers,
+            firefox_set_power,
+            firefox_web_login,
             scan_start,
             scan_single,
             scan_stop,

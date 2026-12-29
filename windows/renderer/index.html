@@ -2290,6 +2290,71 @@
       background: var(--fx-orange-bg);
     }
 
+    /* Firefox sign-in form (dedicated layout; no inline-style reliance) */
+    .fx-form-card {
+      box-sizing: border-box;
+      width: 100%;
+      min-width: 0;
+      padding: 18px;
+      border-radius: 20px;
+      margin-bottom: 12px;
+      overflow: hidden;
+    }
+    .fx-form { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+    .fx-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+    .fx-field label {
+      font-size: 12.5px; font-weight: 600; color: var(--ink-secondary);
+      line-height: 1.45; overflow-wrap: anywhere;
+    }
+    .fx-field input {
+      box-sizing: border-box; width: 100%; min-width: 0;
+      direction: ltr; text-align: left; unicode-bidi: plaintext;
+    }
+    .fx-field-hint { font-size: 11.5px; line-height: 1.5; color: var(--ink-muted); overflow-wrap: anywhere; }
+    .fx-token-toggle {
+      align-self: flex-start; background: none; border: none; cursor: pointer;
+      padding: 2px 0; font-size: 12.5px; font-weight: 600; color: var(--fx-orange);
+    }
+    .fx-token-wrap { display: none; }
+    .fx-token-wrap.open { display: flex; }
+    .fx-form-actions { display: flex; flex-direction: column; gap: 10px; }
+    .fx-form-btn { width: 100%; min-height: 42px; padding: 10px 16px; }
+    .fx-web-btn {
+      width: 100%; min-height: 42px; padding: 10px 16px; border-radius: var(--radius-pill, 999px);
+      border: 1px solid var(--fx-orange-border); background: var(--fx-orange-bg);
+      color: var(--ink-primary); font-weight: 700; cursor: pointer;
+    }
+    .fx-or-row {
+      display: flex; align-items: center; gap: 12px;
+      color: var(--ink-muted); font-size: 11.5px;
+    }
+    .fx-or-row::before, .fx-or-row::after {
+      content: ''; flex: 1; height: 1px; background: var(--hairline);
+    }
+    .fx-signin-status {
+      display: none; flex-direction: column; gap: 10px;
+      padding: 12px 14px; border-radius: 16px;
+      border: 1px solid var(--hairline); background: var(--surface-elevated);
+      min-width: 0;
+    }
+    .fx-signin-status.open { display: flex; }
+    .fx-signin-msg { font-size: 12.5px; line-height: 1.55; color: var(--ink-secondary); overflow-wrap: anywhere; white-space: normal; }
+    .fx-challenge { display: none; flex-direction: column; gap: 10px; min-width: 0; }
+    .fx-challenge.open { display: flex; }
+    .fx-challenge-actions { display: flex; gap: 10px; }
+    .fx-challenge-actions button { flex: 1; min-height: 40px; min-width: 0; }
+    .fx-cancel-btn {
+      border-radius: var(--radius-pill, 999px); border: 1px solid var(--hairline);
+      background: transparent; color: var(--ink-primary); font-weight: 600; cursor: pointer;
+      padding: 10px 16px;
+    }
+    .fx-power-row { display: flex; gap: 10px; margin-bottom: 12px; }
+    .fx-power-row button { flex: 1; min-height: 40px; min-width: 0; }
+    @media (max-width: 460px) {
+      .fx-form-card { padding: 14px; }
+      .fx-challenge-actions { flex-direction: column; }
+    }
+
     /* ========================================================================
        9. FLOATING CAPSULE BOTTOM NAVIGATION BAR (EXACT ANDROID SLIDING PILL)
        ======================================================================== */
@@ -3052,6 +3117,82 @@
       }
       .configs-actions, .logs-actions, .source-actions, .node-actions { flex-wrap: wrap; }
     }
+  
+    /* ========================================================================
+       12. PARITY PASS — uniform spacing system + home action row
+       (general UI/container only; Firefox form internals untouched)
+       ======================================================================== */
+    :root {
+      --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px;
+      --sp-5: 20px; --sp-6: 24px; --sp-7: 32px;
+      --page-pad-x: 18px; --page-pad-top: 10px;
+      --card-pad: 16px; --sheet-pad: 20px; --field-gap: 14px;
+    }
+    html, body { max-width: 100%; overflow-x: hidden; }
+    .screen { padding: var(--page-pad-top) var(--page-pad-x) 104px; }
+    .m3-card, .settings-card, .scanner-hero-card { padding: var(--card-pad); }
+    .server-card, .scanner-summary-card { padding: var(--card-pad); }
+    .section-eyebrow { margin: var(--sp-5) var(--sp-1) var(--sp-2); }
+    .home-top-row, .home-engine-row { gap: var(--sp-2); flex-wrap: wrap; min-width: 0; }
+    .configs-header, .logs-header, .settings-header { gap: var(--sp-3); flex-wrap: wrap; }
+    .configs-actions { gap: var(--sp-2); flex-wrap: wrap; }
+    /* Sheet/dialog container: even inset on every side so nothing hugs edges */
+    .sheet { padding: var(--sheet-pad); max-width: 100%; }
+    .sheet-header { margin-bottom: var(--sp-4); gap: var(--sp-3); }
+    .sheet-body { padding: var(--sp-1) var(--sp-1) var(--sp-2); overflow-x: hidden; }
+    .sheet-title { white-space: normal; overflow: visible; text-overflow: clip; line-height: 1.35; }
+    /* Labels/fields: never clipped by radius or nowrap */
+    .input-group { margin-top: var(--field-gap); min-width: 0; }
+    .input-group label, .setting-label, .setting-row-title, .setting-row-desc {
+      display: block; white-space: normal; overflow: visible;
+      overflow-wrap: anywhere; line-height: 1.45; padding-inline: 2px;
+    }
+    .input-group label { margin-bottom: 6px; }
+    .m3-input, .m3-textarea { width: 100%; max-width: 100%; padding-inline: 14px; }
+    .setting-row { gap: var(--sp-3); padding-block: var(--sp-3); }
+    .accent-row { gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-1); }
+    button { max-width: 100%; }
+    .accent-pill-btn, .tonal-btn { padding-inline: var(--sp-4); line-height: 1.4; }
+    /* Home action row: Ping Test / Next Node / Speed Test (Android parity) */
+    .home-actions {
+      display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: var(--sp-2); margin-top: var(--sp-3);
+    }
+    .home-action-btn {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 5px; min-height: 58px; padding: 10px 6px; min-width: 0;
+      border-radius: 20px; border: 1px solid var(--hairline);
+      background: var(--surface); color: var(--ink-primary);
+      font: inherit; font-size: 12px; font-weight: 700; line-height: 1.3;
+      cursor: pointer; text-align: center; overflow-wrap: anywhere;
+      transition: background-color .18s ease, border-color .18s ease, opacity .18s ease, transform .15s var(--ease-spring);
+    }
+    .home-action-btn svg { flex-shrink: 0; }
+    .home-action-btn:hover:not(:disabled) { background: var(--surface-hover); border-color: var(--hairline-strong); }
+    .home-action-btn:active:not(:disabled) { transform: scale(.97); }
+    .home-action-btn:disabled { opacity: .45; cursor: not-allowed; }
+    .home-action-btn.busy { border-color: var(--status-amber-border); color: var(--status-amber); opacity: 1; }
+    .home-action-btn.ok { border-color: var(--status-green-border); }
+    .home-action-btn.err { border-color: var(--status-red-border); color: var(--status-red-text); }
+    .home-action-sub { font-size: 10.5px; font-weight: 600; color: var(--ink-muted); line-height: 1.35; }
+    .home-actions-status {
+      margin-top: var(--sp-2); padding-inline: var(--sp-1);
+      font-size: 11.5px; line-height: 1.45; color: var(--ink-secondary);
+      overflow-wrap: anywhere; min-height: 1.45em;
+    }
+    .home-actions-status.err { color: var(--status-red-text); }
+    @media (max-width: 560px) {
+      :root { --page-pad-x: 14px; --card-pad: 14px; --sheet-pad: 16px; }
+      .home-actions { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+      .home-action-btn { min-height: 54px; font-size: 11.5px; border-radius: 17px; }
+    }
+    @media (min-width: 900px) {
+      :root { --page-pad-x: 30px; }
+      #screenHome, #screenConfigs { padding: 22px var(--page-pad-x) 28px; }
+      .sheet { padding: 24px; }
+    }
+    @media (min-width: 1320px) { :root { --page-pad-x: 44px; } }
+
   </style>
 </head><body>
   <div class="app-shell">
@@ -3222,6 +3363,25 @@
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
           </span>
         </div>
+
+        <div class="home-actions" id="homeActions" role="group" aria-label="Connection actions">
+          <button class="home-action-btn" id="btnPingTest" type="button" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></svg>
+            <span data-i18n="pingTest">Ping Test</span>
+            <span class="home-action-sub" id="pingTestSub">--</span>
+          </button>
+          <button class="home-action-btn" id="btnNextNode" type="button" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l10 8-10 8V4z"/><path d="M19 5v14"/></svg>
+            <span data-i18n="nextNode">Next Node</span>
+            <span class="home-action-sub" id="nextNodeSub"></span>
+          </button>
+          <button class="home-action-btn" id="btnSpeedTest" type="button" disabled>
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15l4.5-6.5"/><path d="M4.5 19a9 9 0 1 1 15 0"/></svg>
+            <span data-i18n="speedTest">Speed Test</span>
+            <span class="home-action-sub" id="speedTestSub"></span>
+          </button>
+        </div>
+        <div class="home-actions-status" id="homeActionsStatus" aria-live="polite"></div>
 
         <div class="m3-card interactive scanner-summary-card" id="homeScannerCard" role="button" tabindex="0">
           <div class="scanner-icon-box">
@@ -3857,31 +4017,47 @@
           </div>
 
           <div id="fxPaneAccounts" style="display:none">
-            <div class="m3-card" style="padding:14px;border-radius:20px;margin-bottom:12px">
-              <div class="input-group" style="margin-top:0">
-                <label for="inpFxEmail" data-i18n="fxAccountEmail">Firefox account email</label>
-                <input class="m3-input" id="inpFxEmail" type="email" placeholder="you@example.com" autocomplete="username" />
-              </div>
-              <div class="input-group">
-                <label for="inpFxPassword" data-i18n="fxAccountPassword">Password</label>
-                <input class="m3-input" id="inpFxPassword" type="password" placeholder="••••••••" autocomplete="current-password" />
-              </div>
-              <div class="input-group">
-                <label for="inpFxToken" data-i18n="fxAccountToken">…or session token (64 hex, optional)</label>
-                <input class="m3-input mono" id="inpFxToken" type="password" placeholder="session token" />
-              </div>
-              <button class="accent-pill-btn" id="btnFxAddAccount" style="width:100%;height:38px;margin-top:12px" data-i18n="fxAddAccountBtn">Sign in</button>
-              <div id="fxSigninBox" style="display:none;margin-top:12px">
-                <div style="font-size:12px;color:var(--ink-secondary)" id="fxSigninMsg"></div>
-                <div class="input-group" id="fxSigninAnswerWrap" style="display:none">
-                  <label for="inpFxAnswer" data-i18n="fxSigninAnswer">Verification code</label>
-                  <input class="m3-input mono" id="inpFxAnswer" type="text" autocomplete="one-time-code" />
+            <div class="fx-power-row">
+              <button class="accent-pill-btn" id="btnFxPower" data-i18n="fxPowerOn">Connect Firefox VPN</button>
+              <button class="fx-cancel-btn" id="btnFxRefresh" data-i18n="fxRefresh">Refresh</button>
+            </div>
+            <div class="m3-card fx-form-card">
+              <form class="fx-form" id="fxSigninForm" autocomplete="off">
+                <div class="fx-field">
+                  <label for="inpFxEmail" data-i18n="fxAccountEmail">Firefox account email</label>
+                  <input class="m3-input" id="inpFxEmail" type="email" dir="ltr" placeholder="you@example.com" autocomplete="username" />
                 </div>
-                <div style="display:flex;gap:8px;margin-top:10px">
-                  <button class="accent-pill-btn" id="btnFxAnswer" style="flex:1;height:36px;display:none" data-i18n="fxSigninSubmit">Submit</button>
-                  <button class="accent-pill-btn" id="btnFxCancelSignin" style="flex:1;height:36px" data-i18n="fxSigninCancel">Cancel sign-in</button>
+                <div class="fx-field">
+                  <label for="inpFxPassword" data-i18n="fxAccountPassword">Password</label>
+                  <input class="m3-input" id="inpFxPassword" type="password" dir="ltr" placeholder="••••••••" autocomplete="current-password" />
                 </div>
-              </div>
+                <button type="button" class="fx-token-toggle" id="btnFxTokenToggle" aria-expanded="false" data-i18n="fxTokenToggle">Use a session token instead (optional)</button>
+                <div class="fx-field fx-token-wrap" id="fxTokenWrap">
+                  <label for="inpFxToken" data-i18n="fxAccountToken">Session token (64 hex characters, optional)</label>
+                  <input class="m3-input mono" id="inpFxToken" type="password" dir="ltr" placeholder="session token" autocomplete="off" />
+                  <div class="fx-field-hint" data-i18n="fxTokenHint">Only needed if you already have a Firefox session token. It is never stored.</div>
+                </div>
+                <div class="fx-form-actions">
+                  <button type="submit" class="accent-pill-btn fx-form-btn" id="btnFxAddAccount" data-i18n="fxAddAccountBtn">Sign in</button>
+                  <div class="fx-or-row"><span data-i18n="fxOr">or</span></div>
+                  <button type="button" class="fx-web-btn" id="btnFxWebLogin" data-i18n="fxWebLoginBtn">Sign in on the web</button>
+                  <div class="fx-field-hint" data-i18n="fxWebLoginHint">Opens the official Firefox accounts page in a separate window. Your password stays on that page.</div>
+                </div>
+                <div class="fx-signin-status" id="fxSigninBox" role="status" aria-live="polite">
+                  <div class="fx-signin-msg" id="fxSigninMsg"></div>
+                  <div class="fx-challenge" id="fxChallengeWrap">
+                    <div class="fx-field">
+                      <label for="inpFxAnswer" data-i18n="fxSigninAnswer">Verification code</label>
+                      <input class="m3-input mono" id="inpFxAnswer" type="text" dir="ltr" autocomplete="one-time-code" />
+                    </div>
+                    <div class="fx-challenge-actions">
+                      <button type="button" class="accent-pill-btn" id="btnFxAnswer" data-i18n="fxSigninSubmit">Submit code</button>
+                      <button type="button" class="fx-cancel-btn" id="btnFxCancelSignin" data-i18n="fxSigninCancel">Cancel sign-in</button>
+                    </div>
+                  </div>
+                  <button type="button" class="fx-cancel-btn" id="btnFxCancelWaiting" data-i18n="fxSigninCancel">Cancel sign-in</button>
+                </div>
+              </form>
             </div>
             <div class="fx-account-list" id="fxAccountList"></div>
           </div>
@@ -3972,6 +4148,11 @@
         disconnect: () => tauriInvoke('vpn_disconnect'),
         selectConfig: (configId) => tauriInvoke('config_select', { configId: configId || null }),
         restoreSystemProxy: () => tauriInvoke('proxy_restore'),
+        // Parity actions — backend commands proposed for Nietzsche merge;
+        // UI handles missing-command rejection honestly (see handlers).
+        nextNode: () => tauriInvoke('vpn_next_node'),
+        speedTest: () => tauriInvoke('vpn_speed_test'),
+        pingTest: () => tauriInvoke('vpn_ping_test'),
         ensureXray: (forceRedownload) => tauriInvoke('xray_ensure', { forceRedownload: Boolean(forceRedownload) }),
 
         // Sources & Configs
@@ -3996,6 +4177,8 @@
         firefoxSelectAccount: (accountId) => tauriInvoke('firefox_select_account', { accountId }),
         firefoxSelectServer: (serverId) => tauriInvoke('firefox_select_server', { serverId }),
         firefoxPingServers: () => tauriInvoke('firefox_ping_servers'),
+        firefoxWebLogin: (email) => tauriInvoke('firefox_web_login', { email: email || null }),
+        firefoxSetPower: (on) => tauriInvoke('firefox_set_power', { on: Boolean(on) }),
 
         // Scanner
         scanAll: (filter) => tauriInvoke('scan_start', { filter: filter || null }),
@@ -4015,6 +4198,7 @@
         onXrayDownload: (cb) => tauriSubscribe('event:xrayDownload', cb),
         onSystemTheme: (cb) => tauriSubscribe('event:systemTheme', cb),
         onWindowState: (cb) => tauriSubscribe('event:windowState', cb),
+        onFirefoxWebLogin: (cb) => tauriSubscribe('event:firefoxWebLogin', cb),
       };
 
       window.armin = arminBridge;
@@ -4123,9 +4307,51 @@
             onSecondaryContainer: '#3E001A',
           },
         },
+        amber: {
+          labelEn: 'Amber',
+          labelFa: 'کهربایی',
+          dark: {
+            primary: '#FCD34D', onPrimary: '#3F2B00',
+            primaryContainer: '#5A3F00', onPrimaryContainer: '#FFEAB3',
+            secondaryContainer: '#3D2E0A', onSecondaryContainer: '#FFEAB3',
+          },
+          light: {
+            primary: '#9A6700', onPrimary: '#FFFFFF',
+            primaryContainer: '#FFEAB3', onPrimaryContainer: '#2D1B00',
+            secondaryContainer: '#FFEAB3', onSecondaryContainer: '#2D1B00',
+          },
+        },
+        cyan: {
+          labelEn: 'Cyan',
+          labelFa: 'فیروزه‌ای',
+          dark: {
+            primary: '#7AD7F0', onPrimary: '#003640',
+            primaryContainer: '#004E5C', onPrimaryContainer: '#C2F0FC',
+            secondaryContainer: '#10343D', onSecondaryContainer: '#C2F0FC',
+          },
+          light: {
+            primary: '#006879', onPrimary: '#FFFFFF',
+            primaryContainer: '#C2F0FC', onPrimaryContainer: '#001F26',
+            secondaryContainer: '#C2F0FC', onSecondaryContainer: '#001F26',
+          },
+        },
+        monochrome: {
+          labelEn: 'Mono',
+          labelFa: 'مونو',
+          dark: {
+            primary: '#F4F4F6', onPrimary: '#09090B',
+            primaryContainer: '#27272E', onPrimaryContainer: '#FAFAFC',
+            secondaryContainer: '#23232A', onSecondaryContainer: '#FAFAFC',
+          },
+          light: {
+            primary: '#09090B', onPrimary: '#FAFAFC',
+            primaryContainer: '#E6E6EC', onPrimaryContainer: '#09090B',
+            secondaryContainer: '#E6E6EC', onSecondaryContainer: '#09090B',
+          },
+        },
       };
 
-      const ACCENT_ORDER = ['materialYou', 'blue', 'emerald', 'violet', 'rose'];
+      const ACCENT_ORDER = ['materialYou', 'blue', 'emerald', 'violet', 'rose', 'amber', 'cyan', 'monochrome'];
 
       const COUNTRY_NAMES_FA = {
         DE: 'آلمان', FI: 'فنلاند', TR: 'ترکیه', NL: 'هلند', US: 'آمریکا',
@@ -4203,6 +4429,24 @@
           connectingSubFx: 'Connecting Firefox Relay & verifying live tunnel...',
           connectedSub: 'Verified Xray encrypted tunnel',
           connectedSubFx: 'Verified Firefox VPN tunnel',
+          pingTest: 'Ping Test',
+          nextNode: 'Next Node',
+          speedTest: 'Speed Test',
+          actionsNeedConnect: 'Connect first to use Ping Test, Next Node and Speed Test.',
+          actionsConnecting: 'Connecting\u2026 actions unlock once the tunnel is verified.',
+          pingTesting: 'Testing ping\u2026',
+          pingResult: 'Ping: {ms} ms',
+          pingFailed: 'Ping test failed: {err}',
+          nextNodeSwitching: 'Switching to next verified node\u2026',
+          nextNodeNone: 'No other verified node available.',
+          nextNodeFailed: 'Next Node failed: {err}',
+          speedTesting: 'Running speed test (1 MB cap)\u2026',
+          speedResult: 'Down {down} \u00b7 Up {up}',
+          speedUnavailable: 'Speed test is not available right now.',
+          speedFailed: 'Speed test failed: {err}',
+          fxWebLogin: 'Login with web page',
+          fxWebLoginOpening: 'Opening web login\u2026',
+          fxWebLoginUnavailable: 'Web-page login is not available in this build yet; use email/password or session token below.',
           serverLocation: 'SERVER LOCATION',
           firefoxRelayLocation: 'FIREFOX VPN LOCATION',
           noServer: 'No server selected',
@@ -4288,7 +4532,16 @@
           pingingServers: 'Pinging...',
           fxAccountEmail: 'Firefox account email',
           fxAccountPassword: 'Password',
-          fxAccountToken: '…or session token (64 hex, optional)',
+          fxAccountToken: 'Session token (64 hex characters, optional)',
+          fxTokenToggle: 'Use a session token instead (optional)',
+          fxTokenHint: 'Only needed if you already have a Firefox session token. It is never stored.',
+          fxOr: 'or',
+          fxWebLoginBtn: 'Sign in on the web',
+          fxWebLoginHint: 'Opens the official Firefox accounts page in a separate window. Your password stays on that page.',
+          fxWebLoginOpened: 'Firefox web sign-in opened — finish there, then come back.',
+          fxPowerOn: 'Connect Firefox VPN',
+          fxPowerOff: 'Disconnect Firefox VPN',
+          fxRefresh: 'Refresh',
           fxAddAccountBtn: 'Sign in',
           fxNoAccounts: 'No Firefox account signed in yet. Sign in above.',
           fxStatusReady: 'Ready · {n} account(s) signed in',
@@ -4301,7 +4554,7 @@
           fxEnterEmail: 'Enter your Firefox account email',
           fxEnterPassword: 'Enter your password or a session token',
           fxSigninAnswer: 'Verification code',
-          fxSigninSubmit: 'Submit',
+          fxSigninSubmit: 'Submit code',
           fxSigninCancel: 'Cancel sign-in',
           fxSigninFailed: 'Firefox sign-in failed',
           fxAccountReady: 'Signed in',
@@ -4415,6 +4668,24 @@
           connectingSubFx: 'اتصال به رله فایرفاکس و تست واقعی تونل...',
           connectedSub: 'تونل رمزنگاری‌شده Xray برقرار است',
           connectedSubFx: 'تونل رمزنگاری‌شده رله فایرفاکس برقرار است',
+          pingTest: 'تست پینگ',
+          nextNode: 'نود بعدی',
+          speedTest: 'تست سرعت',
+          actionsNeedConnect: 'برای تست پینگ، نود بعدی و تست سرعت اول وصل شوید.',
+          actionsConnecting: 'در حال اتصال… بعد از تأیید تونل فعال می‌شوند.',
+          pingTesting: 'در حال تست پینگ…',
+          pingResult: 'پینگ: {ms} میلی‌ثانیه',
+          pingFailed: 'تست پینگ ناموفق: {err}',
+          nextNodeSwitching: 'در حال رفتن به نود تأییدشده بعدی…',
+          nextNodeNone: 'نود تأییدشده دیگری نیست.',
+          nextNodeFailed: 'نود بعدی ناموفق: {err}',
+          speedTesting: 'در حال تست سرعت (سقف ۱ مگابایت)…',
+          speedResult: 'دانلود {down} · آپلود {up}',
+          speedUnavailable: 'تست سرعت فعلاً در دسترس نیست.',
+          speedFailed: 'تست سرعت ناموفق: {err}',
+          fxWebLogin: 'ورود با صفحه وب',
+          fxWebLoginOpening: 'در حال باز کردن ورود وب…',
+          fxWebLoginUnavailable: 'ورود با صفحه وب هنوز در این بیلد نیست؛ از ایمیل/رمز یا توکن سشن پایین استفاده کنید.',
           serverLocation: 'موقعیت سرور',
           firefoxRelayLocation: 'موقعیت Firefox VPN',
           noServer: 'سروری انتخاب نشده',
@@ -4500,7 +4771,16 @@
           pingingServers: 'در حال تست...',
           fxAccountEmail: 'ایمیل حساب فایرفاکس',
           fxAccountPassword: 'رمز عبور',
-          fxAccountToken: '…یا توکن نشست (۶۴ هگز، اختیاری)',
+          fxAccountToken: 'توکن نشست (۶۴ نویسه هگز، اختیاری)',
+          fxTokenToggle: 'استفاده از توکن نشست (اختیاری)',
+          fxTokenHint: 'فقط اگر توکن نشست فایرفاکس دارید لازم است. هرگز ذخیره نمی‌شود.',
+          fxOr: 'یا',
+          fxWebLoginBtn: 'ورود در وب',
+          fxWebLoginHint: 'صفحه رسمی حساب فایرفاکس در پنجره‌ای جدا باز می‌شود. رمز شما همان‌جا می‌ماند.',
+          fxWebLoginOpened: 'ورود وب فایرفاکس باز شد — آنجا تمام کنید و برگردید.',
+          fxPowerOn: 'اتصال Firefox VPN',
+          fxPowerOff: 'قطع Firefox VPN',
+          fxRefresh: 'تازه‌سازی',
           fxAddAccountBtn: 'ورود',
           fxNoAccounts: 'هنوز حساب فایرفاکسی وارد نشده است. در بالا وارد شوید.',
           fxStatusReady: 'آماده · {n} حساب ثبت‌شده',
@@ -5338,6 +5618,25 @@
           $('heroSubtitle').textContent = isFx ? t('tapToConnectFx') : t('tapToConnect');
         }
 
+        // Parity action row states (honest: only enabled when connected)
+        {
+          const connected = vpn.state === 'connected';
+          const busy = vpn.state === 'connecting';
+          for (const id of ['btnPingTest', 'btnNextNode', 'btnSpeedTest']) {
+            const b = $(id);
+            if (b && !b.classList.contains('busy')) b.disabled = !connected;
+          }
+          const st = $('homeActionsStatus');
+          if (st && !st.dataset.locked) {
+            st.classList.remove('err');
+            st.textContent = connected ? '' : (busy ? t('actionsConnecting') : t('actionsNeedConnect'));
+          }
+          const ps = $('pingTestSub');
+          if (ps && connected && typeof vpn.pingMs === 'number' && vpn.pingMs > 0 && !ps.dataset.locked) {
+            ps.textContent = vpn.pingMs + ' ms';
+          }
+        }
+
         const errBanner = $('homeErrorBanner');
         if (vpn.state === 'error' && vpn.error) {
           $('homeErrorText').textContent = vpn.error;
@@ -5914,6 +6213,9 @@
 
         $('fxModalSubtitle').textContent = fx.coreStatus || 'Firefox core';
 
+        const fxOn = state.vpnStatus && state.vpnStatus.engine === 'firefox'
+          && ['connected', 'connecting'].includes(state.vpnStatus.state);
+        $('btnFxPower').textContent = fxOn ? t('fxPowerOff') : t('fxPowerOn');
         const pingBtn = $('btnFxPingAll');
         pingBtn.disabled = Boolean(fx.pinging);
         pingBtn.style.opacity = fx.pinging ? '0.6' : '1';
@@ -6217,8 +6519,9 @@
         if (res && res.ok) {
           showToast(next === 'firefox' ? t('engineSwitchedFx') : t('engineSwitchedXray'), 2200);
           await refreshAppAndNetInfo();
-        } else if (res && res.error) {
-          showToast(res.error, 3500);
+        } else if (res) {
+          if (res.needsAccount) openFirefoxModal('accounts');
+          if (res.error) showToast(res.error, 3800);
         }
       }
 
@@ -6361,6 +6664,119 @@
             if (res.error) showToast(res.error, 3800);
           }
         });
+
+        // Parity actions: Ping Test / Next Node / Speed Test
+        const setActionStatus = (msg, isErr, lock) => {
+          const st = $('homeActionsStatus');
+          st.textContent = msg || '';
+          st.classList.toggle('err', Boolean(isErr));
+          if (lock) st.dataset.locked = '1'; else delete st.dataset.locked;
+        };
+        const actionBusy = (btn, busy) => {
+          btn.classList.toggle('busy', busy);
+          btn.disabled = busy || state.vpnStatus.state !== 'connected';
+        };
+
+        $('btnPingTest').addEventListener('click', async () => {
+          const btn = $('btnPingTest');
+          if (state.vpnStatus.state !== 'connected') return;
+          btn.classList.remove('ok', 'err'); actionBusy(btn, true);
+          setActionStatus(t('pingTesting'), false, true);
+          try {
+            let ms = null;
+            try {
+              const res = await window.armin.pingTest(); // vpn_ping_test (proposed)
+              if (res && typeof res.pingMs === 'number') ms = res.pingMs;
+              else if (res && res.ok === false) throw new Error(res.error || 'ping failed');
+            } catch (e) {
+              // Backend command may not exist yet: fall back to real scan_single
+              const cfgId = state.vpnStatus.configId || state.selectedConfigId;
+              if (!cfgId) throw e;
+              const res2 = await window.armin.scanSingle(cfgId); // scan_single (existing)
+              const cfg = (state.configs || []).find((c) => c.id === cfgId);
+              if (cfg && typeof cfg.pingMs === 'number') ms = cfg.pingMs;
+              else if (res2 && typeof res2.pingMs === 'number') ms = res2.pingMs;
+            }
+            if (typeof ms === 'number' && ms > 0) {
+              $('pingTestSub').textContent = ms + ' ms';
+              $('pingTestSub').dataset.locked = '1';
+              btn.classList.add('ok');
+              setActionStatus(t('pingResult', { ms }), false, true);
+            } else {
+              btn.classList.add('err');
+              setActionStatus(t('pingFailed', { err: 'no result' }), true, true);
+            }
+          } catch (e) {
+            btn.classList.add('err');
+            setActionStatus(t('pingFailed', { err: String(e && e.message || e) }), true, true);
+          } finally { actionBusy(btn, false); }
+        });
+
+        $('btnNextNode').addEventListener('click', async () => {
+          const btn = $('btnNextNode');
+          if (state.vpnStatus.state !== 'connected') return;
+          btn.classList.remove('ok', 'err'); actionBusy(btn, true);
+          setActionStatus(t('nextNodeSwitching'), false, true);
+          try {
+            let done = false;
+            try {
+              const res = await window.armin.nextNode(); // vpn_next_node (proposed)
+              if (res && res.ok !== false) done = true;
+              else if (res && res.error) throw new Error(res.error);
+            } catch (e) { /* fall through to client-side switch */ }
+            if (!done) {
+              // Client-side Next Node with existing commands:
+              // config_select + vpn_connect on next verified config.
+              const verified = (state.configs || [])
+                .filter((c) => c.verified && typeof c.pingMs === 'number' && c.pingMs > 0)
+                .sort((a, b) => a.pingMs - b.pingMs);
+              const curId = state.vpnStatus.configId || state.selectedConfigId;
+              const idx = verified.findIndex((c) => c.id === curId);
+              const next = verified.length > 1 ? verified[(idx + 1) % verified.length] : null;
+              if (!next || next.id === curId) {
+                btn.classList.add('err');
+                setActionStatus(t('nextNodeNone'), true, true);
+                return;
+              }
+              await window.armin.selectConfig(next.id); // config_select (existing)
+              const res = await window.armin.connect(next.id); // vpn_connect (existing)
+              if (res && !res.ok && !res.canceled) throw new Error(res.error || 'connect failed');
+            }
+            btn.classList.add('ok');
+            setActionStatus('', false, false);
+          } catch (e) {
+            btn.classList.add('err');
+            setActionStatus(t('nextNodeFailed', { err: String(e && e.message || e) }), true, true);
+          } finally { actionBusy(btn, false); }
+        });
+
+        $('btnSpeedTest').addEventListener('click', async () => {
+          const btn = $('btnSpeedTest');
+          if (state.vpnStatus.state !== 'connected') return;
+          btn.classList.remove('ok', 'err'); actionBusy(btn, true);
+          setActionStatus(t('speedTesting'), false, true);
+          try {
+            const res = await window.armin.speedTest(); // vpn_speed_test (proposed, 1 MB cap)
+            if (res && (typeof res.downloadMbps === 'number' || typeof res.uploadMbps === 'number')) {
+              const down = typeof res.downloadMbps === 'number' ? res.downloadMbps.toFixed(2) + ' Mbps' : '--';
+              const up = typeof res.uploadMbps === 'number' ? res.uploadMbps.toFixed(2) + ' Mbps' : '--';
+              $('speedTestSub').textContent = down + ' / ' + up;
+              btn.classList.add('ok');
+              setActionStatus(t('speedResult', { down, up }), false, true);
+            } else if (res && res.ok === false) {
+              throw new Error(res.error || 'speed test failed');
+            } else {
+              btn.classList.add('err');
+              setActionStatus(t('speedUnavailable'), true, true);
+            }
+          } catch (e) {
+            // Honest unavailable state — never fake a result.
+            btn.classList.add('err');
+            $('speedTestSub').textContent = '';
+            setActionStatus(t('speedUnavailable'), true, true);
+          } finally { actionBusy(btn, false); }
+        });
+
 
         $('btnHomeSysProxy').addEventListener('click', async () => {
           const res = await window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
@@ -6589,29 +7005,50 @@
 
         let fxSigninId = null;
         let fxSigninTimer = null;
+        function fxClearSecrets() {
+          $('inpFxPassword').value = '';
+          $('inpFxToken').value = '';
+          $('inpFxAnswer').value = '';
+        }
         function fxShowSignin(signin) {
           const box = $('fxSigninBox');
-          if (!signin) { box.style.display = 'none'; return; }
-          box.style.display = 'block';
-          $('fxSigninMsg').textContent = signin.error || signin.message || signin.step || '';
+          if (!signin) {
+            box.classList.remove('open');
+            $('fxChallengeWrap').classList.remove('open');
+            $('fxSigninMsg').textContent = '';
+            return;
+          }
           const needs = Boolean(signin.needsInput);
-          $('fxSigninAnswerWrap').style.display = needs ? 'block' : 'none';
-          $('btnFxAnswer').style.display = needs ? 'block' : 'none';
-          if (needs) $('inpFxAnswer').focus();
+          const finished = ['done', 'failed', 'cancelled'].includes(signin.step);
+          // Status card only while a sign-in is actually in flight;
+          // the verification field appears ONLY on a real challenge.
+          box.classList.toggle('open', !finished);
+          $('fxChallengeWrap').classList.toggle('open', needs && !finished);
+          $('btnFxCancelWaiting').style.display = needs ? 'none' : '';
+          $('fxSigninMsg').textContent = signin.error || signin.message || signin.step || '';
+          if (needs && !finished) $('inpFxAnswer').focus();
         }
         function fxStopPolling() {
           if (fxSigninTimer) { clearInterval(fxSigninTimer); fxSigninTimer = null; }
         }
+        function fxResetSignin() {
+          fxStopPolling();
+          fxSigninId = null;
+          fxShowSignin(null);
+          fxClearSecrets();
+        }
         async function fxHandleSigninState(signin) {
-          fxShowSignin(signin);
-          if (!signin) return;
+          if (!signin) { fxShowSignin(null); return; }
           if (signin.step === 'done') {
-            fxStopPolling(); fxSigninId = null; fxShowSignin(null);
-            $('inpFxPassword').value = ''; $('inpFxToken').value = '';
+            fxResetSignin();
             showToast(t('fxAccountAdded'), 2400);
+            window.armin.firefoxRefresh().catch(() => {});
           } else if (signin.step === 'failed' || signin.step === 'cancelled') {
-            fxStopPolling(); fxSigninId = null;
-            showToast(signin.error || signin.message || t('fxSigninFailed'), 3600);
+            const msg = signin.error || signin.message || t('fxSigninFailed');
+            fxResetSignin();
+            showToast(msg, 3600);
+          } else {
+            fxShowSignin(signin);
           }
         }
         function fxStartPolling() {
@@ -6620,15 +7057,32 @@
             if (!fxSigninId) { fxStopPolling(); return; }
             const res = await window.armin.firefoxSigninPoll(fxSigninId);
             if (res && res.ok) fxHandleSigninState(res.signin);
+            else if (res && res.error) { fxResetSignin(); showToast(res.error, 3600); }
           }, 2000);
         }
-        $('btnFxAddAccount').addEventListener('click', async () => {
+        async function fxCancelSignin() {
+          const id = fxSigninId;
+          fxResetSignin();
+          if (id) {
+            try { await window.armin.firefoxSigninCancel(id); } catch (e) { /* already reset */ }
+          }
+        }
+        $('btnFxTokenToggle').addEventListener('click', () => {
+          const wrap = $('fxTokenWrap');
+          const open = wrap.classList.toggle('open');
+          $('btnFxTokenToggle').setAttribute('aria-expanded', open ? 'true' : 'false');
+          if (open) $('inpFxToken').focus();
+          else $('inpFxToken').value = '';
+        });
+        $('fxSigninForm').addEventListener('submit', async (e) => {
+          e.preventDefault();
           const email = $('inpFxEmail').value.trim();
           const password = $('inpFxPassword').value;
-          const token = $('inpFxToken').value.trim();
+          const token = $('fxTokenWrap').classList.contains('open') ? $('inpFxToken').value.trim() : '';
           if (!email.includes('@')) return showToast(t('fxEnterEmail'));
           if (!password && !token) return showToast(t('fxEnterPassword'));
           const res = await window.armin.firefoxSigninStart(email, password, token);
+          fxClearSecrets();
           if (res && res.ok && res.signin) {
             fxSigninId = res.signin.id;
             fxHandleSigninState(res.signin);
@@ -6637,23 +7091,58 @@
             showToast((res && res.error) || t('fxSigninFailed'), 3600);
           }
         });
+        $('btnFxWebLogin').addEventListener('click', async () => {
+          const email = $('inpFxEmail').value.trim();
+          fxClearSecrets();
+          const res = await window.armin.firefoxWebLogin(email.includes('@') ? email : '');
+          if (res && res.ok) {
+            showToast(t('fxWebLoginOpened'), 3200);
+            if (res.signin && res.signin.id) {
+              fxSigninId = res.signin.id;
+              fxHandleSigninState(res.signin);
+              if (!res.signin.finished) fxStartPolling();
+            }
+          } else if (res && res.error) {
+            showToast(res.error, 4200);
+          }
+        });
         $('btnFxAnswer').addEventListener('click', async () => {
           if (!fxSigninId) return;
           const value = $('inpFxAnswer').value.trim();
           if (!value) return;
-          const res = await window.armin.firefoxSigninAnswer(fxSigninId, value);
           $('inpFxAnswer').value = '';
+          const res = await window.armin.firefoxSigninAnswer(fxSigninId, value);
           if (res && res.ok) fxHandleSigninState(res.signin);
           else showToast((res && res.error) || t('fxSigninFailed'), 3600);
         });
-        $('btnFxCancelSignin').addEventListener('click', async () => {
-          if (fxSigninId) await window.armin.firefoxSigninCancel(fxSigninId);
-          fxStopPolling(); fxSigninId = null; fxShowSignin(null);
+        $('btnFxCancelSignin').addEventListener('click', fxCancelSignin);
+        $('btnFxCancelWaiting').addEventListener('click', fxCancelSignin);
+        $('btnFxRefresh').addEventListener('click', async () => {
+          const res = await window.armin.firefoxRefresh();
+          if (res && !res.ok && res.error) showToast(res.error, 3600);
         });
-        wireEnterSubmit($('inpFxEmail'), $('btnFxAddAccount'));
-        wireEnterSubmit($('inpFxPassword'), $('btnFxAddAccount'));
-        wireEnterSubmit($('inpFxToken'), $('btnFxAddAccount'));
+        $('btnFxPower').addEventListener('click', async () => {
+          const fxOn = state.vpnStatus && state.vpnStatus.engine === 'firefox'
+            && ['connected', 'connecting'].includes(state.vpnStatus.state);
+          const res = await window.armin.firefoxSetPower(!fxOn);
+          if (res && !res.ok && !res.canceled) {
+            if (res.needsAccount) setFirefoxModalTab('accounts');
+            if (res.error) showToast(res.error, 3800);
+          }
+        });
         wireEnterSubmit($('inpFxAnswer'), $('btnFxAnswer'));
+        if (window.armin.onFirefoxWebLogin) {
+          window.armin.onFirefoxWebLogin((payload) => {
+            if (!payload) return;
+            if (payload.ok && payload.signin) {
+              fxSigninId = payload.signin.id;
+              fxHandleSigninState(payload.signin);
+              if (!payload.signin.finished) fxStartPolling();
+            } else if (payload.error) {
+              showToast(payload.error, 4200);
+            }
+          });
+        }
 
         // Rename modal
         $('btnConfirmRename').addEventListener('click', async () => {

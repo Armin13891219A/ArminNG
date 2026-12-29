@@ -59,6 +59,35 @@ pub struct AppSettings {
     pub scan_timeout_ms: u64,
     #[serde(default = "default_scan_test_url")]
     pub scan_test_url: String,
+    // --- Android parity settings (wired to real backend effects) ---
+    #[serde(default)]
+    pub auto_failover: bool,
+    #[serde(default = "default_routing_mode")]
+    pub routing_mode: String, // global | bypassLan | bypassIran
+    #[serde(default = "default_dns_preset")]
+    pub dns_preset: String, // cloudflare | google | quad9 | adguard | custom
+    #[serde(default)]
+    pub custom_doh_url: String,
+    #[serde(default)]
+    pub bypass_domains: Vec<String>,
+    #[serde(default = "default_true")]
+    pub block_quic: bool,
+    #[serde(default)]
+    pub tls_fragment: bool,
+    #[serde(default = "default_true")]
+    pub enable_local_proxy: bool,
+    #[serde(default)]
+    pub idle_disconnect_min: u32, // 0 = off, clamp 0..=120
+    #[serde(default)]
+    pub auto_scan_interval_min: u32, // 0 = off, clamp 0..=60
+    #[serde(default = "default_true")]
+    pub skip_private_hosts: bool,
+    #[serde(default = "default_batch_concurrency")]
+    pub batch_concurrency: u16, // clamp 1..=32
+    #[serde(default = "default_scan_mode")]
+    pub delay_test_mode: String, // warm | cold (synced with scan_mode)
+    #[serde(default = "default_scan_method")]
+    pub delay_test_type: String, // https | tcp (synced with scan_method)
 }
 
 fn default_theme() -> String {
@@ -97,6 +126,15 @@ fn default_scan_concurrency() -> u16 {
 fn default_scan_timeout_ms() -> u64 {
     5000
 }
+fn default_routing_mode() -> String {
+    "bypassLan".into()
+}
+fn default_dns_preset() -> String {
+    "cloudflare".into()
+}
+fn default_batch_concurrency() -> u16 {
+    32
+}
 fn default_scan_test_url() -> String {
     "https://www.gstatic.com/generate_204".into()
 }
@@ -121,6 +159,20 @@ impl Default for AppSettings {
             scan_concurrency: default_scan_concurrency(),
             scan_timeout_ms: default_scan_timeout_ms(),
             scan_test_url: default_scan_test_url(),
+            auto_failover: false,
+            routing_mode: default_routing_mode(),
+            dns_preset: default_dns_preset(),
+            custom_doh_url: String::new(),
+            bypass_domains: Vec::new(),
+            block_quic: true,
+            tls_fragment: false,
+            enable_local_proxy: true,
+            idle_disconnect_min: 0,
+            auto_scan_interval_min: 0,
+            skip_private_hosts: true,
+            batch_concurrency: default_batch_concurrency(),
+            delay_test_mode: default_scan_mode(),
+            delay_test_type: default_scan_method(),
         }
     }
 }
@@ -132,7 +184,8 @@ impl AppSettings {
         }
         if !matches!(
             self.accent.as_str(),
-            "materialYou" | "blue" | "emerald" | "violet" | "rose"
+            "materialYou" | "blue" | "emerald" | "violet" | "rose" | "amber" | "cyan"
+                | "monochrome"
         ) {
             self.accent = default_accent();
         }
@@ -169,6 +222,34 @@ impl AppSettings {
         }
         self.scan_concurrency = self.scan_concurrency.clamp(1, 32);
         self.scan_timeout_ms = self.scan_timeout_ms.clamp(1500, 15000);
+        if !matches!(self.routing_mode.as_str(), "global" | "bypassLan" | "bypassIran") {
+            self.routing_mode = default_routing_mode();
+        }
+        // Legacy bypass_lan toggle stays in sync with routing mode.
+        self.bypass_lan = self.routing_mode != "global";
+        if !matches!(
+            self.dns_preset.as_str(),
+            "cloudflare" | "google" | "quad9" | "adguard" | "custom"
+        ) {
+            self.dns_preset = default_dns_preset();
+        }
+        let doh = self.custom_doh_url.trim().to_string();
+        self.custom_doh_url =
+            if doh.starts_with("https://") && !doh.chars().any(char::is_whitespace) {
+                doh
+            } else {
+                String::new()
+            };
+        self.bypass_domains = crate::parity::sanitize_bypass_domains(&self.bypass_domains);
+        self.idle_disconnect_min = self.idle_disconnect_min.min(120);
+        self.auto_scan_interval_min = self.auto_scan_interval_min.min(60);
+        self.batch_concurrency = self.batch_concurrency.clamp(1, 32);
+        if !matches!(self.delay_test_mode.as_str(), "warm" | "cold") {
+            self.delay_test_mode = self.scan_mode.clone();
+        }
+        if !matches!(self.delay_test_type.as_str(), "https" | "tcp") {
+            self.delay_test_type = self.scan_method.clone();
+        }
         let url = self.scan_test_url.trim().to_string();
         if url.starts_with("https://") || url.starts_with("http://") {
             self.scan_test_url = url;
@@ -198,6 +279,20 @@ pub struct SettingsPatch {
     pub scan_concurrency: Option<u16>,
     pub scan_timeout_ms: Option<u64>,
     pub scan_test_url: Option<String>,
+    pub auto_failover: Option<bool>,
+    pub routing_mode: Option<String>,
+    pub dns_preset: Option<String>,
+    pub custom_doh_url: Option<String>,
+    pub bypass_domains: Option<Vec<String>>,
+    pub block_quic: Option<bool>,
+    pub tls_fragment: Option<bool>,
+    pub enable_local_proxy: Option<bool>,
+    pub idle_disconnect_min: Option<u32>,
+    pub auto_scan_interval_min: Option<u32>,
+    pub skip_private_hosts: Option<bool>,
+    pub batch_concurrency: Option<u16>,
+    pub delay_test_mode: Option<String>,
+    pub delay_test_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -440,6 +535,30 @@ pub struct PersistedState {
     pub default_sub_seeded: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedTestState {
+    pub phase: String, // idle | downloading | uploading | done | error | canceled
+    pub download_mbps: Option<f64>,
+    pub upload_mbps: Option<f64>,
+    pub bytes_transferred: u64,
+    pub tested_at_ms: Option<u64>,
+    pub error: Option<String>,
+}
+
+impl Default for SpeedTestState {
+    fn default() -> Self {
+        Self {
+            phase: "idle".into(),
+            download_mbps: None,
+            upload_mbps: None,
+            bytes_transferred: 0,
+            tested_at_ms: None,
+            error: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicState {
@@ -450,6 +569,7 @@ pub struct PublicState {
     pub selected_config_id: Option<String>,
     pub vpn_status: VpnStatus,
     pub scan_state: ScanState,
+    pub speed_test: SpeedTestState,
     pub firefox: FirefoxPublicState,
     pub has_proxy_backup: bool,
     pub system_dark: bool,

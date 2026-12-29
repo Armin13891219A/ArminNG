@@ -220,7 +220,6 @@ pub struct FirefoxManager {
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
     child: Mutex<Option<tokio::process::Child>>,
     data_dir: Mutex<Option<PathBuf>>,
-    resource_dir: Mutex<Option<PathBuf>>,
     http: reqwest::Client,
 }
 
@@ -261,8 +260,8 @@ impl FirefoxManager {
         app_data_dir.join("firefox_core")
     }
 
-    /// Tauri resource dir (bundle.resources land here in the NSIS
-    /// install); searched first for the bundled core.
+    /// Tauri resource dir: bundle.resources land here in the NSIS
+    /// install, so the bundled armancore.exe is searched there first.
     pub fn set_resource_dir(&self, dir: Option<PathBuf>) {
         if let Ok(mut slot) = self.resource_dir.lock() {
             *slot = dir;
@@ -443,9 +442,7 @@ impl FirefoxManager {
         let _ = std::fs::remove_file(dir.join("dashboard.addr"));
 
         let mut cmd = tokio::process::Command::new(&bin);
-        cmd.arg("-app")
-            .arg("arminng")
-            .arg("-data-dir")
+        cmd.arg("-app").arg("arminng").arg("-data-dir")
             .arg(&dir)
             .current_dir(&dir)
             .stdin(Stdio::piped())

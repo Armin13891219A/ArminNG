@@ -28,6 +28,15 @@ pub struct XrayConfigOptions<'a> {
     pub allow_lan: bool,
     pub bypass_lan: bool,
     pub dns_server: &'a str,
+    // Android parity options (all wired below; no decorative settings)
+    pub routing_mode: &'a str, // global | bypassLan | bypassIran
+    pub dns_preset: &'a str,
+    pub custom_doh_url: &'a str,
+    pub bypass_domains: &'a [String],
+    pub block_quic: bool,
+    pub tls_fragment: bool,
+    pub enable_local_proxy: bool,
+    pub system_proxy: bool,
 }
 
 fn param_str(params: &Value, keys: &[&str]) -> String {
@@ -543,89 +552,97 @@ pub fn build_xray_config(
     config: &ProxyConfig,
     opts: &XrayConfigOptions<'_>,
 ) -> Result<Value, String> {
-    let proxy_outbound = build_proxy_outbound(config)?;
-    let listen = if opts.allow_lan {
-        "0.0.0.0"
-    } else {
-        "127.0.0.1"
-    };
+    let mut proxy_outbound = build_proxy_outbound(config)?;
+    let listen = if opts.allow_lan { "0.0.0.0" } else { "127.0.0.1" };
+
+    // TLS fragment (Android XrayConfigBuilder): freedom fragment outbound +
+    // dialerProxy sockopt, only for tls/reality non-hysteria nodes.
+    let proto = config.protocol.trim().to_ascii_lowercase();
+    let use_fragment = opts.tls_fragment
+        && matches!(config.security.trim().to_ascii_lowercase().as_str(), "tls" | "reality")
+        && !matches!(proto.as_str(), "hysteria" | "hysteria2" | "hy2");
+    if use_fragment {
+        if let Some(stream) = proxy_outbound.get_mut("streamSettings").and_then(|v| v.as_object_mut()) {
+            let sockopt = stream.entry("sockopt").or_insert_with(|| json!({}));
+            if let Some(so) = sockopt.as_object_mut() {
+                so.insert("dialerProxy".into(), json!("fragment"));
+            }
+        }
+    }
 
     let mut rules: Vec<Value> = Vec::new();
-    if opts.bypass_lan {
-        // Use explicit private CIDRs so Xray never fails with exit code 23 if geoip.dat is absent
+    if opts.block_quic {
+        rules.push(json!({
+            "type": "field", "network": "udp", "port": "443", "outboundTag": "block"
+        }));
+    }
+    // Loopback/private always direct (explicit CIDRs: no geoip.dat dependency).
+    if opts.routing_mode != "global" || opts.bypass_lan {
         rules.push(json!({
             "type": "field",
-            "ip": [
-                "127.0.0.0/8",
-                "10.0.0.0/8",
-                "172.16.0.0/12",
-                "192.168.0.0/16",
-                "169.254.0.0/16",
-                "::1/128",
-                "fc00::/7",
-                "fe80::/10"
-            ],
+            "ip": ["127.0.0.0/8","10.0.0.0/8","172.16.0.0/12","192.168.0.0/16",
+                   "169.254.0.0/16","::1/128","fc00::/7","fe80::/10"],
             "outboundTag": "direct"
         }));
     }
+    if opts.routing_mode == "bypassIran" {
+        rules.push(json!({
+            "type": "field", "domain": ["domain:ir"], "outboundTag": "direct"
+        }));
+        rules.push(json!({
+            "type": "field", "ip": ["geoip:ir"], "outboundTag": "direct"
+        }));
+    }
+    if !opts.bypass_domains.is_empty() {
+        let domains: Vec<String> = opts
+            .bypass_domains
+            .iter()
+            .map(|d| format!("domain:{d}"))
+            .collect();
+        rules.push(json!({
+            "type": "field", "domain": domains, "outboundTag": "direct"
+        }));
+    }
 
-    let dns_server = if opts.dns_server.trim().is_empty() {
-        "1.1.1.1"
-    } else {
-        opts.dns_server.trim()
-    };
+    let dns_servers = crate::parity::dns_servers(opts.dns_preset, opts.custom_doh_url, opts.dns_server);
+
+    // Local proxy toggle: SOCKS inbound always stays (internal ping/speed/
+    // verification); HTTP inbound is only exposed when local proxy or the
+    // Windows system proxy needs it.
+    let mut inbounds = vec![json!({
+        "tag": "socks-in", "listen": listen, "port": opts.socks_port,
+        "protocol": "socks",
+        "settings": { "auth": "noauth", "udp": true },
+        "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] }
+    })];
+    if opts.enable_local_proxy || opts.system_proxy {
+        inbounds.push(json!({
+            "tag": "http-in", "listen": listen, "port": opts.http_port,
+            "protocol": "http", "settings": {},
+            "sniffing": { "enabled": true, "destOverride": ["http", "tls", "quic"] }
+        }));
+    }
+
+    let mut outbounds = vec![
+        proxy_outbound,
+        json!({ "tag": "direct", "protocol": "freedom", "settings": {} }),
+        json!({ "tag": "block", "protocol": "blackhole", "settings": {} }),
+    ];
+    if use_fragment {
+        outbounds.push(json!({
+            "tag": "fragment", "protocol": "freedom",
+            "settings": { "fragment": {
+                "packets": "tlshello", "length": "100-200", "interval": "10-20"
+            } }
+        }));
+    }
 
     Ok(json!({
-        "log": {
-            "loglevel": "warning"
-        },
-        "dns": {
-            "servers": [dns_server, "8.8.8.8"]
-        },
-        "inbounds": [
-            {
-                "tag": "socks-in",
-                "listen": listen,
-                "port": opts.socks_port,
-                "protocol": "socks",
-                "settings": {
-                    "auth": "noauth",
-                    "udp": true
-                },
-                "sniffing": {
-                    "enabled": true,
-                    "destOverride": ["http", "tls", "quic"]
-                }
-            },
-            {
-                "tag": "http-in",
-                "listen": listen,
-                "port": opts.http_port,
-                "protocol": "http",
-                "settings": {},
-                "sniffing": {
-                    "enabled": true,
-                    "destOverride": ["http", "tls", "quic"]
-                }
-            }
-        ],
-        "outbounds": [
-            proxy_outbound,
-            {
-                "tag": "direct",
-                "protocol": "freedom",
-                "settings": {}
-            },
-            {
-                "tag": "block",
-                "protocol": "blackhole",
-                "settings": {}
-            }
-        ],
-        "routing": {
-            "domainStrategy": "AsIs",
-            "rules": rules
-        }
+        "log": { "loglevel": "warning" },
+        "dns": { "servers": dns_servers, "queryStrategy": "UseIPv4" },
+        "inbounds": inbounds,
+        "outbounds": outbounds,
+        "routing": { "domainStrategy": "AsIs", "rules": rules }
     }))
 }
 
