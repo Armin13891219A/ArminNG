@@ -1031,7 +1031,7 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
                 VpnStatus {
                     state: "error".into(),
                     engine: "firefox".into(),
-                    config_id: Some(snap.id),
+                    config_id: Some(snap.id.clone()),
                     active_config_snapshot: Some(snap),
                     ping_ms: None,
                     exit_ip: None,
@@ -2772,6 +2772,7 @@ async fn app_check_updates(app: AppHandle) -> Value {
 // TAURI APPLICATION BOOTSTRAP
 // ============================================================================
 pub fn run() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
