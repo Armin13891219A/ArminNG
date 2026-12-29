@@ -16,12 +16,11 @@ pub const WINDOWS_MANIFEST_ASSET_NAME: &str = "windows-version-release.json";
 /// Same pinned Ed25519 public key as Android (AppUpdater.kt).
 pub const MANIFEST_ED25519_PUBKEY_HEX: &str =
     "cfd1e0fabf7d945c87b64565f244a6280e5afb3cbb1f64a8103e1e143caee4b1";
-/// TODO(release): set to the Drive file id of the mirrored signed Windows
-/// manifest once Saadi publishes it. Empty disables the Drive manifest
-/// fetch (the manifest's own signed `driveUrl` download fallback still
-/// applies). Do not reuse the Android manifest id: that payload is the
-/// Android schema, not the Windows one.
-pub const DRIVE_WINDOWS_MANIFEST_FILE_ID: &str = "";
+/// Drive file id of the mirrored signed Windows manifest
+/// (`windows-version-release.json`, replaced in place every release).
+/// Do not reuse the Android manifest id: that payload is the Android
+/// schema, not the Windows one.
+pub const DRIVE_WINDOWS_MANIFEST_FILE_ID: &str = "1kO05oK8j1mHA71PYphXVhUFfWOAsTYGT";
 
 const GITHUB_HOSTS: [&str; 4] = [
     "github.com",
