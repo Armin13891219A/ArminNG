@@ -5362,13 +5362,13 @@ body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 
         if (percent !== null) {
           percent = Math.min(100, Math.max(0, percent));
           if (total > 0 && (completed === 0 || Math.abs(completed / total * 100 - percent) > 2)) completed = Math.round(total * percent / 100);
-          if (total <= 0 && percent > 0) { total = 100; completed = Math.round(percent); }
+          if (total <= 0) { total = 100; completed = Math.round(percent); }
         }
         // Never let a stale stateUpdated snapshot rewind a live scan to 0%.
         if (running && base.running && total === base.total && completed < (base.completed || 0)) completed = base.completed;
         if (!running && base.running && (stage === 'idle' || stage === 'ready')) {
           // Stale idle snapshot racing live scanProgress: keep live numbers.
-          return { ...base, percent: base.total > 0 ? Math.round(base.completed / base.total * 1000) / 10 : (base.percent || 0) };
+          return { ...base, percent: base.total > 0 ? Math.round(base.completed / base.total * 100) : (base.percent || 0) };
         }
         if (stage === 'done' && total > 0) completed = total;
         return {
@@ -5378,7 +5378,7 @@ body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 
           verified: numOf(raw.verified, raw.verifiedCount, raw.verified_count, raw.working, raw.ok) ?? base.verified ?? 0,
           tcpReachable: numOf(raw.tcpReachable, raw.tcp_reachable, raw.tcp, raw.tcpCount, raw.reachable) ?? base.tcpReachable ?? 0,
           currentId: raw.currentId ?? raw.current_id ?? base.currentId ?? null,
-          percent: total > 0 ? Math.round(Math.min(100, completed / total * 100) * 10) / 10 : (percent ?? 0),
+          percent: total > 0 ? Math.round(Math.min(100, completed / total * 100)) : (percent ?? 0),
         };
       }
       function normalizeVpnStatus(vpn, prev) {
@@ -6181,8 +6181,7 @@ body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 
         const completed = Math.min(sc.completed || 0, total || sc.completed || 0);
         const verifiedLive = sc.verified || 0;
         const tcpLive = sc.tcpReachable || 0;
-        const pct = typeof sc.percent === 'number' ? sc.percent : (total > 0 ? Math.round((completed / total) * 1000) / 10 : 0);
-        const pctText = pct < 10 ? pct.toFixed(1) : String(Math.round(pct));
+        const pct = total > 0 ? Math.round((completed / total) * 100) : Math.round(sc.percent || 0);
 
         const label = t('scanningProgress', { v: verifiedLive, tcp: tcpLive });
         const stats = `${completed}/${total}`;
@@ -6210,22 +6209,20 @@ body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 
         const stagePill = $('scannerStagePill');
         const stageText = $('scannerStageText');
 
-        heroCard?.classList.toggle('scanning', scanning);
-        heroCard?.classList.toggle('done-has-verified', !scanning && verifiedConfigs.length > 0);
+        heroCard.classList.toggle('scanning', scanning);
+        heroCard.classList.toggle('done-has-verified', !scanning && verifiedConfigs.length > 0);
 
-        // Cockpit rebuild (script 3) rescues stageText but drops the pill;
-        // an unguarded stagePill crashed every scanProgress paint at 0%.
-        stagePill?.classList.remove('live', 'done');
+        stagePill.classList.remove('live', 'done');
         if (scanning) {
-          stagePill?.classList.add('live');
-          if (stageText) stageText.textContent = sc.stage === 'fetch' ? 'FETCH' : sc.stage === 'tcp' ? t('stageTcp') : t('stageXray');
+          stagePill.classList.add('live');
+          stageText.textContent = sc.stage === 'fetch' ? 'FETCH' : sc.stage === 'tcp' ? t('stageTcp') : t('stageXray');
         } else if (sc.stage === 'done') {
-          stagePill?.classList.add('done');
-          if (stageText) stageText.textContent = t('stageDone');
+          stagePill.classList.add('done');
+          stageText.textContent = t('stageDone');
         } else if (sc.stage === 'stopped') {
-          if (stageText) stageText.textContent = t('stageStopped');
+          stageText.textContent = t('stageStopped');
         } else {
-          if (stageText) stageText.textContent = t('stageReady');
+          stageText.textContent = t('stageReady');
         }
 
         const scanBtn = $('btnScanAll');
@@ -6238,9 +6235,9 @@ body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 
         // Always paint label/stats/fill/gauge — gating this on `scanning`
         // left the cockpit at a stale 0% whenever events arrived out of order.
         $('scanProgressLabel').textContent = label;
-        $('scanProgressStats').textContent = `${stats} (${pctText}%)`;
-        $('scanProgressFill').style.width = `${scanning ? Math.max(0.5, pct) : pct}%`;
-        const gp = $('gaugePct'); if (gp) gp.textContent = pctText;
+        $('scanProgressStats').textContent = `${stats} (${pct}%)`;
+        $('scanProgressFill').style.width = `${pct}%`;
+        const gp = $('gaugePct'); if (gp) gp.textContent = String(pct);
         progWrap.setAttribute('role', 'progressbar');
         progWrap.setAttribute('aria-valuenow', String(pct));
 
@@ -6252,8 +6249,8 @@ body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 
         const drawerProgWrap = $('drawerScanProgressWrap');
         drawerProgWrap.classList.toggle('visible', scanning || pct > 0);
         $('drawerScanProgressLabel').textContent = label;
-        $('drawerScanProgressStats').textContent = `${stats} (${pctText}%)`;
-        $('drawerScanProgressFill').style.width = `${scanning ? Math.max(0.5, pct) : pct}%`;
+        $('drawerScanProgressStats').textContent = `${stats} (${pct}%)`;
+        $('drawerScanProgressFill').style.width = `${pct}%`;
       }
 
       function buildCountryGroups() {
@@ -8081,8 +8078,8 @@ function syncScanner(){
  const fa=document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';
  const names=fa?['سالم','کشور','کل یکتا','بهترین تأخیر HTTPS']:['Working','Countries','Parsed','Best HTTPS TTFB'];
  document.querySelectorAll('.metric-cell .scanner-stat-lbl').forEach((e,i)=>{const v=names[i]||e.textContent;if(e.textContent!==v)e.textContent=v});
- const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\(([\d.]+)%\)/);const stPct=window.__arminNgUi?.state()?.scanState?.percent;if(typeof stPct==='number')pct=stPct;else if(m)pct=+m[1];else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=f}
- const pctTxt=pct<10?pct.toFixed(1):String(Math.round(pct));if($('gaugePct')&&$('gaugePct').textContent!==pctTxt)$('gaugePct').textContent=pctTxt;
+ const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\(([\d.]+)%\)/);const stPct=window.__arminNgUi?.state()?.scanState?.percent;if(typeof stPct==='number')pct=Math.round(stPct);else if(m)pct=Math.round(+m[1]);else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=Math.round(f)}
+ if($('gaugePct')&&$('gaugePct').textContent!==String(pct))$('gaugePct').textContent=String(pct);
  const stage=($('scannerStageText')?.textContent||'').toUpperCase(),running=card?.classList.contains('scanning');
  document.querySelectorAll('[data-stage-chip]').forEach(ch=>{const k=ch.dataset.stageChip;ch.classList.toggle('active',running&&stage.includes(k));ch.classList.toggle('done',/DONE|تمام|COMPLETE/.test(stage)||(k==='FETCH'&&/TCP|XRAY/.test(stage))||(k==='TCP'&&/XRAY/.test(stage)))});
  const primary=$('btnScannerPrimary');if(primary){primary.classList.toggle('running',!!running);const pl=running?(fa?'توقف و ذخیره':'Stop & Save'):(fa?'شروع اسکن':'Start Scan');if($('scannerPrimaryLabel').textContent!==pl)$('scannerPrimaryLabel').textContent=pl}
