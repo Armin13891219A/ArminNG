@@ -424,6 +424,40 @@ data class ScanUiState(
 }
 
 /**
+ * Maps verified scan results back to each owning source (private sub / imported file)
+ * using normalized dedup keys so a single unified scan populates both Countries and
+ * per-source stats without running a second duplicate probe queue.
+ */
+fun mapVerifiedNodesToSources(
+    verifiedNodes: Iterable<VerifiedNode>,
+    sourceKeysById: Map<String, Set<String>>,
+): Map<String, Map<String, VerifiedNode>> {
+    if (sourceKeysById.isEmpty()) return emptyMap()
+    val ownersByKey = HashMap<String, MutableList<String>>()
+    for ((sourceId, keys) in sourceKeysById) {
+        if (keys.isEmpty()) continue
+        for (k in keys) {
+            ownersByKey.getOrPut(k) { ArrayList(1) }.add(sourceId)
+        }
+    }
+    if (ownersByKey.isEmpty()) return emptyMap()
+    val buckets = LinkedHashMap<String, LinkedHashMap<String, VerifiedNode>>()
+    for (node in verifiedNodes) {
+        if (node.pingMs <= 0) continue
+        val key = node.details.dedupKey()
+        val owners = ownersByKey[key] ?: continue
+        for (sourceId in owners) {
+            val map = buckets.getOrPut(sourceId) { LinkedHashMap() }
+            val prev = map[key]
+            if (prev == null || node.pingMs < prev.pingMs) {
+                map[key] = node
+            }
+        }
+    }
+    return buckets
+}
+
+/**
  * The ONLY subscription preloaded on a fresh install (Armin, 2026-12-27).
  * Existing users keep whatever they saved; see [migrateDefaultLinks].
  */

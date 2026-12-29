@@ -25,6 +25,7 @@ import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.ThemeMode
 import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.XrayEngine
+import app.subscanner.android.core.mapVerifiedNodesToSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -1436,6 +1437,12 @@ object ScanManager {
         _state.update { it.copy(logs = emptyList()) }
     }
 
+    private fun cancelAllSourceProbes() {
+        probeGenerations.values.forEach { it.incrementAndGet() }
+        pinProbeEngine.stopActive()
+        _state.update { it.copy(probingSubIds = emptySet()) }
+    }
+
     fun autoStartOnLaunch(context: Context) {
         init(context)
         if (autoStartedOnLaunch.get() || _state.value.isRunning) return
@@ -1444,21 +1451,12 @@ object ScanManager {
         if (links.isEmpty() && localFiles.isEmpty()) return
         if (!autoStartedOnLaunch.compareAndSet(false, true)) return
         appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
+        // Single unified scan covers both Countries and every sub/file card.
         startScan(context, preserveExistingResults = true)
+        // Refresh private sub quota/expiry metadata only (no duplicate ping queue).
         _state.value.privateSubs.forEach { sub ->
-            if (sub.cachedConfigs.isNotEmpty()) {
-                probePrivateSubConfigs(sub.id)
-            } else {
-                refreshPrivateSub(sub.id) { refreshed ->
-                    if (refreshed != null && refreshed.cachedConfigs.isNotEmpty()) {
-                        probePrivateSubConfigs(sub.id)
-                    }
-                }
-            }
+            refreshPrivateSub(sub.id)
         }
-        _state.value.importedFiles
-            .filter { it.cachedConfigs.isNotEmpty() }
-            .forEach { probeImportedFileConfigs(it.id) }
     }
 
     fun startScan(
@@ -1468,7 +1466,8 @@ object ScanManager {
         onFinished: ((Boolean) -> Unit)? = null,
     ): Boolean {
         init(context)
-        val links = _state.value.privateSubs.map { it.url }.distinct()
+        val subsSnapshot = _state.value.privateSubs
+        val links = subsSnapshot.map { it.url }.distinct()
         val localFiles = _state.value.importedFiles
         var gen = -1
         var job: Job? = null
@@ -1486,11 +1485,15 @@ object ScanManager {
                 if (onFinished != null) {
                     scanFinishedListeners.add(gen to onFinished)
                 }
-                _state.update { it.copy(isRunning = true) }
+                // Cancel any leftover manual single-source probes so one unified run owns all badges.
+                cancelAllSourceProbes()
+                val activeSourceIds = (subsSnapshot.map { it.id } + localFiles.map { it.id }).toSet()
+                _state.update { it.copy(isRunning = true, probingSubIds = activeSourceIds) }
                 job = scope.launch(start = CoroutineStart.LAZY) {
                     runScanLoop(
                         gen, context.applicationContext, links, localFiles,
                         preserveExistingResults, singleCycle,
+                        subsSnapshot,
                     )
                 }
                 scanJob = job
@@ -1504,12 +1507,6 @@ object ScanManager {
         }
         ScanForegroundService.start(context, gen)
         claimedJob.start()
-        _state.value.privateSubs
-            .filter { it.cachedConfigs.isNotEmpty() }
-            .forEach { probePrivateSubConfigs(it.id) }
-        _state.value.importedFiles
-            .filter { it.cachedConfigs.isNotEmpty() }
-            .forEach { probeImportedFileConfigs(it.id) }
         return true
     }
 
@@ -1523,10 +1520,12 @@ object ScanManager {
             job = scanJob
             scanJob = null
             xrayEngine.stopActive()
+            cancelAllSourceProbes()
             val hadResults = _state.value.countries.isNotEmpty()
             _state.update {
                 it.copy(
                     isRunning = false,
+                    probingSubIds = emptySet(),
                     stage = if (it.stage == ScanStage.DONE) ScanStage.DONE else ScanStage.STOPPED,
                 )
             }
@@ -1556,7 +1555,9 @@ object ScanManager {
         localFiles: List<ImportedTextSource>,
         preserveExistingResults: Boolean = false,
         singleCycle: Boolean = false,
+        privateSubs: List<app.subscanner.android.core.PrivateSub> = emptyList(),
     ) {
+        val activeSourceIds = (privateSubs.map { it.id } + localFiles.map { it.id }).toSet()
         var cycle = 1
         try {
             while (isScanActive(gen)) {
@@ -1571,6 +1572,12 @@ object ScanManager {
                         tcpReachable = if (keepOld) it.tcpReachable else 0,
                         xrayChecked = 0,
                         countries = if (keepOld) it.countries else emptyList(),
+                        probingSubIds = activeSourceIds,
+                        privateSubNodeResults = if (keepOld) {
+                            it.privateSubNodeResults
+                        } else {
+                            it.privateSubNodeResults - activeSourceIds
+                        },
                         logs = if (cycle == 1 && !preserveExistingResults) emptyList() else it.logs,
                     )
                 }
@@ -1582,7 +1589,17 @@ object ScanManager {
                     gen,
                 )
 
-                runSingleCycle(gen, appCtx, rawLinks, localFiles, preserveExistingResults = keepOld)
+                try {
+                    runSingleCycle(
+                        gen, appCtx, rawLinks, localFiles,
+                        preserveExistingResults = keepOld,
+                        privateSubs = privateSubs,
+                    )
+                } finally {
+                    if (gen == scanGeneration.get()) {
+                        _state.update { it.copy(probingSubIds = it.probingSubIds - activeSourceIds) }
+                    }
+                }
 
                 val intervalMin = _state.value.settings.autoIntervalMin
                 if (!isScanActive(gen) || singleCycle || intervalMin <= 0) break
@@ -1605,14 +1622,14 @@ object ScanManager {
         } catch (e: Throwable) {
             if (gen == scanGeneration.get()) {
                 appendLog("Scanner error: ${e.message ?: e.javaClass.simpleName}", LogLevel.ERR)
-                _state.update { it.copy(stage = ScanStage.ERROR) }
+                _state.update { it.copy(stage = ScanStage.ERROR, probingSubIds = it.probingSubIds - activeSourceIds) }
             }
         } finally {
             var notifySuccess: Boolean? = null
             synchronized(scanLock) {
                 if (gen == scanGeneration.get()) {
                     xrayEngine.stopActive()
-                    _state.update { it.copy(isRunning = false) }
+                    _state.update { it.copy(isRunning = false, probingSubIds = it.probingSubIds - activeSourceIds) }
                     scanJob = null
                     notifySuccess = !cancelRequested && _state.value.stage == ScanStage.DONE
                 }
@@ -1630,9 +1647,26 @@ object ScanManager {
         rawLinks: List<String>,
         localFiles: List<ImportedTextSource>,
         preserveExistingResults: Boolean = false,
+        privateSubs: List<app.subscanner.android.core.PrivateSub> = emptyList(),
     ) {
         val settings = _state.value.settings
         val rawUniqueLines = LinkedHashSet<String>()
+        val sourceKeysById = HashMap<String, MutableSet<String>>()
+        fun recordSourceLines(sourceId: String, lines: List<String>) {
+            if (lines.isEmpty()) return
+            val bucket = sourceKeysById.getOrPut(sourceId) { LinkedHashSet() }
+            for (raw in lines) {
+                val key = SubParser.parseConfig(raw)?.dedupKey() ?: continue
+                bucket.add(key)
+            }
+        }
+        // Seed known cached config keys for every private sub so ownership tags stay accurate
+        // even when a subscription URL expands into multiple raw files or partially refreshes.
+        for (sub in privateSubs) {
+            if (sub.cachedConfigs.isNotEmpty()) {
+                recordSourceLines(sub.id, sub.cachedConfigs)
+            }
+        }
 
         if (localFiles.isNotEmpty()) {
             val base = importedDir?.let { runCatching { it.canonicalFile }.getOrNull() }
@@ -1644,15 +1678,33 @@ object ScanManager {
                         val content = runCatching { f.readText(Charsets.UTF_8) }.getOrDefault("")
                         val extracted = SubParser.extractConfigLines(content)
                         rawUniqueLines.addAll(extracted)
+                        recordSourceLines(src.id, extracted)
                         appendLog("Loaded ${extracted.size} lines from ${src.fileName}", LogLevel.INFO)
+                    } else if (src.cachedConfigs.isNotEmpty()) {
+                        rawUniqueLines.addAll(src.cachedConfigs)
+                        recordSourceLines(src.id, src.cachedConfigs)
                     }
                 }
             }
         }
         if (!isScanActive(gen)) return
 
-        val subUrls = if (rawLinks.isNotEmpty()) {
-            fetcher.normalizeSubUrls(rawLinks) { msg, lvl -> appendLog(msg, lvl) }
+        val subOwnersByResolvedUrl = LinkedHashMap<String, MutableSet<String>>()
+        val subsByUrl = privateSubs.groupBy { it.url }
+        val subUrls: List<String> = if (rawLinks.isNotEmpty()) {
+            val resolved = LinkedHashSet<String>()
+            for (rawUrl in rawLinks) {
+                if (!isScanActive(gen)) break
+                val owners = subsByUrl[rawUrl]?.map { it.id }.orEmpty()
+                val normalized = fetcher.normalizeSubUrls(listOf(rawUrl)) { msg, lvl -> appendLog(msg, lvl) }
+                for (u in normalized) {
+                    resolved.add(u)
+                    if (owners.isNotEmpty()) {
+                        subOwnersByResolvedUrl.getOrPut(u) { LinkedHashSet() }.addAll(owners)
+                    }
+                }
+            }
+            resolved.toList()
         } else {
             emptyList()
         }
@@ -1682,11 +1734,11 @@ object ScanManager {
             val fetchSem = Semaphore(4)
             val fetchedDone = AtomicInteger(0)
             val totalUrls = subUrls.size
-            val fetchedLists: List<List<String>> = coroutineScope {
+            val fetchedPairs: List<Pair<String, List<String>>> = coroutineScope {
                 subUrls.map { url ->
                     async(Dispatchers.IO) {
                         fetchSem.withPermit {
-                            if (!isScanActive(gen)) return@withPermit emptyList()
+                            if (!isScanActive(gen)) return@withPermit url to emptyList()
                             val list = fetcher.fetchConfigs(url) { msg, lvl -> appendLog(msg, lvl) }
                             val done = fetchedDone.incrementAndGet()
                             val frac = 0.05f + (done.toFloat() / totalUrls.coerceAtLeast(1)) * 0.11f
@@ -1698,15 +1750,21 @@ object ScanManager {
                                 (frac * 100).toInt(),
                                 gen,
                             )
-                            list
+                            url to list
                         }
                     }
                 }.awaitAll()
             }
             if (!isScanActive(gen)) return
-            fetchedLists.forEach { rawUniqueLines.addAll(it) }
+            fetchedPairs.forEach { (url, list) ->
+                rawUniqueLines.addAll(list)
+                subOwnersByResolvedUrl[url]?.forEach { ownerId ->
+                    recordSourceLines(ownerId, list)
+                }
+            }
         }
 
+        val activeSourceIds = (privateSubs.map { it.id } + localFiles.map { it.id }).toSet()
         val allRawConfigs = rawUniqueLines.toList()
         if (allRawConfigs.isEmpty()) {
             appendLog(
@@ -1897,15 +1955,30 @@ object ScanManager {
                             val prev = lastUiPushMs.get()
                             if (now - prev >= 300L) {
                                 lastUiPushMs.set(now)
-                                ResultsExporter.groupByExitIp(verifiedAll)
+                                Pair(
+                                    ResultsExporter.groupByExitIp(verifiedAll),
+                                    mapVerifiedNodesToSources(verifiedAll, sourceKeysById),
+                                )
                             } else {
                                 null
                             }
                         }
                     }
                     if (snapshotGroups != null) {
+                        val (groups, sourceResults) = snapshotGroups
                         val ts = ResultsExporter.nowTimestamp()
-                        _state.update { it.copy(countries = snapshotGroups, lastUpdatedAt = ts) }
+                        _state.update { st ->
+                            val mergedSources = LinkedHashMap(st.privateSubNodeResults)
+                            for (sid in activeSourceIds) {
+                                val found = sourceResults[sid]
+                                if (!found.isNullOrEmpty()) mergedSources[sid] = found
+                            }
+                            st.copy(
+                                countries = groups,
+                                privateSubNodeResults = mergedSources,
+                                lastUpdatedAt = ts,
+                            )
+                        }
                     }
                 },
                 onNodeDone = {
@@ -1918,16 +1991,32 @@ object ScanManager {
             )
             doneCandidates += batch.size
             liveDoneCount.set(doneCandidates)
-            val groupsSnapshot = synchronized(verifiedLock) {
+            val batchPair = synchronized(verifiedLock) {
                 if (okNodes.isNotEmpty() || verifiedAll.isNotEmpty()) {
-                    ResultsExporter.groupByExitIp(verifiedAll)
+                    Pair(
+                        ResultsExporter.groupByExitIp(verifiedAll),
+                        mapVerifiedNodesToSources(verifiedAll, sourceKeysById),
+                    )
                 } else {
-                    emptyList()
+                    Pair(emptyList(), emptyMap())
                 }
             }
+            val groupsSnapshot = batchPair.first
+            val sourceSnapshot = batchPair.second
             if (!preserveExistingResults && groupsSnapshot.isNotEmpty()) {
                 val ts = ResultsExporter.nowTimestamp()
-                _state.update { it.copy(countries = groupsSnapshot, lastUpdatedAt = ts) }
+                _state.update { st ->
+                    val mergedSources = LinkedHashMap(st.privateSubNodeResults)
+                    for (sid in activeSourceIds) {
+                        val found = sourceSnapshot[sid]
+                        if (!found.isNullOrEmpty()) mergedSources[sid] = found
+                    }
+                    st.copy(
+                        countries = groupsSnapshot,
+                        privateSubNodeResults = mergedSources,
+                        lastUpdatedAt = ts,
+                    )
+                }
                 exportsDir?.let { dir ->
                     withContext(Dispatchers.IO) { ResultsExporter.writeToAppExports(dir, groupsSnapshot) }
                 }
@@ -1946,14 +2035,34 @@ object ScanManager {
         }
 
         val elapsedSec = (System.currentTimeMillis() - scanStartMs) / 1000L
-        val finalGroups = synchronized(verifiedLock) {
-            if (verifiedAll.isNotEmpty()) ResultsExporter.groupByExitIp(verifiedAll) else emptyList()
+        val finalPair = synchronized(verifiedLock) {
+            if (verifiedAll.isNotEmpty()) {
+                Pair(
+                    ResultsExporter.groupByExitIp(verifiedAll),
+                    mapVerifiedNodesToSources(verifiedAll, sourceKeysById),
+                )
+            } else {
+                Pair(emptyList(), emptyMap())
+            }
         }
+        val finalGroups = finalPair.first
+        val finalSources = finalPair.second
         if (finalGroups.isNotEmpty()) {
             val ts = ResultsExporter.nowTimestamp()
-            _state.update {
-                it.copy(
+            _state.update { st ->
+                val mergedSources = LinkedHashMap(st.privateSubNodeResults)
+                for (sid in activeSourceIds) {
+                    val found = finalSources[sid]
+                    if (found != null) {
+                        mergedSources[sid] = found
+                    } else if (!preserveExistingResults) {
+                        mergedSources[sid] = emptyMap()
+                    }
+                }
+                st.copy(
                     countries = finalGroups,
+                    privateSubNodeResults = mergedSources,
+                    probingSubIds = st.probingSubIds - activeSourceIds,
                     lastUpdatedAt = ts,
                     totalParsed = uniqueTargets.size,
                     tcpReachable = candidates.size,
@@ -1969,7 +2078,21 @@ object ScanManager {
             val countryCount = finalGroups.size
             appendLog("Complete in ${elapsedSec}s: $finalCount unique Exit IPs across $countryCount countries", LogLevel.OK)
         } else {
-            _state.update { it.copy(stage = ScanStage.DONE, progress = 1f) }
+            _state.update { st ->
+                val mergedSources = if (preserveExistingResults) {
+                    st.privateSubNodeResults
+                } else {
+                    val m = LinkedHashMap(st.privateSubNodeResults)
+                    for (sid in activeSourceIds) m[sid] = emptyMap()
+                    m
+                }
+                st.copy(
+                    privateSubNodeResults = mergedSources,
+                    probingSubIds = st.probingSubIds - activeSourceIds,
+                    stage = ScanStage.DONE,
+                    progress = 1f,
+                )
+            }
             if (preserveExistingResults) {
                 appendLog("Complete in ${elapsedSec}s: 0 new Exit IPs · previous results kept.", LogLevel.WARN)
             } else {

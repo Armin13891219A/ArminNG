@@ -282,8 +282,9 @@ fun ConfigsScreen(
                     sub.isExpired() -> append(if (isFa) " · منقضی‌شده" else " · Expired")
                     days != null -> append(if (isFa) " · $days روز مانده" else " · $days d left")
                 }
-                if (sub.id in state.probingSubIds || sub.id in state.refreshingSubIds) {
-                    append(" · ${s.testingPing}")
+                when {
+                    sub.id in state.probingSubIds -> append(" · ${s.testingPing}")
+                    sub.id in state.refreshingSubIds -> append(if (isFa) " · در حال بروزرسانی…" else " · Updating…")
                 }
             }
             Box(modifier = Modifier.animateItem(fadeInSpec = tween(180), placementSpec = spring(dampingRatio = 0.9f, stiffness = 350f), fadeOutSpec = tween(140)).padding(horizontal = 18.dp)) {
