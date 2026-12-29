@@ -3555,6 +3555,31 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
 .signal-bars{display:inline-flex;align-items:flex-end;gap:1.6px;width:16px;height:12px;direction:ltr}
 .signal-bars i{display:block;width:2.6px;border-radius:1.2px}
 </style>
+
+<style id="live-animation-fix">
+/* Live animation/function fix: transitions must actually run on state change */
+.capsule-seg-pill{transition:transform .34s cubic-bezier(.2,.9,.25,1.15)!important}
+#navActivePill{transition:transform .34s cubic-bezier(.2,.9,.25,1.15)!important}
+.screen{transition:opacity .26s ease,transform .3s cubic-bezier(.2,.9,.25,1.05)!important}
+.telemetry-wrap{transition:grid-template-rows .38s cubic-bezier(.2,.9,.25,1.05),opacity .3s ease,margin .38s ease!important}
+.scanner-progress-fill,.scan-progress-fill{transition:width .35s ease!important}
+#gaugePct{display:inline-block;transition:transform .25s ease,color .25s ease}
+.scanning #gaugePct{color:var(--status-amber,#ffb224)}
+body.connecting .hero-aura{animation-duration:1.6s!important}
+body.connecting .hero-ripple{animation-duration:1.3s!important}
+body.connecting .hero-btn{animation:heroConnectingPulse 1.15s ease-in-out infinite}
+body.connected .hero-btn{animation:none}
+@keyframes heroConnectingPulse{0%,100%{transform:scale(1)}50%{transform:scale(1.045)}}
+body.connecting .status-pill,body.connecting #homeStatusPill{animation:pulseDot 1s ease-in-out infinite}
+.telemetry-btn.busy{opacity:.75;pointer-events:none}
+.telemetry-btn.busy .android-icon{animation:spin .9s linear infinite}
+.scanner-primary{transition:background-color .25s ease,transform .15s ease}
+.scanner-primary:active{transform:scale(.985)}
+.scanner-primary.running .run-dot{animation:pulseDot .8s ease-in-out infinite}
+.country-row,.node-row{transition:background-color .2s ease,transform .15s ease}
+.country-row:active,.node-row:active{transform:scale(.99)}
+@media (prefers-reduced-motion:reduce){body.connecting .hero-btn,.telemetry-btn.busy .android-icon{animation:none!important}}
+</style>
 </head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
@@ -5316,6 +5341,58 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         isMaximized: false,
       };
       window.__arminNgUi = { state: () => state, countryName: (c, f) => localizedCountryName(c, f), flag: (c) => flagSvg(c) };
+      // Backend payloads have shipped with several field spellings across builds
+      // (camelCase / snake_case / percent-only). Normalize every scan/vpn payload
+      // here so live UI never sits at 0% just because a field name differed.
+      const numOf = (...vals) => { for (const v of vals) { const n = Number(v); if (v !== null && v !== undefined && v !== '' && isFinite(n)) return n; } return null; };
+      function normalizeScanState(prog, prev) {
+        const raw = (prog && typeof prog === 'object') ? (prog.scanState || prog.scan_state || prog) : {};
+        const base = prev || { running: false, stage: 'idle', completed: 0, total: 0, verified: 0, tcpReachable: 0, currentId: null };
+        let stage = String(raw.stage || raw.phase || raw.status || base.stage || 'idle').toLowerCase();
+        if (stage === 'fetching' || stage === 'loading') stage = 'fetch';
+        if (stage === 'probing' || stage === 'https' || stage === 'xray-core') stage = 'xray';
+        if (stage === 'complete' || stage === 'completed' || stage === 'finished') stage = 'done';
+        if (stage === 'cancelled' || stage === 'canceled' || stage === 'aborted') stage = 'stopped';
+        const explicitRunning = [raw.running, raw.isRunning, raw.is_running, raw.scanning, raw.active].find((v) => typeof v === 'boolean');
+        const running = explicitRunning !== undefined ? explicitRunning : ['fetch', 'tcp', 'xray', 'scanning', 'running'].includes(stage);
+        let total = numOf(raw.total, raw.totalCount, raw.total_count, raw.count, raw.targets) ?? base.total ?? 0;
+        let completed = numOf(raw.completed, raw.done, raw.checked, raw.tested, raw.current, raw.progressCount, raw.progress_count, raw.processed) ?? base.completed ?? 0;
+        let percent = numOf(raw.percent, raw.percentage, raw.progressPercent, raw.progress_percent);
+        if (percent === null && typeof raw.progress === 'number') percent = raw.progress <= 1 ? raw.progress * 100 : raw.progress;
+        if (percent !== null) {
+          percent = Math.min(100, Math.max(0, percent));
+          if (total > 0 && (completed === 0 || Math.abs(completed / total * 100 - percent) > 2)) completed = Math.round(total * percent / 100);
+          if (total <= 0 && percent > 0) { total = 100; completed = Math.round(percent); }
+        }
+        // Never let a stale stateUpdated snapshot rewind a live scan to 0%.
+        if (running && base.running && total === base.total && completed < (base.completed || 0)) completed = base.completed;
+        if (!running && base.running && (stage === 'idle' || stage === 'ready')) {
+          // Stale idle snapshot racing live scanProgress: keep live numbers.
+          return { ...base, percent: base.total > 0 ? Math.round(base.completed / base.total * 1000) / 10 : (base.percent || 0) };
+        }
+        if (stage === 'done' && total > 0) completed = total;
+        return {
+          ...base, ...raw,
+          running, stage: running && stage === 'idle' ? 'fetch' : stage,
+          completed: Math.max(0, completed), total: Math.max(0, total),
+          verified: numOf(raw.verified, raw.verifiedCount, raw.verified_count, raw.working, raw.ok) ?? base.verified ?? 0,
+          tcpReachable: numOf(raw.tcpReachable, raw.tcp_reachable, raw.tcp, raw.tcpCount, raw.reachable) ?? base.tcpReachable ?? 0,
+          currentId: raw.currentId ?? raw.current_id ?? base.currentId ?? null,
+          percent: total > 0 ? Math.round(Math.min(100, completed / total * 100) * 10) / 10 : (percent ?? 0),
+        };
+      }
+      function normalizeVpnStatus(vpn, prev) {
+        const raw = (vpn && typeof vpn === 'object') ? (vpn.vpnStatus || vpn.vpn_status || vpn) : {};
+        const base = prev || {};
+        let st = String(raw.state || raw.status || base.state || 'disconnected').toLowerCase();
+        if (st === 'on' || st === 'active') st = 'connected';
+        if (st === 'off' || st === 'idle') st = 'disconnected';
+        if (st === 'pending' || st === 'starting') st = 'connecting';
+        return { ...base, ...raw, state: st,
+          configId: raw.configId ?? raw.config_id ?? base.configId ?? null,
+          pingMs: numOf(raw.pingMs, raw.ping_ms, raw.ping) ?? base.pingMs ?? null,
+          engine: raw.engine || base.engine || 'xray' };
+      }
       let cachedAppInfo = null;
       let cachedNetInfo = null;
       let logsCache = [];
@@ -5912,6 +5989,9 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
 
       function renderHome() {
         const vpn = state.vpnStatus;
+        document.body.classList.toggle('connecting', vpn.state === 'connecting');
+        document.body.classList.toggle('connected', vpn.state === 'connected');
+        document.body.classList.toggle('disconnected', vpn.state === 'disconnected' || vpn.state === 'error');
         const isFx = state.settings.vpnEngine === 'firefox';
         const pill = $('homeStatusPill');
         pill.className = 'status-pill ' + (vpn.state !== 'disconnected' ? vpn.state : '');
@@ -6094,10 +6174,11 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
 
       // Android-style Scanner Hero + Drawer progress updater
       function updateScanProgressUI() {
-        const sc = state.scanState || {};
+        const sc = normalizeScanState(state.scanState || {}, state.scanState || {});
+        state.scanState = sc;
         const scanning = Boolean(sc.running);
         const total = sc.total || 0;
-        const completed = sc.completed || 0;
+        const completed = Math.min(sc.completed || 0, total || sc.completed || 0);
         const verifiedLive = sc.verified || 0;
         const tcpLive = sc.tcpReachable || 0;
         const pct = typeof sc.percent === 'number' ? sc.percent : (total > 0 ? Math.round((completed / total) * 1000) / 10 : 0);
@@ -6129,20 +6210,22 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         const stagePill = $('scannerStagePill');
         const stageText = $('scannerStageText');
 
-        heroCard.classList.toggle('scanning', scanning);
-        heroCard.classList.toggle('done-has-verified', !scanning && verifiedConfigs.length > 0);
+        heroCard?.classList.toggle('scanning', scanning);
+        heroCard?.classList.toggle('done-has-verified', !scanning && verifiedConfigs.length > 0);
 
-        stagePill.classList.remove('live', 'done');
+        // Cockpit rebuild (script 3) rescues stageText but drops the pill;
+        // an unguarded stagePill crashed every scanProgress paint at 0%.
+        stagePill?.classList.remove('live', 'done');
         if (scanning) {
-          stagePill.classList.add('live');
-          stageText.textContent = sc.stage === 'tcp' ? t('stageTcp') : t('stageXray');
+          stagePill?.classList.add('live');
+          if (stageText) stageText.textContent = sc.stage === 'fetch' ? 'FETCH' : sc.stage === 'tcp' ? t('stageTcp') : t('stageXray');
         } else if (sc.stage === 'done') {
-          stagePill.classList.add('done');
-          stageText.textContent = t('stageDone');
+          stagePill?.classList.add('done');
+          if (stageText) stageText.textContent = t('stageDone');
         } else if (sc.stage === 'stopped') {
-          stageText.textContent = t('stageStopped');
+          if (stageText) stageText.textContent = t('stageStopped');
         } else {
-          stageText.textContent = t('stageReady');
+          if (stageText) stageText.textContent = t('stageReady');
         }
 
         const scanBtn = $('btnScanAll');
@@ -6151,12 +6234,15 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         $('btnScanAllIcon').innerHTML = '<path d="M82.8 31.1A33 33 0 1 0 83 50"/><path d="M64 12L82 28L62 36"/>';
 
         const progWrap = $('scanProgressWrap');
-        progWrap.classList.toggle('visible', scanning);
-        if (scanning) {
-          $('scanProgressLabel').textContent = label;
-          $('scanProgressStats').textContent = `${stats} (${pctText}%)`;
-          $('scanProgressFill').style.width = `${Math.max(0.5, pct)}%`;
-        }
+        progWrap.classList.toggle('visible', scanning || pct > 0);
+        // Always paint label/stats/fill/gauge — gating this on `scanning`
+        // left the cockpit at a stale 0% whenever events arrived out of order.
+        $('scanProgressLabel').textContent = label;
+        $('scanProgressStats').textContent = `${stats} (${pctText}%)`;
+        $('scanProgressFill').style.width = `${scanning ? Math.max(0.5, pct) : pct}%`;
+        const gp = $('gaugePct'); if (gp) gp.textContent = pctText;
+        progWrap.setAttribute('role', 'progressbar');
+        progWrap.setAttribute('aria-valuenow', String(pct));
 
         // Sync Nodes drawer Scan/Stop button & progress bar
         const drawerScanBtn = $('btnScanDrawer');
@@ -6164,12 +6250,10 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         drawerScanBtn.textContent = scanning ? t('stopScan') : t('scan');
 
         const drawerProgWrap = $('drawerScanProgressWrap');
-        drawerProgWrap.classList.toggle('visible', scanning);
-        if (scanning) {
-          $('drawerScanProgressLabel').textContent = label;
-          $('drawerScanProgressStats').textContent = stats;
-          $('drawerScanProgressFill').style.width = `${Math.max(0.5, pct)}%`;
-        }
+        drawerProgWrap.classList.toggle('visible', scanning || pct > 0);
+        $('drawerScanProgressLabel').textContent = label;
+        $('drawerScanProgressStats').textContent = `${stats} (${pctText}%)`;
+        $('drawerScanProgressFill').style.width = `${scanning ? Math.max(0.5, pct) : pct}%`;
       }
 
       function buildCountryGroups() {
@@ -6471,9 +6555,20 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           const connectNode = async () => {
             closeModal('modalNodes');
             switchNav(0);
-            const res = await window.armin.connect(cfg.id);
-            if (res && !res.ok && !res.canceled && res.error) {
-              showToast(res.error, 3800);
+            state.selectedConfigId = cfg.id;
+            state.vpnStatus = { ...state.vpnStatus, state: 'connecting', configId: cfg.id, error: null };
+            renderHome(); syncHeroAnimation();
+            try {
+              const res = await window.armin.connect(cfg.id);
+              if (res && !res.ok && !res.canceled) {
+                state.vpnStatus = { ...state.vpnStatus, state: 'error', error: res.error || null };
+                renderHome(); syncHeroAnimation();
+                if (res.error) showToast(res.error, 3800);
+              }
+            } catch (e) {
+              state.vpnStatus = { ...state.vpnStatus, state: 'error', error: String(e && e.message || e) };
+              renderHome(); syncHeroAnimation();
+              showToast(String(e && e.message || e), 3800);
             }
           };
 
@@ -6490,7 +6585,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
               testBtn.style.opacity = '0.4';
               const res = await window.armin.scanSingle(cfg.id);
               testBtn.style.opacity = '1';
-              showToast(res.ok ? `${cfg.name}: ${res.latencyMs}ms` : `${cfg.name}: ${res.error || 'failed'}`);
+              showToast(res && res.ok ? `${cfg.name}: ${res.latencyMs ?? res.pingMs ?? '--'}ms` : `${cfg.name}: ${(res && res.error) || 'failed'}`);
               return;
             }
             const delBtn = e.target.closest('[data-del]');
@@ -6499,8 +6594,18 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
               await window.armin.deleteConfig(cfg.id);
               return;
             }
-            await window.armin.selectConfig(cfg.id);
-            showToast(t('selectedNode', { name: cfg.name }), 1800);
+            const prevSel = state.selectedConfigId;
+            state.selectedConfigId = cfg.id;
+            renderNodesDrawer(); renderHome();
+            try {
+              const res = await window.armin.selectConfig(cfg.id);
+              if (res && !res.ok && res.error) throw new Error(res.error);
+              showToast(t('selectedNode', { name: cfg.name }), 1800);
+            } catch (e) {
+              state.selectedConfigId = prevSel;
+              renderNodesDrawer(); renderHome();
+              showToast(String(e && e.message || e), 3500);
+            }
           });
 
           el.addEventListener('dblclick', async (e) => {
@@ -6813,7 +6918,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         screens.forEach((sc, i) => sc.classList.toggle('active', i === idx));
         navButtons.forEach((btn, i) => btn.classList.toggle('active', i === idx));
         positionPill($('navActivePill'), idx);
-        if (idx === 0) positionSeg($('homeModeSeg'), $('homeModePill'), 0);
+        if (idx === 0) { $('screenHome').classList.remove('scanner-mode'); positionSeg($('homeModeSeg'), $('homeModePill'), 0); }
         if (idx === 2) renderLogs();
         syncHeroAnimation();
       }
@@ -6862,17 +6967,31 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         setTimeout(() => $('inpRenameSource').focus(), 100);
       }
 
+      let engineSwitchBusy = false;
       async function switchVpnEngine(engine) {
         const next = engine === 'firefox' ? 'firefox' : 'xray';
-        if (state.settings.vpnEngine === next) return;
-        const res = await window.armin.updateSettings({ vpnEngine: next });
-        if (res && res.ok) {
-          showToast(next === 'firefox' ? t('engineSwitchedFx') : t('engineSwitchedXray'), 2200);
-          await refreshAppAndNetInfo();
-        } else if (res) {
-          if (res.needsAccount) openFirefoxModal('accounts');
-          if (res.error) showToast(res.error, 3800);
-        }
+        if (state.settings.vpnEngine === next || engineSwitchBusy) return;
+        engineSwitchBusy = true;
+        const prev = state.settings.vpnEngine;
+        // Optimistic: pill/hero move now; backend stateUpdated confirms later.
+        state.settings = { ...state.settings, vpnEngine: next };
+        renderHome(); renderSettings();
+        try {
+          const res = await window.armin.updateSettings({ vpnEngine: next });
+          if (!res || res.ok) {
+            showToast(next === 'firefox' ? t('engineSwitchedFx') : t('engineSwitchedXray'), 2200);
+            await refreshAppAndNetInfo();
+          } else {
+            state.settings = { ...state.settings, vpnEngine: prev };
+            renderHome(); renderSettings();
+            if (res.needsAccount) openFirefoxModal('accounts');
+            if (res.error) showToast(res.error, 3800);
+          }
+        } catch (e) {
+          state.settings = { ...state.settings, vpnEngine: prev };
+          renderHome(); renderSettings();
+          showToast(String(e && e.message || e), 3800);
+        } finally { engineSwitchBusy = false; }
       }
 
       async function refreshOneSource(sourceId, btnEl) {
@@ -7000,18 +7119,29 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           void rip.offsetWidth;
           rip.classList.add('pop');
 
-          if (state.vpnStatus.state === 'connected' || state.vpnStatus.state === 'connecting') {
-            await window.armin.disconnect();
-            return;
-          }
-
-          const targetId = state.settings.vpnEngine === 'firefox' ? null : state.selectedConfigId;
-          const res = await window.armin.connect(targetId);
-          if (res && !res.ok && !res.canceled) {
-            if (res.needsAccount) {
-              openFirefoxModal('accounts');
+          const prevVpn = { ...state.vpnStatus };
+          try {
+            if (state.vpnStatus.state === 'connected' || state.vpnStatus.state === 'connecting') {
+              state.vpnStatus = { ...state.vpnStatus, state: 'disconnected', error: null };
+              renderHome(); syncHeroAnimation();
+              const dres = await window.armin.disconnect();
+              if (dres && !dres.ok && dres.error) throw new Error(dres.error);
+              return;
             }
-            if (res.error) showToast(res.error, 3800);
+            const targetId = state.settings.vpnEngine === 'firefox' ? null : state.selectedConfigId;
+            state.vpnStatus = { ...state.vpnStatus, state: 'connecting', error: null, configId: targetId || state.vpnStatus.configId };
+            renderHome(); syncHeroAnimation();
+            const res = await window.armin.connect(targetId);
+            if (res && !res.ok && !res.canceled) {
+              state.vpnStatus = { ...prevVpn, state: 'error', error: res.error || prevVpn.error };
+              renderHome(); syncHeroAnimation();
+              if (res.needsAccount) openFirefoxModal('accounts');
+              if (res.error) showToast(res.error, 3800);
+            }
+          } catch (e) {
+            state.vpnStatus = { ...prevVpn, state: 'error', error: String(e && e.message || e) };
+            renderHome(); syncHeroAnimation();
+            showToast(String(e && e.message || e), 3800);
           }
         });
 
@@ -7205,13 +7335,30 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           }
         });
 
+        let scanToggleBusy = false;
         $('btnScanAll').addEventListener('click', async () => {
-          if (state.scanState.running) {
-            await window.armin.stopScan();
-          } else {
-            const res = await window.armin.scanAll();
-            if (!res.ok && res.error) showToast(res.error, 3500);
-          }
+          if (scanToggleBusy) return;
+          scanToggleBusy = true;
+          const prevScan = { ...state.scanState };
+          try {
+            if (state.scanState.running) {
+              state.scanState = normalizeScanState({ ...state.scanState, stage: 'stopped', running: false }, state.scanState);
+              updateScanProgressUI();
+              const res = await window.armin.stopScan();
+              if (res && !res.ok && res.error) throw new Error(res.error);
+            } else {
+              // Optimistic live state so gauge/metrics move immediately;
+              // scanProgress events then drive real numbers.
+              state.scanState = normalizeScanState({ running: true, stage: 'fetch', completed: 0, total: state.configs.length || 0, verified: 0, tcpReachable: 0 }, null);
+              updateScanProgressUI();
+              const res = await window.armin.scanAll();
+              if (res && !res.ok) throw new Error(res.error || 'scan failed');
+            }
+          } catch (e) {
+            state.scanState = prevScan;
+            updateScanProgressUI();
+            showToast(String(e && e.message || e), 3500);
+          } finally { scanToggleBusy = false; }
         });
 
         $('btnAddOpen').addEventListener('click', () => {
@@ -7744,13 +7891,21 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         wireEvents();
 
         window.armin.onStateUpdated((next) => {
-          state = { ...state, ...next };
+          if (!next || typeof next !== 'object') return;
+          const merged = { ...state, ...next };
+          if (next.settings) merged.settings = { ...state.settings, ...next.settings };
+          if (next.scanState || next.scan_state) merged.scanState = normalizeScanState(next.scanState || next.scan_state, state.scanState);
+          if (next.vpnStatus || next.vpn_status) merged.vpnStatus = normalizeVpnStatus(next.vpnStatus || next.vpn_status, state.vpnStatus);
+          state = merged;
           renderAll();
+          updateScanProgressUI();
+          syncHeroAnimation();
         });
 
         window.armin.onVpnStatus((vpn) => {
           const prev = state.vpnStatus.state;
-          state.vpnStatus = vpn;
+          state.vpnStatus = normalizeVpnStatus(vpn, state.vpnStatus);
+          syncHeroAnimation();
           renderHome();
           if ($('modalNodes').classList.contains('open')) renderNodesDrawer();
           if ($('modalFirefox').classList.contains('open')) renderFirefoxModal();
@@ -7760,8 +7915,9 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         });
 
         window.armin.onScanProgress((prog) => {
-          state.scanState = prog;
+          state.scanState = normalizeScanState(prog, state.scanState);
           updateScanProgressUI();
+          if (state.scanState.stage === 'done' || state.scanState.stage === 'stopped') renderConfigs();
         });
 
         window.armin.onLog((entry) => {
@@ -7791,7 +7947,10 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           window.armin.getLogs(),
         ]);
 
-        state = { ...state, ...initial };
+        state = { ...state, ...initial,
+          settings: { ...state.settings, ...((initial && initial.settings) || {}) },
+          scanState: normalizeScanState((initial && (initial.scanState || initial.scan_state)) || {}, state.scanState),
+          vpnStatus: normalizeVpnStatus((initial && (initial.vpnStatus || initial.vpn_status)) || {}, state.vpnStatus) };
         logsCache = Array.isArray(existingLogs) ? existingLogs : [];
 
         renderAll();
@@ -7822,7 +7981,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
    trackPath.setAttribute('d',`M ${Math.min(W,xEnd+10)} ${cy} H ${W-2}`);
    const amp=4*Math.sin(Math.PI*Math.min(1,Math.max(0,p/100))); let d='';
    for(let x=2;x<=Math.max(2,xEnd);x+=2){const y=cy+amp*Math.sin((x/28)*Math.PI*2+phase); d+=(x===2?'M':'L')+x.toFixed(1)+' '+y.toFixed(1)+' ';}
-   wave.setAttribute('d',d); phase+=0.18; requestAnimationFrame(draw);}
+   wave.setAttribute('d',d); phase+=0.18; if(track.offsetParent!==null||track.clientWidth>0)requestAnimationFrame(draw);else setTimeout(()=>requestAnimationFrame(draw),400);}
   draw();
  });}
  initWavy(); new MutationObserver(()=>initWavy()).observe(document.body,{childList:true,subtree:true});
@@ -7922,7 +8081,7 @@ function syncScanner(){
  const fa=document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';
  const names=fa?['سالم','کشور','کل یکتا','بهترین تأخیر HTTPS']:['Working','Countries','Parsed','Best HTTPS TTFB'];
  document.querySelectorAll('.metric-cell .scanner-stat-lbl').forEach((e,i)=>{const v=names[i]||e.textContent;if(e.textContent!==v)e.textContent=v});
- const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\(([\d.]+)%\)/);if(m)pct=+m[1];else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=f}
+ const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\(([\d.]+)%\)/);const stPct=window.__arminNgUi?.state()?.scanState?.percent;if(typeof stPct==='number')pct=stPct;else if(m)pct=+m[1];else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=f}
  const pctTxt=pct<10?pct.toFixed(1):String(Math.round(pct));if($('gaugePct')&&$('gaugePct').textContent!==pctTxt)$('gaugePct').textContent=pctTxt;
  const stage=($('scannerStageText')?.textContent||'').toUpperCase(),running=card?.classList.contains('scanning');
  document.querySelectorAll('[data-stage-chip]').forEach(ch=>{const k=ch.dataset.stageChip;ch.classList.toggle('active',running&&stage.includes(k));ch.classList.toggle('done',/DONE|تمام|COMPLETE/.test(stage)||(k==='FETCH'&&/TCP|XRAY/.test(stage))||(k==='TCP'&&/XRAY/.test(stage)))});
