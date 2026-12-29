@@ -219,6 +219,9 @@ pub struct FirefoxManager {
     bridge_running: Arc<AtomicBool>,
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
     child: Mutex<Option<tokio::process::Child>>,
+    /// Serializes adopt/spawn so concurrent UI/VPN calls cannot
+    /// race two daemons onto the same data folder (exit code 3).
+    ensure_lock: tokio::sync::Mutex<()>,
     data_dir: Mutex<Option<PathBuf>>,
     resource_dir: Mutex<Option<PathBuf>>,
     http: reqwest::Client,
@@ -238,6 +241,82 @@ fn url_encode_segment(s: &str) -> String {
     out
 }
 
+/// Spawn arguments for the arman core daemon.
+///
+/// Upstream `cmd/arman-vpn-core` (pinned commit dd90ff9) defines
+/// `-app` as a BOOLEAN flag ("started by the desktop app") and
+/// rejects any positional argument with exit code 2
+/// ("unexpected arguments: ..."). Passing `-app arminng` therefore
+/// killed the daemon instantly on every start — the reported
+/// "Firefox exit error". Android likewise passes no app name.
+pub fn core_spawn_args(data_dir: &Path) -> Vec<String> {
+    vec![
+        "-app".to_string(),
+        "-data-dir".to_string(),
+        data_dir.to_string_lossy().into_owned(),
+    ]
+}
+
+/// Redact anything credential-shaped from a daemon stderr line
+/// before it reaches the UI or the log: 64-hex session tokens,
+/// bearer/basic values, and password/token assignments.
+pub fn redact_stderr_line(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    for word in line.split_whitespace() {
+        let lower = word.to_ascii_lowercase();
+        let is_hex_token = word.len() >= 32
+            && word.bytes().all(|b| b.is_ascii_hexdigit());
+        if is_hex_token
+            || lower.starts_with("password=")
+            || lower.starts_with("token=")
+            || lower.starts_with("session_token=")
+            || lower.starts_with("authorization:")
+        {
+            out.push_str("[redacted] ");
+        } else {
+            out.push_str(word);
+            out.push(' ');
+        }
+    }
+    out.trim_end().chars().take(240).collect()
+}
+
+/// Human, actionable exit error: resolved core path, exit code
+/// (upstream: 1 error, 2 bad arguments, 3 another copy serves the
+/// data folder, 4 dashboard address held) and the redacted
+/// stderr tail — never just a raw code.
+pub fn format_core_exit_error(
+    core_path: &Path,
+    exit_code: Option<i32>,
+    stderr_tail: &[String],
+) -> String {
+    let reason = match exit_code {
+        Some(2) => "bad startup arguments (app/core version mismatch)",
+        Some(3) => "another Firefox core copy already serves the data folder",
+        Some(4) => "the dashboard address 127.0.0.1:10820 is held by another program",
+        Some(1) => "the core reported an internal error",
+        _ => "the core stopped unexpectedly",
+    };
+    let code = exit_code.map(|c| c.to_string()).unwrap_or_else(|| "unknown".into());
+    let tail = stderr_tail
+        .iter()
+        .map(|l| redact_stderr_line(l))
+        .filter(|l| !l.is_empty())
+        .collect::<Vec<_>>()
+        .join(" | ");
+    if tail.is_empty() {
+        format!(
+            "Firefox core exited (code {code}: {reason}). Core: {}. See the Firefox log in the data folder.",
+            core_path.display()
+        )
+    } else {
+        format!(
+            "Firefox core exited (code {code}: {reason}): {tail}. Core: {}",
+            core_path.display()
+        )
+    }
+}
+
 impl FirefoxManager {
     pub fn new(on_log: FirefoxLogCallback) -> Self {
         let http = reqwest::Client::builder()
@@ -251,6 +330,7 @@ impl FirefoxManager {
             bridge_running: Arc::new(AtomicBool::new(false)),
             stop_tx: Mutex::new(None),
             child: Mutex::new(None),
+            ensure_lock: tokio::sync::Mutex::new(()),
             data_dir: Mutex::new(None),
             resource_dir: Mutex::new(None),
             http,
@@ -413,6 +493,7 @@ impl FirefoxManager {
     /// bundled core and wait for its dashboard API (Android
     /// `ensureRunning`).
     pub async fn ensure_running(&self, app_data_dir: &Path) -> Result<(), String> {
+        let _guard = self.ensure_lock.lock().await;
         let dir = self.remember_dir(app_data_dir);
         std::fs::create_dir_all(&dir).map_err(|e| format!("Firefox core dir: {e}"))?;
 
@@ -421,6 +502,15 @@ impl FirefoxManager {
             && self.api_get("/api/status").await.is_ok()
         {
             return Ok(());
+        }
+
+        // A previous child that is no longer answering is stale or
+        // wedged; stop it so the fresh spawn can bind the dashboard
+        // instead of exiting with code 3/4.
+        let stale = self.child.lock().ok().and_then(|mut g| g.take());
+        if let Some(mut stale) = stale {
+            let _ = stale.start_kill();
+            let _ = stale.wait().await;
         }
 
         let bin = self.core_binary(app_data_dir).ok_or_else(|| {
@@ -443,8 +533,7 @@ impl FirefoxManager {
         let _ = std::fs::remove_file(dir.join("dashboard.addr"));
 
         let mut cmd = tokio::process::Command::new(&bin);
-        cmd.arg("-app").arg("arminng").arg("-data-dir")
-            .arg(&dir)
+        cmd.args(core_spawn_args(&dir))
             .current_dir(&dir)
             .stdin(Stdio::piped())
             .stdout(Stdio::null())
@@ -459,17 +548,22 @@ impl FirefoxManager {
             .spawn()
             .map_err(|e| format!("Could not start Firefox core {}: {e}", bin.display()))?;
 
-        // Drain stderr so the pipe never blocks the daemon; keep the
-        // last line for an honest error if it exits early.
-        let last_stderr = Arc::new(Mutex::new(String::new()));
+        // Drain stderr so the pipe never blocks the daemon; keep a
+        // short tail for an honest error if it exits early. In -app
+        // mode the first stderr line on failure is
+        // "app-error: <code> <detail>".
+        let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
         if let Some(stderr) = child.stderr.take() {
-            let slot = last_stderr.clone();
+            let slot = stderr_tail.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(stderr).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
                     if !line.trim().is_empty() {
                         if let Ok(mut g) = slot.lock() {
-                            *g = line.chars().take(180).collect();
+                            g.push(line);
+                            if g.len() > 8 {
+                                g.remove(0);
+                            }
                         }
                     }
                 }
@@ -481,19 +575,21 @@ impl FirefoxManager {
         (self.on_log)("info", &format!("Firefox core started ({})", bin.display()));
 
         for _ in 0..48 {
-            let exited = self
+            let exit_status = self
                 .child
                 .lock()
                 .ok()
-                .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()))
-                .is_some();
-            if exited {
-                let why = last_stderr.lock().map(|g| g.clone()).unwrap_or_default();
-                return Err(if why.is_empty() {
-                    "Firefox core exited during startup".to_string()
-                } else {
-                    format!("Firefox core exited: {why}")
-                });
+                .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
+            if let Some(status) = exit_status {
+                // Give the stderr drain a beat to deliver the tail.
+                tokio::time::sleep(Duration::from_millis(120)).await;
+                let tail = stderr_tail.lock().map(|g| g.clone()).unwrap_or_default();
+                let message = format_core_exit_error(&bin, status.code(), &tail);
+                (self.on_log)("error", &message);
+                if let Ok(mut slot) = self.child.lock() {
+                    *slot = None;
+                }
+                return Err(message);
             }
             if Self::read_local_token(&dir).is_some()
                 && Self::read_dashboard_addr(&dir).is_some()
@@ -948,6 +1044,29 @@ fn split_authority(auth: &str, default_port: u16) -> Result<(String, u16), Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn spawn_args_have_no_positional_argument() {
+        // Regression: `-app arminng` made the daemon exit 2 with
+        // "unexpected arguments: arminng" on every start.
+        let args = core_spawn_args(Path::new("C:/data/firefox_core"));
+        assert_eq!(args, vec!["-app", "-data-dir", "C:/data/firefox_core"]);
+    }
+
+    #[test]
+    fn exit_error_is_actionable_and_redacted() {
+        let tail = vec![
+            "app-error: 2 unexpected arguments".to_string(),
+            format!("token={}", "a".repeat(64)),
+        ];
+        let msg = format_core_exit_error(Path::new("C:/app/armancore.exe"), Some(2), &tail);
+        assert!(msg.contains("code 2"));
+        assert!(msg.contains("bad startup arguments"));
+        assert!(msg.contains("armancore.exe"));
+        assert!(!msg.contains(&"a".repeat(64)));
+        let msg3 = format_core_exit_error(Path::new("armancore.exe"), Some(3), &[]);
+        assert!(msg3.contains("another Firefox core copy"));
+    }
 
     #[test]
     fn session_token_validation() {

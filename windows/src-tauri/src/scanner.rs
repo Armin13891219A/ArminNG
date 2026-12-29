@@ -542,17 +542,20 @@ async fn scan_single_via_xray(
     }
 }
 
-pub async fn scan_configs<F>(
+pub async fn scan_configs<F, G>(
     targets: Vec<ProxyConfig>,
     opts: ScanOptions,
     cancel_rx: watch::Receiver<bool>,
+    on_start: G,
     on_result: F,
 ) where
     F: Fn(ScanResult) + Send + Sync + 'static,
+    G: Fn(String) + Send + Sync + 'static,
 {
     let concurrency = opts.concurrency.clamp(1, 32);
     let sem = Arc::new(Semaphore::new(concurrency));
     let on_result = Arc::new(on_result);
+    let on_start = Arc::new(on_start);
     let opts = Arc::new(opts);
 
     let mut handles = Vec::with_capacity(targets.len());
@@ -570,6 +573,7 @@ pub async fn scan_configs<F>(
             break;
         }
 
+        on_start(cfg.id.clone());
         let opts_c = opts.clone();
         let cb = on_result.clone();
         let cancel_c = cancel_rx.clone();

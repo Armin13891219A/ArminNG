@@ -406,6 +406,60 @@ pub struct ScanState {
     #[serde(default)]
     pub tcp_reachable: usize,
     pub current_id: Option<String>,
+    /// completed/total*100 rounded to 1 decimal (0.0 when total is 0).
+    /// Integer percent stayed 0% for most of a large HTTPS scan.
+    #[serde(default)]
+    pub percent: f64,
+    /// Configs whose probe has started (started >= completed).
+    #[serde(default)]
+    pub started: usize,
+    /// started - completed: probes currently in flight.
+    #[serde(default)]
+    pub in_flight: usize,
+    /// Fastest verified latency seen in this scan.
+    #[serde(default)]
+    pub best_ping_ms: Option<u64>,
+    /// Distinct verified country codes seen in this scan.
+    #[serde(default)]
+    pub countries: usize,
+    #[serde(default)]
+    pub country_codes: Vec<String>,
+}
+
+impl ScanState {
+    pub fn percent_of(completed: usize, total: usize) -> f64 {
+        if total == 0 { return 0.0; }
+        ((completed as f64 * 1000.0 / total as f64).round() / 10.0).min(100.0)
+    }
+    /// Recompute derived fields; call before every emit.
+    pub fn refresh(&mut self) {
+        self.percent = Self::percent_of(self.completed, self.total);
+        self.in_flight = self.started.saturating_sub(self.completed);
+        self.countries = self.country_codes.len();
+    }
+    pub fn record_start(&mut self, id: &str) {
+        self.started += 1;
+        self.current_id = Some(id.to_string());
+        self.refresh();
+    }
+    pub fn record_result(&mut self, ok: bool, tcp_ok: bool, latency_ms: Option<u64>, country_code: Option<&str>) {
+        self.completed += 1;
+        if tcp_ok { self.tcp_reachable += 1; }
+        if ok {
+            self.verified += 1;
+            if let Some(ms) = latency_ms {
+                self.best_ping_ms = Some(self.best_ping_ms.map_or(ms, |b| b.min(ms)));
+            }
+            if let Some(cc) = country_code {
+                let cc = cc.trim().to_ascii_uppercase();
+                if !cc.is_empty() && cc != "XX" && !self.country_codes.contains(&cc) && self.country_codes.len() < 64 {
+                    self.country_codes.push(cc);
+                    self.country_codes.sort();
+                }
+            }
+        }
+        self.refresh();
+    }
 }
 
 fn default_scan_stage() -> String {
@@ -422,7 +476,42 @@ impl Default for ScanState {
             verified: 0,
             tcp_reachable: 0,
             current_id: None,
+            percent: 0.0,
+            started: 0,
+            in_flight: 0,
+            best_ping_ms: None,
+            countries: 0,
+            country_codes: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod scan_state_tests {
+    use super::ScanState;
+    #[test]
+    fn percent_one_decimal_not_stuck_at_zero() {
+        assert_eq!(ScanState::percent_of(0, 0), 0.0);
+        assert_eq!(ScanState::percent_of(1, 4000), 0.0);
+        assert_eq!(ScanState::percent_of(20, 4000), 0.5);
+        assert_eq!(ScanState::percent_of(1, 3), 33.3);
+        assert_eq!(ScanState::percent_of(4000, 4000), 100.0);
+    }
+    #[test]
+    fn best_ping_and_countries_dedup() {
+        let mut s = ScanState { total: 4, ..Default::default() };
+        s.record_start("a"); s.record_start("b");
+        assert_eq!(s.in_flight, 2);
+        s.record_result(true, true, Some(120), Some("de"));
+        s.record_result(true, true, Some(80), Some("DE"));
+        s.record_result(false, false, None, Some("fr"));
+        s.record_result(true, true, Some(200), Some("XX"));
+        assert_eq!(s.best_ping_ms, Some(80));
+        assert_eq!(s.countries, 1);
+        assert_eq!(s.country_codes, vec!["DE".to_string()]);
+        assert_eq!(s.completed, 4);
+        assert_eq!(s.percent, 100.0);
+        assert_eq!(s.in_flight, 0);
     }
 }
 

@@ -6100,7 +6100,8 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         const completed = sc.completed || 0;
         const verifiedLive = sc.verified || 0;
         const tcpLive = sc.tcpReachable || 0;
-        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+        const pct = typeof sc.percent === 'number' ? sc.percent : (total > 0 ? Math.round((completed / total) * 1000) / 10 : 0);
+        const pctText = pct < 10 ? pct.toFixed(1) : String(Math.round(pct));
 
         const label = t('scanningProgress', { v: verifiedLive, tcp: tcpLive });
         const stats = `${completed}/${total}`;
@@ -6153,8 +6154,8 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         progWrap.classList.toggle('visible', scanning);
         if (scanning) {
           $('scanProgressLabel').textContent = label;
-          $('scanProgressStats').textContent = `${stats} (${pct}%)`;
-          $('scanProgressFill').style.width = `${Math.max(3, pct)}%`;
+          $('scanProgressStats').textContent = `${stats} (${pctText}%)`;
+          $('scanProgressFill').style.width = `${Math.max(0.5, pct)}%`;
         }
 
         // Sync Nodes drawer Scan/Stop button & progress bar
@@ -6167,7 +6168,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         if (scanning) {
           $('drawerScanProgressLabel').textContent = label;
           $('drawerScanProgressStats').textContent = stats;
-          $('drawerScanProgressFill').style.width = `${Math.max(3, pct)}%`;
+          $('drawerScanProgressFill').style.width = `${Math.max(0.5, pct)}%`;
         }
       }
 
@@ -7921,8 +7922,8 @@ function syncScanner(){
  const fa=document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';
  const names=fa?['سالم','کشور','کل یکتا','بهترین تأخیر HTTPS']:['Working','Countries','Parsed','Best HTTPS TTFB'];
  document.querySelectorAll('.metric-cell .scanner-stat-lbl').forEach((e,i)=>{const v=names[i]||e.textContent;if(e.textContent!==v)e.textContent=v});
- const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\((\d+)%\)/);if(m)pct=+m[1];else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=Math.round(f)}
- if($('gaugePct')&&$('gaugePct').textContent!==String(pct))$('gaugePct').textContent=String(pct);
+ const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\(([\d.]+)%\)/);if(m)pct=+m[1];else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=f}
+ const pctTxt=pct<10?pct.toFixed(1):String(Math.round(pct));if($('gaugePct')&&$('gaugePct').textContent!==pctTxt)$('gaugePct').textContent=pctTxt;
  const stage=($('scannerStageText')?.textContent||'').toUpperCase(),running=card?.classList.contains('scanning');
  document.querySelectorAll('[data-stage-chip]').forEach(ch=>{const k=ch.dataset.stageChip;ch.classList.toggle('active',running&&stage.includes(k));ch.classList.toggle('done',/DONE|تمام|COMPLETE/.test(stage)||(k==='FETCH'&&/TCP|XRAY/.test(stage))||(k==='TCP'&&/XRAY/.test(stage)))});
  const primary=$('btnScannerPrimary');if(primary){primary.classList.toggle('running',!!running);const pl=running?(fa?'توقف و ذخیره':'Stop & Save'):(fa?'شروع اسکن':'Start Scan');if($('scannerPrimaryLabel').textContent!==pl)$('scannerPrimaryLabel').textContent=pl}

@@ -1584,6 +1584,7 @@ async fn ping_test_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
     if status.state != "connected" {
         return json!({ "ok": false, "error": "Ping test needs a connected tunnel." });
     }
+    let _ = app.emit("event:pingTest", &json!({ "phase": "testing", "testedAtMs": now_ms() }));
     let settings = rt
         .persisted
         .lock()
@@ -1640,9 +1641,16 @@ async fn ping_test_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             rt.save_and_emit_state(app);
         }
     }
-    json!({ "ok": ok, "pingMs": ping_ms, "method": method,
+    let result = json!({ "ok": ok, "pingMs": ping_ms, "method": method,
             "mode": settings.delay_test_mode, "error": error,
-            "testedAtMs": now_ms() })
+            "testedAtMs": now_ms() });
+    let _ = app.emit("event:pingTest", &json!({
+        "phase": if ok { "done" } else { "error" },
+        "ok": ok, "pingMs": ping_ms, "method": method,
+        "mode": settings.delay_test_mode, "error": error,
+        "testedAtMs": now_ms(),
+    }));
+    result
 }
 
 fn set_speed_state(app: &AppHandle, rt: &Arc<AppRuntime>, st: SpeedTestState) {
@@ -1782,6 +1790,22 @@ async fn speed_test_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
         phase: "downloading".into(),
         ..SpeedTestState::default()
     });
+    // Live progress heartbeat: bytes_transferred moves during the
+    // streams, but set_speed_state only fires on phase changes.
+    {
+        let app_hb = app.clone();
+        let rt_hb = rt.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                let st = rt_hb.speed_state.lock().map(|g| g.clone()).unwrap_or_default();
+                if st.phase != "downloading" && st.phase != "uploading" {
+                    break;
+                }
+                let _ = app_hb.emit("event:speedTest", &st);
+            }
+        });
+    }
 
     // Warm-up (25 KB, discarded) then 2x225 KB down, 2x225 KB up.
     // Planned body bytes 925_000 <= 1_000_000 budget, same as Android.
@@ -3445,11 +3469,8 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
     let initial_scan = ScanState {
         running: true,
         stage: initial_stage.into(),
-        completed: 0,
         total,
-        verified: 0,
-        tcp_reachable: 0,
-        current_id: None,
+        ..ScanState::default()
     };
     if let Ok(mut s) = rt.scan_state.lock() {
         *s = initial_scan.clone();
@@ -3468,8 +3489,37 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
         ),
     );
 
+    // Heartbeat: re-emit current progress every 500ms so the UI stays
+    // live while a batch of slow HTTPS probes is still in flight.
+    let scan_done = Arc::new(AtomicBool::new(false));
+    {
+        let app_hb = app.clone();
+        let rt_hb = rt.clone();
+        let done_hb = scan_done.clone();
+        tokio::spawn(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                if done_hb.load(Ordering::SeqCst) {
+                    break;
+                }
+                let snap = rt_hb.scan_state.lock().ok().map(|mut s| {
+                    s.refresh();
+                    s.clone()
+                });
+                match snap {
+                    Some(s) if s.running => {
+                        let _ = app_hb.emit("event:scanProgress", &s);
+                    }
+                    _ => break,
+                }
+            }
+        });
+    }
+
     let app_cb = app.clone();
     let rt_cb = rt.clone();
+    let app_start = app.clone();
+    let rt_start = rt.clone();
     scan_configs(
         targets,
         ScanOptions {
@@ -3482,6 +3532,15 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
             temp_dir: rt.data_dir.join("scan-tmp"),
         },
         cancel_rx,
+        move |started_id| {
+            let snap = rt_start.scan_state.lock().ok().map(|mut s| {
+                s.record_start(&started_id);
+                s.clone()
+            });
+            if let Some(s) = snap {
+                let _ = app_start.emit("event:scanProgress", &s);
+            }
+        },
         move |res| {
             if let Ok(mut p) = rt_cb.persisted.lock() {
                 if let Some(cfg) = p.configs.iter_mut().find(|c| c.id == res.config_id) {
@@ -3503,13 +3562,7 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
             }
             let (prog_snapshot, should_emit_state) = {
                 if let Ok(mut s) = rt_cb.scan_state.lock() {
-                    s.completed += 1;
-                    if res.tcp_ok {
-                        s.tcp_reachable += 1;
-                    }
-                    if res.ok {
-                        s.verified += 1;
-                    }
+                    s.record_result(res.ok, res.tcp_ok, res.latency_ms, res.country_code.as_deref());
                     s.current_id = Some(res.config_id.clone());
                     let emit = s.completed % 3 == 0 || s.completed == s.total;
                     (s.clone(), emit)
@@ -3517,13 +3570,24 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
                     (ScanState::default(), false)
                 }
             };
-            let _ = app_cb.emit("event:scanProgress", &prog_snapshot);
+            // After Stop, scan_stop already emitted the stopped state;
+            // late in-flight results must not resurrect a running UI.
+            let cancelled = rt_cb
+                .scan_cancel
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|tx| *tx.borrow()))
+                .unwrap_or(false);
+            if !cancelled {
+                let _ = app_cb.emit("event:scanProgress", &prog_snapshot);
+            }
             if should_emit_state {
                 rt_cb.emit_state_only(&app_cb);
             }
         },
     )
     .await;
+    scan_done.store(true, Ordering::SeqCst);
 
     let (verified, final_total) = {
         let was_stopped = rt
@@ -3537,6 +3601,7 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
             s.running = false;
             s.stage = if was_stopped { "stopped" } else { "done" }.into();
             s.current_id = None;
+            s.refresh();
             let snap = s.clone();
             drop(s);
             let _ = app.emit("event:scanProgress", &snap);
@@ -3622,6 +3687,7 @@ async fn scan_single(app: AppHandle, config_id: String) -> Value {
             temp_dir: rt.data_dir.join("scan-tmp"),
         },
         rx,
+        |_started_id| {},
         move |res| {
             if let Ok(mut p) = rt_cb.persisted.lock() {
                 if let Some(c) = p.configs.iter_mut().find(|c| c.id == res.config_id) {
@@ -3663,6 +3729,20 @@ fn scan_stop(app: AppHandle) -> Value {
         if let Some(ref tx) = *guard {
             let _ = tx.send(true);
             rt.add_log(&app, "app", "info", "Scan cancelled by user.");
+        }
+    }
+    // Emit the stopped state immediately with current completed/percent;
+    // in-flight probes may take seconds to unwind, and their late
+    // results no longer emit progress (see scan_start callback).
+    if let Ok(mut s) = rt.scan_state.lock() {
+        if s.running {
+            s.refresh();
+            let mut snap = s.clone();
+            snap.running = false;
+            snap.stage = "stopped".into();
+            snap.current_id = None;
+            drop(s);
+            let _ = app.emit("event:scanProgress", &snap);
         }
     }
     json!({ "ok": true })
