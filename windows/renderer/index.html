@@ -3276,6 +3276,31 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
 .home-engine-row{flex-wrap:wrap!important;justify-content:center!important}
 .proxy-quick-chip{font-size:11px!important;padding:5px 12px!important;min-height:28px!important;opacity:.85;border:none!important;background:#1a1a1d!important}
 .home-meta-line{text-align:center!important}
+
+/* ===== 16. Unified Live Telemetry & Controls (Android HomeScreen) ===== */
+.telemetry-wrap{display:grid;grid-template-rows:0fr;opacity:0;transition:grid-template-rows .35s ease,opacity .3s ease,margin .35s ease;margin-top:0}
+.telemetry-wrap.open{grid-template-rows:1fr;opacity:1;margin-top:14px}
+.telemetry-inner{overflow:hidden;min-height:0}
+.telemetry-card{background:#141416;border-radius:28px;padding:14px;display:flex;flex-direction:column;gap:12px}
+.telemetry-metrics{display:flex;align-items:stretch}
+.telemetry-metric{flex:1 1 0;min-width:0;text-align:center;padding:2px 6px}
+.telemetry-metric+.telemetry-metric{border-inline-start:1px solid rgba(255,255,255,.08)}
+.telemetry-label{font-size:10.5px;color:#9a9aa3;font-weight:600;white-space:nowrap}
+.telemetry-value{font-size:19px;font-weight:800;line-height:1.35;white-space:nowrap}
+.telemetry-sub{font-size:10.5px;color:#9a9aa3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.traffic-spark{position:relative;background:#0b0b0d;border-radius:14px;height:64px;overflow:hidden}
+.traffic-spark canvas{width:100%;height:100%;display:block}
+.traffic-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#6d6d75;font-size:11px}
+.telemetry-btn-row{display:flex;gap:10px;align-items:center}
+.telemetry-btn{flex:1 1 0;height:38px;border-radius:10px;background:#1e1e21;border:1px solid rgba(255,255,255,.09);color:inherit;font:inherit;font-size:11.5px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:6px;cursor:pointer;white-space:nowrap;padding:0 10px}
+.telemetry-btn svg{width:14px;height:14px;flex-shrink:0}
+.telemetry-btn:disabled{opacity:.45;cursor:not-allowed}
+.telemetry-btn.busy{color:var(--status-amber,#f5c518)}
+.telemetry-btn.err{color:var(--status-red-text,#ff6b6b)}
+.speed-result{flex:1 1 0;text-align:center;font-family:ui-monospace,monospace;font-size:12px;white-space:nowrap;direction:ltr}
+.speed-hint{font-size:10.5px;color:#9a9aa3;text-align:center;line-height:1.45}
+.home-actions-status{margin:0;min-height:0}
+.home-actions-status:empty{display:none}
 </style>
 </head><body>
   <div class="app-shell">
@@ -3447,24 +3472,28 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
           </span>
         </div>
 
-        <div class="home-actions" id="homeActions" role="group" aria-label="Connection actions">
-          <button class="home-action-btn" id="btnPingTest" type="button" disabled>
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></svg>
-            <span data-i18n="pingTest">Ping Test</span>
-            <span class="home-action-sub" id="pingTestSub">--</span>
-          </button>
-          <button class="home-action-btn" id="btnNextNode" type="button" disabled>
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l10 8-10 8V4z"/><path d="M19 5v14"/></svg>
-            <span data-i18n="nextNode">Next Node</span>
-            <span class="home-action-sub" id="nextNodeSub"></span>
-          </button>
-          <button class="home-action-btn" id="btnSpeedTest" type="button" disabled>
-            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15l4.5-6.5"/><path d="M4.5 19a9 9 0 1 1 15 0"/></svg>
-            <span data-i18n="speedTest">Speed Test</span>
-            <span class="home-action-sub" id="speedTestSub"></span>
-          </button>
+        <div class="telemetry-wrap" id="telemetryWrap" aria-hidden="true">
+          <div class="telemetry-inner">
+            <div class="telemetry-card" id="homeActions" role="group" aria-label="Live telemetry and controls">
+              <div class="telemetry-metrics">
+                <div class="telemetry-metric"><div class="telemetry-label" data-i18n="telemetryDownload">Download</div><div class="telemetry-value" id="telemetryDownValue">--</div><div class="telemetry-sub" id="telemetryDownTotal">--</div></div>
+                <div class="telemetry-metric"><div class="telemetry-label" data-i18n="telemetryUpload">Upload</div><div class="telemetry-value" id="telemetryUpValue">--</div><div class="telemetry-sub" id="telemetryUpTotal">--</div></div>
+                <div class="telemetry-metric"><div class="telemetry-label" data-i18n="telemetryPing">Ping</div><div class="telemetry-value" id="telemetryPingValue">--</div><div class="telemetry-sub" id="pingTestSub">XRAY</div></div>
+              </div>
+              <div class="traffic-spark"><canvas id="trafficSparkline" width="640" height="128"></canvas><div class="traffic-empty" id="trafficEmpty" data-i18n="trafficNoData">No live traffic data yet</div></div>
+              <div class="telemetry-btn-row">
+                <button class="telemetry-btn" id="btnPingTest" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-4l-3 8L9 4l-3 8H2"/></svg><span data-i18n="pingTest">Ping Test</span></button>
+                <button class="telemetry-btn" id="btnNextNode" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4l10 8-10 8V4z"/><path d="M19 5v14"/></svg><span data-i18n="nextNode">Next Node</span><span id="nextNodeSub" hidden></span></button>
+              </div>
+              <div class="telemetry-btn-row">
+                <button class="telemetry-btn" id="btnSpeedTest" type="button" disabled><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15l4.5-6.5"/><path d="M4.5 19a9 9 0 1 1 15 0"/></svg><span id="speedTestLabel" data-i18n="speedTest">Speed Test</span></button>
+                <div class="speed-result" id="speedTestSub">&#8595; -- &#8593; -- Mbps</div>
+              </div>
+              <div class="speed-hint" data-i18n="speedHint">Speed test uses up to 1 MB through the tunnel.</div>
+              <div class="home-actions-status" id="homeActionsStatus" aria-live="polite"></div>
+            </div>
+          </div>
         </div>
-        <div class="home-actions-status" id="homeActionsStatus" aria-live="polite"></div>
 
         <div class="m3-card interactive scanner-summary-card" id="homeScannerCard" role="button" tabindex="0">
           <div class="scanner-icon-box">
@@ -4512,7 +4541,7 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
           connectingSubFx: 'Connecting Firefox Relay & verifying live tunnel...',
           connectedSub: 'Verified Xray encrypted tunnel',
           connectedSubFx: 'Verified Firefox VPN tunnel',
-          pingTest: 'Ping Test',
+          pingTest: 'Ping Test', telemetryDownload: 'Download', telemetryUpload: 'Upload', telemetryPing: 'Ping', trafficNoData: 'No live traffic data yet', speedHint: 'Speed test uses up to 1 MB through the tunnel.', speedCancel: 'Cancel', speedDownloading: 'Downloading…', speedUploading: 'Uploading…',
           nextNode: 'Next Node',
           speedTest: 'Speed Test',
           actionsNeedConnect: 'Connect first to use Ping Test, Next Node and Speed Test.',
@@ -4751,7 +4780,7 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
           connectingSubFx: 'اتصال به رله فایرفاکس و تست واقعی تونل...',
           connectedSub: 'تونل رمزنگاری‌شده Xray برقرار است',
           connectedSubFx: 'تونل رمزنگاری‌شده رله فایرفاکس برقرار است',
-          pingTest: 'تست پینگ',
+          pingTest: 'تست پینگ', telemetryDownload: 'دانلود', telemetryUpload: 'آپلود', telemetryPing: 'پینگ', trafficNoData: 'هنوز داده زنده ترافیک نیست', speedHint: 'تست سرعت حداکثر ۱ مگابایت از داخل تونل مصرف می‌کند.', speedCancel: 'لغو', speedDownloading: 'در حال دانلود…', speedUploading: 'در حال آپلود…',
           nextNode: 'نود بعدی',
           speedTest: 'تست سرعت',
           actionsNeedConnect: 'برای تست پینگ، نود بعدی و تست سرعت اول وصل شوید.',
@@ -5701,22 +5730,43 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
           $('heroSubtitle').textContent = isFx ? t('tapToConnectFx') : t('tapToConnect');
         }
 
-        // Parity action row states (honest: only enabled when connected)
+        // Unified Live Telemetry & Controls: only Connected or Connecting/Busy
         {
           const connected = vpn.state === 'connected';
           const busy = vpn.state === 'connecting';
+          const wrap = $('telemetryWrap');
+          if (wrap) { wrap.classList.toggle('open', connected || busy); wrap.setAttribute('aria-hidden', String(!(connected || busy))); }
           for (const id of ['btnPingTest', 'btnNextNode', 'btnSpeedTest']) {
             const b = $(id);
             if (b && !b.classList.contains('busy')) b.disabled = !connected;
           }
-          const st = $('homeActionsStatus');
-          if (st && !st.dataset.locked) {
-            st.classList.remove('err');
-            st.textContent = connected ? '' : (busy ? t('actionsConnecting') : t('actionsNeedConnect'));
-          }
+          const fmtRate = (v) => typeof v === 'number' && isFinite(v) ? (v >= 1048576 ? (v/1048576).toFixed(2)+' MB/s' : v >= 1024 ? (v/1024).toFixed(1)+' KB/s' : Math.round(v)+' B/s') : '--';
+          const fmtBytes = (v) => typeof v === 'number' && isFinite(v) ? (v >= 1073741824 ? (v/1073741824).toFixed(2)+' GB' : v >= 1048576 ? (v/1048576).toFixed(1)+' MB' : v >= 1024 ? (v/1024).toFixed(1)+' KB' : Math.round(v)+' B') : '--';
+          const downRate = vpn.downloadBps ?? vpn.downBps ?? vpn.rxBps ?? null;
+          const upRate = vpn.uploadBps ?? vpn.upBps ?? vpn.txBps ?? null;
+          $('telemetryDownValue').textContent = fmtRate(downRate);
+          $('telemetryUpValue').textContent = fmtRate(upRate);
+          $('telemetryDownTotal').textContent = fmtBytes(vpn.downloadBytes ?? vpn.totalDownloadBytes ?? vpn.rxBytes ?? null);
+          $('telemetryUpTotal').textContent = fmtBytes(vpn.uploadBytes ?? vpn.totalUploadBytes ?? vpn.txBytes ?? null);
+          $('telemetryPingValue').textContent = (typeof vpn.pingMs === 'number' && vpn.pingMs > 0) ? vpn.pingMs + ' ms' : '--';
           const ps = $('pingTestSub');
-          if (ps && connected && typeof vpn.pingMs === 'number' && vpn.pingMs > 0 && !ps.dataset.locked) {
-            ps.textContent = vpn.pingMs + ' ms';
+          if (ps && !ps.dataset.locked) ps.textContent = vpn.engine === 'firefox' ? ('FO:' + (vpn.firefoxServerIndex ?? vpn.foIndex ?? '--')) : 'XRAY';
+          // TrafficSparkline from real backend history only; honest empty otherwise
+          const hist = Array.isArray(vpn.trafficHistory) ? vpn.trafficHistory : (Array.isArray(vpn.traffic) ? vpn.traffic : []);
+          const pts = hist.map((h) => ({ d: Number(h.downloadBps ?? h.down ?? h.rx ?? NaN), u: Number(h.uploadBps ?? h.up ?? h.tx ?? NaN) })).filter((h) => isFinite(h.d) || isFinite(h.u));
+          const empty = $('trafficEmpty'); if (empty) empty.style.display = pts.length > 1 ? 'none' : 'flex';
+          const cv = $('trafficSparkline');
+          if (cv && pts.length > 1) {
+            const ctx = cv.getContext('2d'); const W = cv.width, H = cv.height;
+            ctx.clearRect(0,0,W,H);
+            ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 1;
+            for (let i=1;i<4;i++){ ctx.beginPath(); ctx.moveTo(0,H*i/4); ctx.lineTo(W,H*i/4); ctx.stroke(); }
+            for (let i=1;i<8;i++){ ctx.beginPath(); ctx.moveTo(W*i/8,0); ctx.lineTo(W*i/8,H); ctx.stroke(); }
+            const max = Math.max(1, ...pts.map((h)=>Math.max(h.d||0,h.u||0)));
+            const line = (key,color)=>{ ctx.beginPath(); pts.forEach((h,i)=>{ const x=W*i/(pts.length-1); const y=H-6-((h[key]||0)/max)*(H-16); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.strokeStyle=color; ctx.lineWidth=3; ctx.lineJoin='round'; ctx.stroke(); };
+            line('d','#34c759');
+            const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7aa2ff';
+            line('u',accent);
           }
         }
 
@@ -6781,8 +6831,7 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
               else if (res2 && typeof res2.pingMs === 'number') ms = res2.pingMs;
             }
             if (typeof ms === 'number' && ms > 0) {
-              $('pingTestSub').textContent = ms + ' ms';
-              $('pingTestSub').dataset.locked = '1';
+              $('telemetryPingValue').textContent = ms + ' ms';
               btn.classList.add('ok');
               setActionStatus(t('pingResult', { ms }), false, true);
             } else {
@@ -6835,15 +6884,19 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
 
         $('btnSpeedTest').addEventListener('click', async () => {
           const btn = $('btnSpeedTest');
+          if (btn.dataset.running) { btn.dataset.cancelled='1'; return; }
           if (state.vpnStatus.state !== 'connected') return;
-          btn.classList.remove('ok', 'err'); actionBusy(btn, true);
-          setActionStatus(t('speedTesting'), false, true);
+          btn.dataset.running='1'; delete btn.dataset.cancelled; btn.disabled=false;
+          const lbl=$('speedTestLabel'); if(lbl){ lbl.removeAttribute('data-i18n'); lbl.textContent=t('speedCancel'); }
+          btn.classList.remove('ok', 'err'); actionBusy(btn, true); btn.disabled=false;
+          setActionStatus(t('speedDownloading'), false, true);
           try {
             const res = await window.armin.speedTest(); // vpn_speed_test (proposed, 1 MB cap)
+            if (btn.dataset.cancelled) return;
             if (res && (typeof res.downloadMbps === 'number' || typeof res.uploadMbps === 'number')) {
               const down = typeof res.downloadMbps === 'number' ? res.downloadMbps.toFixed(2) + ' Mbps' : '--';
               const up = typeof res.uploadMbps === 'number' ? res.uploadMbps.toFixed(2) + ' Mbps' : '--';
-              $('speedTestSub').textContent = down + ' / ' + up;
+              $('speedTestSub').textContent = '\u2193 ' + down.replace(' Mbps','') + ' \u2191 ' + up.replace(' Mbps','') + ' Mbps';
               btn.classList.add('ok');
               setActionStatus(t('speedResult', { down, up }), false, true);
             } else if (res && res.ok === false) {
@@ -6855,9 +6908,9 @@ body.connected .hero-svg{filter:drop-shadow(0 10px 28px rgba(52,199,89,.35))}
           } catch (e) {
             // Honest unavailable state — never fake a result.
             btn.classList.add('err');
-            $('speedTestSub').textContent = '';
+            $('speedTestSub').textContent = '\u2193 -- \u2191 -- Mbps';
             setActionStatus(t('speedUnavailable'), true, true);
-          } finally { actionBusy(btn, false); }
+          } finally { delete btn.dataset.running; const lbl=$('speedTestLabel'); if(lbl){ lbl.setAttribute('data-i18n','speedTest'); lbl.textContent=t('speedTest'); } if(btn.dataset.cancelled){ setActionStatus('',false,false); btn.classList.remove('ok','err'); } actionBusy(btn, false); }
         });
 
 
