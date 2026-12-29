@@ -1,11 +1,15 @@
 package app.subscanner.android
 
+import app.subscanner.android.core.VpnEngine
 import app.subscanner.android.core.VpnStatus
 import app.subscanner.android.firefox.FirefoxCoreManager
 import app.subscanner.android.vpn.AutoBestWatchOutcome
 import app.subscanner.android.vpn.AutoBestWatchPolicy
+import app.subscanner.android.vpn.EngineSwitchPlan
+import app.subscanner.android.vpn.EngineSwitchPolicy
 import app.subscanner.android.vpn.FailoverExclusions
 import app.subscanner.android.vpn.GenerationGuard
+import app.subscanner.android.vpn.NextNodePolicy
 import app.subscanner.android.vpn.SplitTunnelPolicy
 import app.subscanner.android.vpn.TunnelHealthPolicy
 import org.junit.Assert.assertEquals
@@ -57,6 +61,34 @@ class VpnLifecyclePolicyTests {
         // Blank keys never pollute the exclusion set.
         assertEquals(setOf("a"), FailoverExclusions.forFailover(setOf("a", ""), ""))
         assertEquals(setOf("a"), FailoverExclusions.forFailover(setOf("a"), null))
+    }
+
+    @Test
+    fun nextNodeAllowedWhileConnecting() {
+        // The bug: Next was dead during CONNECTING at both UI and manager.
+        assertTrue(NextNodePolicy.canNext(VpnStatus.CONNECTING))
+        assertTrue(NextNodePolicy.canNext(VpnStatus.RECONNECTING))
+        assertTrue(NextNodePolicy.canNext(VpnStatus.CONNECTED))
+        assertFalse(NextNodePolicy.canNext(VpnStatus.DISCONNECTED))
+        assertFalse(NextNodePolicy.canNext(VpnStatus.ERROR))
+    }
+
+    @Test
+    fun nextNodeExcludesConnectingAndShownNodes() {
+        // Candidate must never be the connected, connecting, pending or
+        // UI-shown node, nor anything already failed this cycle.
+        assertEquals(
+            setOf("failed", "active", "connecting", "pending", "shown"),
+            NextNodePolicy.exclusionKeys(
+                setOf("failed", ""),
+                "active", "connecting", "pending", "shown",
+            ),
+        )
+        // Null/blank current keys never pollute the set.
+        assertEquals(
+            setOf("connecting"),
+            NextNodePolicy.exclusionKeys(emptySet(), null, "connecting", "", null),
+        )
     }
 
     @Test
@@ -146,6 +178,46 @@ class VpnLifecyclePolicyTests {
                 hasSessionOnDisk = false,
                 coreAlreadyActive = true,
             ),
+        )
+    }
+
+    @Test
+    fun engineSwitchWhileConnectedIsLive() {
+        assertEquals(
+            EngineSwitchPlan.SWITCH_LIVE,
+            EngineSwitchPolicy.decide(VpnStatus.CONNECTED, "vless", VpnEngine.FIREFOX),
+        )
+        assertEquals(
+            EngineSwitchPlan.SWITCH_LIVE,
+            EngineSwitchPolicy.decide(VpnStatus.CONNECTED, "firefox", VpnEngine.XRAY),
+        )
+        assertEquals(
+            EngineSwitchPlan.SWITCH_LIVE,
+            EngineSwitchPolicy.decide(VpnStatus.CONNECTING, "trojan", VpnEngine.FIREFOX),
+        )
+        assertEquals(
+            EngineSwitchPlan.SWITCH_LIVE,
+            EngineSwitchPolicy.decide(VpnStatus.RECONNECTING, "firefox", VpnEngine.XRAY),
+        )
+    }
+
+    @Test
+    fun engineSwitchSettingOnlyWhenDisconnectedOrSameEngine() {
+        assertEquals(
+            EngineSwitchPlan.SETTING_ONLY,
+            EngineSwitchPolicy.decide(VpnStatus.DISCONNECTED, null, VpnEngine.FIREFOX),
+        )
+        assertEquals(
+            EngineSwitchPlan.SETTING_ONLY,
+            EngineSwitchPolicy.decide(VpnStatus.ERROR, "vless", VpnEngine.FIREFOX),
+        )
+        assertEquals(
+            EngineSwitchPlan.SETTING_ONLY,
+            EngineSwitchPolicy.decide(VpnStatus.CONNECTED, "firefox", VpnEngine.FIREFOX),
+        )
+        assertEquals(
+            EngineSwitchPlan.SETTING_ONLY,
+            EngineSwitchPolicy.decide(VpnStatus.CONNECTED, "vless", VpnEngine.XRAY),
         )
     }
 }

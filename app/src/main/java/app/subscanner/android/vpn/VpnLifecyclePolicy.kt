@@ -1,5 +1,6 @@
 package app.subscanner.android.vpn
 
+import app.subscanner.android.core.VpnEngine
 import app.subscanner.android.core.VpnStatus
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -38,6 +39,36 @@ internal object FailoverExclusions {
     fun forFailover(failedKeys: Set<String>, currentKey: String?): Set<String> {
         val out = failedKeys.filterTo(HashSet()) { it.isNotBlank() }
         if (!currentKey.isNullOrBlank()) out.add(currentKey)
+        return out
+    }
+}
+
+internal object NextNodePolicy {
+    /**
+     * Next Node is meaningful whenever a tunnel exists or is being built:
+     * CONNECTING included — the user is asking to abandon the in-flight
+     * attempt, and the lifecycle serializer cancels it for real.
+     * DISCONNECTED/ERROR have nothing to move away from.
+     */
+    fun canNext(status: VpnStatus): Boolean = when (status) {
+        VpnStatus.CONNECTING, VpnStatus.RECONNECTING, VpnStatus.CONNECTED -> true
+        VpnStatus.DISCONNECTED, VpnStatus.ERROR -> false
+    }
+
+    /**
+     * Candidate exclusions for a manual Next: everything already failed
+     * plus every node the user is moving away from — the connected node,
+     * the node still connecting, the pending node and the node the UI
+     * currently shows (rapid repeated taps update the UI first).
+     */
+    fun exclusionKeys(
+        failedKeys: Set<String>,
+        vararg currentKeys: String?,
+    ): Set<String> {
+        val out = failedKeys.filterTo(HashSet()) { it.isNotBlank() }
+        for (key in currentKeys) {
+            if (!key.isNullOrBlank()) out.add(key)
+        }
         return out
     }
 }
@@ -90,5 +121,35 @@ internal object AutoBestWatchPolicy {
         VpnStatus.ERROR -> AutoBestWatchOutcome.FAILED
         VpnStatus.DISCONNECTED -> AutoBestWatchOutcome.DISCONNECTED
         VpnStatus.CONNECTING, VpnStatus.RECONNECTING -> AutoBestWatchOutcome.WAITING
+    }
+}
+
+internal enum class EngineSwitchPlan {
+    /** Not connected: only the persisted engine selection changes. */
+    SETTING_ONLY,
+
+    /** Live tunnel on the other engine: stop it, start the new engine, probe, then Connected. */
+    SWITCH_LIVE,
+}
+
+internal object EngineSwitchPolicy {
+    /**
+     * The engine toggle used to only rewrite the persisted setting, so a
+     * running tunnel kept the old engine while the UI showed the new one.
+     * A live (or in-flight) tunnel must be switched for real; anything
+     * else is a selection change for the next connect.
+     */
+    fun decide(status: VpnStatus, activeProtocol: String?, target: VpnEngine): EngineSwitchPlan {
+        val live = status == VpnStatus.CONNECTED ||
+            status == VpnStatus.CONNECTING ||
+            status == VpnStatus.RECONNECTING
+        if (!live) return EngineSwitchPlan.SETTING_ONLY
+        val activeIsFirefox = activeProtocol == "firefox"
+        val targetIsFirefox = target == VpnEngine.FIREFOX
+        return if (activeIsFirefox == targetIsFirefox) {
+            EngineSwitchPlan.SETTING_ONLY
+        } else {
+            EngineSwitchPlan.SWITCH_LIVE
+        }
     }
 }

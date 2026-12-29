@@ -755,7 +755,7 @@ private fun VpnCockpitView(
                                         .weight(1f)
                                         .height(38.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .clickable(enabled = isConnected, onClick = onNextNode),
+                                        .clickable(enabled = isConnected || isBusy, onClick = onNextNode),
                                     shape = RoundedCornerShape(10.dp),
                                     color = c.surfaceElevated,
                                     border = BorderStroke(1.dp, c.hairline),
@@ -764,7 +764,7 @@ private fun VpnCockpitView(
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center,
                                     ) {
-                                        NextNodeIcon(color = c.statusGreen, size = 14.dp)
+                                        NextNodeIcon(color = if (isConnected) c.statusGreen else c.signalAmber, size = 14.dp)
                                         Spacer(Modifier.width(6.dp))
                                         Text(
                                             text = s.nextNode,

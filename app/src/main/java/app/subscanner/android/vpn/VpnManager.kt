@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.VpnService
 import androidx.core.content.ContextCompat
 import app.subscanner.android.core.LogLevel
+import app.subscanner.android.core.VpnEngine
 import app.subscanner.android.core.VerifiedNode
 import app.subscanner.android.core.VpnStatus
 import app.subscanner.android.core.VpnUiState
@@ -142,6 +143,37 @@ object VpnManager {
         refreshWidget()
     }
 
+    /**
+     * Engine toggle entry point. Disconnected: selection only. Connected
+     * (or connecting) on the other engine: live switch through the same
+     * ACTION_SWITCH path as a node switch — the service stops the old
+     * engine, starts the new one and probes before reporting Connected.
+     * Returns false when a live switch to Xray has no candidate node, so
+     * the caller can say so instead of silently keeping the old engine.
+     */
+    fun switchEngine(context: Context, engine: VpnEngine): Boolean {
+        rememberContext(context)
+        val snap = _state.value
+        val plan = EngineSwitchPolicy.decide(snap.status, snap.activeNode?.details?.protocol, engine)
+        if (plan == EngineSwitchPlan.SETTING_ONLY) {
+            ScanManager.updateSettings { it.copy(vpnEngine = engine) }
+            return true
+        }
+        val node = if (engine == VpnEngine.FIREFOX) {
+            firefoxPlaceholderNode()
+        } else {
+            pickBestCandidate()
+        }
+        if (node == null) {
+            logVpn("Engine switch to Xray skipped: no verified or pinned node available", LogLevel.WARN)
+            return false
+        }
+        ScanManager.updateSettings { it.copy(vpnEngine = engine) }
+        logVpn("Switching engine to ${engine.name}…", LogLevel.INFO)
+        switchNode(context, node)
+        return true
+    }
+
     fun stopVpn(context: Context) {
         rememberContext(context)
         pendingNode = null
@@ -189,7 +221,15 @@ object VpnManager {
     }
 
     fun nextNode(context: Context) {
-        if (_state.value.status != VpnStatus.CONNECTED && _state.value.status != VpnStatus.RECONNECTING) return
+        // CONNECTING included: Next abandons the in-flight attempt. The
+        // service picks a candidate before cancelling anything, so a
+        // no-candidate tap leaves the current attempt untouched.
+        if (!NextNodePolicy.canNext(_state.value.status)) return
+        // Firefox has no next node (UI hides the button); never let a
+        // stray call switch the engine behind the user's back.
+        if (_state.value.activeNode?.details?.protocol == "firefox" ||
+            pendingNode?.details?.protocol == "firefox"
+        ) return
         val intent = Intent(context.applicationContext, SubScannerVpnService::class.java).apply {
             action = SubScannerVpnService.ACTION_NEXT
         }

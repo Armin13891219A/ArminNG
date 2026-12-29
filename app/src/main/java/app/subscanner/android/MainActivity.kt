@@ -395,7 +395,18 @@ private fun SubScannerRoot(
                     vpnState = vpnState,
                     fxState = fxState,
                     onSwitchEngine = { engine ->
-                        ScanManager.updateSettings { it.copy(vpnEngine = engine) }
+                        val isActive = vpnState.status == VpnStatus.CONNECTED ||
+                            vpnState.status == VpnStatus.CONNECTING ||
+                            vpnState.status == VpnStatus.RECONNECTING
+                        if (isActive &&
+                            engine == app.subscanner.android.core.VpnEngine.FIREFOX &&
+                            !fxState.hasAccount
+                        ) {
+                            firefoxSheetTab = FirefoxSheetTab.ACCOUNTS
+                            firefoxSheetOpen = true
+                        } else if (!VpnManager.switchEngine(context, engine)) {
+                            Toast.makeText(context, s.noNodeToConnect, Toast.LENGTH_SHORT).show()
+                        }
                     },
                     onOpenFirefoxSheet = { tabToOpen ->
                         firefoxSheetTab = tabToOpen

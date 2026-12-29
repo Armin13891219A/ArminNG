@@ -132,19 +132,44 @@ class SubScannerVpnService : VpnService() {
                 return START_STICKY
             }
             ACTION_NEXT -> {
+                // Pick the candidate BEFORE submitLifecycle: submitting
+                // cancels the in-flight connect, so a no-candidate tap must
+                // never reach it — the current attempt stays untouched and
+                // the status stays honest. Exclusions cover the connected
+                // node, the node still connecting, the pending node and
+                // the node the UI shows (rapid taps update the UI first).
+                val currentKeys = arrayOf(
+                    activeNode?.details?.dedupKey(),
+                    connectingNode?.details?.dedupKey(),
+                    VpnManager.pendingNode?.details?.dedupKey(),
+                    VpnManager.state.value.activeNode?.details?.dedupKey(),
+                )
+                val candidate = VpnManager.pickBestCandidate(
+                    excludeKeys = NextNodePolicy.exclusionKeys(failedKeys, *currentKeys),
+                ) ?: VpnManager.pickBestCandidate(
+                    excludeKeys = NextNodePolicy.exclusionKeys(emptySet(), *currentKeys),
+                )
+                if (candidate == null) {
+                    VpnManager.logVpn("No alternate node available to switch", LogLevel.WARN)
+                    return START_STICKY
+                }
+                for (key in currentKeys) {
+                    if (!key.isNullOrBlank()) failedKeys.add(key)
+                }
+                // Honest UI immediately: connecting to the candidate, not
+                // still showing the abandoned node. submitLifecycle then
+                // cancels the in-flight attempt for real (cancelAndJoin +
+                // generation guard) before switching.
+                VpnManager.updateState {
+                    it.copy(
+                        status = VpnStatus.CONNECTING,
+                        activeNode = candidate,
+                        pingMs = candidate.pingMs,
+                        errorMessage = "",
+                    )
+                }
                 submitLifecycle { gen ->
-                    val currentKey = activeNode?.details?.dedupKey()
-                    val exclude = FailoverExclusions.forFailover(failedKeys, currentKey)
-                    val candidate = VpnManager.pickBestCandidate(excludeKeys = exclude)
-                        ?: VpnManager.pickBestCandidate(
-                            excludeKeys = FailoverExclusions.forFailover(emptySet(), currentKey),
-                        )
-                    if (candidate != null) {
-                        if (!currentKey.isNullOrBlank()) failedKeys.add(currentKey)
-                        switchCoreNodeLocked(gen, candidate, isFailover = false)
-                    } else {
-                        VpnManager.logVpn("No alternate node available to switch", LogLevel.WARN)
-                    }
+                    switchCoreNodeLocked(gen, candidate, isFailover = false)
                 }
                 return START_STICKY
             }
@@ -295,6 +320,11 @@ class SubScannerVpnService : VpnService() {
         speedTestJob?.cancel()
         speedTestJob = null
         connectingNode = node
+        // Engine switch / reload: the previous engine's core must stop
+        // before the new one starts (Firefox power-on can take seconds,
+        // and traffic must not keep flowing through the old engine while
+        // the UI already says CONNECTING on the new one).
+        stopCore()
         try {
             failedKeys.clear()
             VpnManager.updateState {
