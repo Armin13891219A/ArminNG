@@ -12,6 +12,8 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: {go-version: 'stable'}
       - uses: actions/setup-node@v4
         with: {node-version: '22'}
       - uses: dtolnay/rust-toolchain@stable
@@ -26,9 +28,47 @@ jobs:
           Invoke-WebRequest 'https://raw.githubusercontent.com/dastyar-io/dastkhat-font/main/Webfonts/fonts/DastkhatBar-Variable.woff2' -OutFile renderer/DastkhatBar-Variable.woff2
           python -m pip install --quiet pillow
           python -c "from PIL import Image; im=Image.open('../app/src/main/res/mipmap-xxhdpi/ic_launcher.png').convert('RGBA'); im.resize((32,32)).save('src-tauri/icons/32x32.png'); im.resize((128,128)).save('src-tauri/icons/128x128.png'); im.resize((256,256)).save('src-tauri/icons/128x128@2x.png'); im.save('src-tauri/icons/icon.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
-          Invoke-WebRequest 'https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip' -OutFile xray.zip
+          # Pinned Xray-core (never "latest"): bump deliberately after
+          # checking config compatibility with the new core.
+          $xrayVersion = 'v26.12.22'
+          $xrayBase = "https://github.com/XTLS/Xray-core/releases/download/$xrayVersion"
+          Invoke-WebRequest "$xrayBase/Xray-windows-64.zip" -OutFile xray.zip
+          Invoke-WebRequest "$xrayBase/Xray-windows-64.zip.dgst" -OutFile xray.zip.dgst
+          $dgst = Get-Content xray.zip.dgst -Raw
+          if ($dgst -notmatch 'SHA2-256=\s*([0-9a-fA-F]{64})') { throw 'Xray .dgst has no SHA2-256 entry' }
+          $expected = $Matches[1].ToLower()
+          $actual = (Get-FileHash xray.zip -Algorithm SHA256).Hash.ToLower()
+          if ($actual -ne $expected) { throw "Xray zip SHA-256 mismatch: expected $expected got $actual" }
+          Write-Host "Xray $xrayVersion zip SHA-256 verified: $actual"
           Expand-Archive xray.zip -DestinationPath xray-extract -Force
           Copy-Item xray-extract/xray.exe, xray-extract/geoip.dat, xray-extract/geosite.dat src-tauri/resources/
+          # Firefox core (arman-vpn-client, GPL-3.0), pinned to the same
+          # upstream commit the Android daemon is based on.
+          $armanCommit = 'dd90ff99e4e2aa3006154ef12a37e58cc0629689'
+          git clone --quiet https://github.com/armanlife/arman-vpn-client.git arman-src
+          git -C arman-src checkout --quiet $armanCommit
+          Push-Location arman-src
+          go build -trimpath -ldflags '-s -w' -o ../src-tauri/resources/armancore.exe ./core/cmd/arman-vpn-core
+          Pop-Location
+          # WARP engine (Aether, arman-org release), SHA-256 verified
+          # against the release SHA256SUMS.txt.
+          $aetherTag = 'arman-v2.4.0-1'
+          $aetherBase = "https://github.com/arman-org/Aether/releases/download/$aetherTag"
+          Invoke-WebRequest "$aetherBase/aether-windows-x86_64.zip" -OutFile aether.zip
+          Invoke-WebRequest "$aetherBase/SHA256SUMS.txt" -OutFile aether-SHA256SUMS.txt
+          $sums = Get-Content aether-SHA256SUMS.txt -Raw
+          if ($sums -notmatch '([0-9a-fA-F]{64})\s+aether-windows-x86_64\.zip') { throw 'Aether SHA256SUMS has no windows entry' }
+          $aExpected = $Matches[1].ToLower()
+          $aActual = (Get-FileHash aether.zip -Algorithm SHA256).Hash.ToLower()
+          if ($aActual -ne $aExpected) { throw "Aether zip SHA-256 mismatch: expected $aExpected got $aActual" }
+          Write-Host "Aether $aetherTag zip SHA-256 verified: $aActual"
+          Expand-Archive aether.zip -DestinationPath aether-extract -Force
+          Copy-Item aether-extract/aether.exe src-tauri/resources/
+          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','armancore.exe','aether.exe') {
+            $item = Get-Item "src-tauri/resources/$f" -ErrorAction Stop
+            if ($item.Length -le 0) { throw "Bundled resource $f is empty" }
+            Write-Host "Bundled resource ready: $f ($($item.Length) bytes)"
+          }
       - working-directory: windows
         run: npm install
       - name: Build installer
@@ -40,7 +80,18 @@ jobs:
           args: --target x86_64-pc-windows-msvc --bundles nsis
           tagName: ${{ startsWith(github.ref, 'refs/tags/windows-v') && github.ref_name || '' }}
           releaseName: 'ArminNg Windows ${{ github.ref_name }}'
-          releaseBody: 'ArminNg for Windows (Tauri 2 + Rust + Xray-core) x64 installer.'
+          releaseBody: 'ArminNg for Windows (Tauri 2 + Rust + Xray-core) x64 installer. Bundles the arman Firefox core (armanlife/arman-vpn-client, GPL-3.0) and the Aether WARP engine (arman-org/Aether) as separate executables.'
+      - name: Prove Xray bundle is inside the installer
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem 'windows/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe' | Select-Object -First 1
+          if (-not $installer) { throw 'NSIS installer not found' }
+          $listing = & 'C:\Program Files\7-Zip\7z.exe' l $installer.FullName | Out-String
+          Write-Host $listing
+          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','armancore.exe','aether.exe') {
+            if ($listing -notmatch [regex]::Escape($f)) { throw "Installer does NOT contain $f" }
+            Write-Host "Installer contains $f"
+          }
       - uses: actions/upload-artifact@v4
         with:
           name: ArminNg-Windows-x64-Tauri
