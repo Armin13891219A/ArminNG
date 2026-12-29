@@ -1,6 +1,6 @@
 [package]
 name = "arminng"
-version = "2.0.4"
+version = "2.0.5"
 description = "ArminNg — Modern Material You Xray & Firefox VPN Client for Windows"
 authors = ["Armin"]
 edition = "2021"
