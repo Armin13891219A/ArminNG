@@ -220,6 +220,7 @@ pub struct FirefoxManager {
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
     child: Mutex<Option<tokio::process::Child>>,
     data_dir: Mutex<Option<PathBuf>>,
+    resource_dir: Mutex<Option<PathBuf>>,
     http: reqwest::Client,
 }
 
