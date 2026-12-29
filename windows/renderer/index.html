@@ -237,7 +237,7 @@
       font-size: 12.5px;
       font-weight: 700;
       color: var(--ink-secondary);
-      letter-spacing: -0.01em;
+      letter-spacing: 0;
     }
 
     .titlebar-icon {
@@ -489,7 +489,7 @@
     .section-eyebrow {
       font-size: 11px;
       font-weight: 700;
-      letter-spacing: 0.08em;
+      letter-spacing: 0;
       text-transform: uppercase;
       color: var(--ink-secondary);
       margin: 0 0 9px 6px;
@@ -513,7 +513,7 @@
     .page-title {
       font-size: 27px;
       font-weight: 800;
-      letter-spacing: -0.03em;
+      letter-spacing: 0;
       color: var(--ink-primary);
       line-height: 1.15;
     }
@@ -897,7 +897,7 @@
       text-align: center;
       font-size: 11.5px;
       font-weight: 500;
-      letter-spacing: 0.06em;
+      letter-spacing: 0;
       color: var(--ink-secondary);
       font-variant-numeric: tabular-nums;
       direction: ltr;
@@ -1004,7 +1004,7 @@
     .hero-title {
       font-size: 22px;
       font-weight: 800;
-      letter-spacing: -0.02em;
+      letter-spacing: 0;
       color: var(--ink-primary);
     }
 
@@ -1237,7 +1237,7 @@
       font-size: 15.5px;
       font-weight: 800;
       color: var(--ink-primary);
-      letter-spacing: -0.01em;
+      letter-spacing: 0;
     }
 
     .scanner-stage-pill {
@@ -1253,7 +1253,7 @@
       font-weight: 700;
       color: var(--ink-secondary);
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0;
     }
 
     .scanner-stage-pill.live {
@@ -3486,6 +3486,73 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
 .sheet{border-radius:24px 24px 0 0!important}.sheet-header{gap:10px}
 @media(max-width:560px){.gauge-chips{gap:6px}.gauge-chip{padding-inline:5px}.metric-cell .scanner-stat-lbl{font-size:10px!important}.configs-actions{justify-content:flex-end}.scanner-chip{font-size:11px;gap:4px}}
 
+
+/* ===== Render-defect fix layer (2026-12-29): source-card / logs / cookie / nav / scanner rows ===== */
+html[dir=rtl] *,html[lang=fa] *{letter-spacing:0!important;word-spacing:0!important}
+html[dir=rtl] .aviation-chip,html[lang=fa] .aviation-chip{letter-spacing:.5px!important}
+html[dir=rtl] .gauge-pct b{letter-spacing:-1.6px!important}
+/* 1 Configs source card: info shrinks, actions never squeeze rename vertical */
+.source-card{display:flex!important;align-items:center;gap:10px;overflow:hidden}
+.source-info{flex:1 1 auto;min-width:0}
+.source-name,.source-meta{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.source-actions{display:flex;align-items:center;gap:6px;flex:0 0 auto;flex-wrap:nowrap}
+.source-actions .mini-icon-btn{width:32px;height:32px;flex:0 0 32px;border-radius:9px;display:grid;place-items:center}
+.source-actions .rename-text-btn{width:auto!important;min-width:max-content;flex:0 0 auto;height:32px;padding:0 10px!important;border-radius:9px;font-size:11px;font-weight:600;white-space:nowrap;word-break:keep-all;writing-mode:horizontal-tb;text-orientation:mixed;line-height:32px}
+@media(max-width:520px){.source-card{flex-wrap:wrap}.source-actions{margin-inline-start:auto}}
+/* 2 Logs empty = Android MinimalEmptyState (TrayEmpty 68, pad 20/28, title15 sub12.5/20) */
+.logs-empty-placeholder{display:flex;flex-direction:column;align-items:center;text-align:center;padding:20px 28px!important;font-family:"Dastkhat Bar","Vazirmatn",system-ui,sans-serif!important;letter-spacing:0!important;word-spacing:0!important;direction:inherit}
+.logs-empty-placeholder[dir=rtl]{direction:rtl}.logs-empty-placeholder[dir=ltr]{direction:ltr}
+.logs-empty-placeholder .tray-empty{color:var(--ink-muted);margin-bottom:14px}
+.logs-empty-placeholder b{font-size:15px;font-weight:600;color:var(--ink-primary);letter-spacing:0!important}
+.logs-empty-placeholder span{margin-top:6px;font-size:12.5px;line-height:20px;color:var(--ink-muted);letter-spacing:0!important}
+/* 3 Accent Cookie slot44 ring44 fill36/34 selected, check16 */
+.accent-dot-wrap{width:44px!important;height:44px!important;position:relative}
+.accent-dot-svg{width:44px!important;height:44px!important;overflow:visible}
+.accent-ring-path{fill:none;stroke-width:2;opacity:0;transform:none!important}
+.accent-swatch.selected .accent-ring-path{opacity:1}
+.accent-fill-path{transform:none;transition:transform .2s ease}
+.accent-swatch.selected .accent-fill-path{transform:scale(.9444)}
+.accent-check{position:absolute;inset:0;width:44px;height:44px;display:none;place-items:center;opacity:1;transform:none}
+.accent-swatch.selected .accent-check{display:grid}
+.accent-m3-clover{position:absolute;inset:0;width:44px;height:44px;display:grid;place-items:center}
+.accent-swatch.selected .accent-m3-clover{display:none}
+.accent-swatch:hover .accent-dot-wrap,.accent-swatch:active .accent-dot-wrap{transform:none}
+/* 4 Nav exact dock60 r30 pad5 item50 r25 icon18 label9.5 gap2 */
+.bottom-nav{height:60px!important;border-radius:30px!important;padding:5px!important;display:flex}
+.nav-item{flex:1 1 0;min-width:0;height:50px;border-radius:25px!important;gap:2px!important;font-size:9.5px!important;font-weight:600!important;line-height:9.5px;letter-spacing:0!important;white-space:nowrap}
+.nav-item .android-icon{width:18px;height:18px;flex:0 0 18px}
+/* 5 Scanner metric label uncompressed + chips */
+.metric-cell{padding-inline:3px}
+.metric-cell .scanner-stat-lbl{white-space:normal!important;overflow:visible!important;text-overflow:clip!important;line-height:14px;word-break:keep-all;letter-spacing:0!important}
+html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
+.scanner-chip{gap:6px}.scanner-chip .android-icon{width:15px;height:15px;flex:0 0 15px}
+.scanner-chip span{white-space:nowrap;letter-spacing:0!important}
+/* Scanner verified: full-width fastest + recent rows, never half/grid */
+#fastestRegionSlot{width:100%}
+.fastest-region-card{width:100%;display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:start;background:var(--surface,#141416);border:1.2px solid rgba(53,208,127,.55);border-radius:18px;padding:14px 16px;cursor:pointer;color:var(--ink-primary);font:inherit}
+.fastest-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:5px}
+.fastest-title{display:flex;align-items:center;gap:8px;min-width:0}
+.fastest-title b{font-size:15px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:0!important}
+.fastest-sub{font:11px ui-monospace,monospace;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:start}
+.fastest-ping{display:flex;align-items:flex-end;flex:0 0 auto;color:var(--status-green,#35d07f)}
+.fastest-ping b{font:700 26px/1 ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.fastest-ping small{font:11px ui-monospace,monospace;color:var(--ink-muted);margin:0 0 2px 2px}
+.aviation-chip{display:inline-flex;align-items:center;padding:3px 7px;border-radius:7px;border:1px solid var(--hairline,#2a2a2e);background:var(--chip-muted,#222227);color:var(--ink-secondary);font:700 10px ui-monospace,monospace;letter-spacing:.5px;flex:0 0 auto}
+.aviation-chip.highlighted{background:rgba(138,180,255,.16);border-color:rgba(138,180,255,.48);color:var(--accent)}
+.recent-wrap{width:100%;display:flex;flex-direction:column;gap:14px}
+.recent-head{width:100%;display:flex;justify-content:space-between;align-items:center;padding-top:2px}
+.recent-list{width:100%;display:flex;flex-direction:column;gap:14px}
+.country-row-card{width:100%;display:flex;align-items:center;gap:10px;text-align:start;background:var(--surface,#141416);border:none;border-radius:15px;padding:12px 14px;cursor:pointer;color:var(--ink-primary);font:inherit}
+.country-flag-38{width:38px;height:38px;flex:0 0 38px}
+.country-row-main{flex:1 1 auto;min-width:0;display:flex;flex-direction:column;gap:2px}
+.country-row-title{display:flex;align-items:center;gap:7px;min-width:0}
+.country-row-title b{font-size:14px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:0!important}
+.country-row-sub{font-size:11px;color:var(--ink-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:0!important}
+.country-row-ping{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.country-row-ping b{font:700 12.5px ui-monospace,monospace;font-variant-numeric:tabular-nums}
+.country-row-ping b.good{color:var(--status-green,#35d07f)}.country-row-ping b.warn{color:var(--signal-amber,#ffb224)}.country-row-ping b.muted{color:var(--ink-secondary)}
+.signal-bars{display:inline-flex;align-items:flex-end;gap:1.6px;width:16px;height:12px;direction:ltr}
+.signal-bars i{display:block;width:2.6px;border-radius:1.2px}
 </style>
 </head><body>
   <div class="app-shell">
@@ -3517,16 +3584,10 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="wide-top-actions" aria-label="Panels">
           <span class="wide-top-sep"></span>
           <button class="wide-top-btn" id="btnWideLogs" title="Logs (Ctrl+3)" aria-label="Logs">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" />
-              <path d="M8 10l2.8 2.4L8 14.8M12.8 14.8h3.4" />
-            </svg>
+            <svg class="android-icon icon-terminal" data-android-icon="TerminalIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="13" y="19" width="74" height="62" rx="12"/><path d="M29 39L43 50L29 61"/><path d="M52 61H70"/></svg>
           </button>
           <button class="wide-top-btn" id="btnWideSettings" title="Settings (Ctrl+4)" aria-label="Settings">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-              <circle cx="12" cy="12" r="3.2" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 .92-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51.92H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
+            <svg class="android-icon icon-sliders" data-android-icon="SlidersIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 30H34M54 30H86"/><circle cx="44" cy="30" r="9"/><path d="M14 70H52M72 70H86"/><circle cx="62" cy="70" r="9"/></svg>
           </button>
         </div>
       </div>
@@ -3566,33 +3627,22 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           <div class="capsule-seg engine-seg" id="homeEngineSeg" role="tablist" aria-label="VPN Engine">
             <div class="capsule-seg-pill" id="homeEnginePill" style="width: calc(50% - 3px);"></div>
             <button class="capsule-seg-btn active" data-engine="xray">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-              </svg>
+              <svg class="android-icon icon-pulse" data-android-icon="PulseIcon" width="13" height="13" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 54L30 54L42 22L58 80L70 46L90 46"/></svg>
               <span>Xray</span>
             </button>
             <button class="capsule-seg-btn" data-engine="firefox">
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="9" />
-                <path d="M12 3a9 9 0 0 1 6.5 15.2M8.5 9.5c1.2-2.2 4.4-2.8 6.4-1.2 1.6 1.3 1.8 3.8.5 5.4-1.3 1.6-3.9 1.8-5.4.4" />
-              </svg>
+              <svg class="android-icon icon-globe" data-android-icon="GlobeIcon" width="13" height="13" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="37"/><ellipse cx="50" cy="50" rx="17" ry="37"/><path d="M14 50H86"/></svg>
               <span>Firefox</span>
             </button>
           </div>
 
           <button class="proxy-quick-chip on" id="btnHomeSysProxy" data-i18n-title="toggleSysProxyTitle" title="Toggle Windows System Proxy">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
-              <circle cx="12" cy="12" r="9"/>
-              <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
-            </svg>
+            <svg class="android-icon icon-globe" data-android-icon="GlobeIcon" width="13" height="13" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="37"/><ellipse cx="50" cy="50" rx="17" ry="37"/><path d="M14 50H86"/></svg>
             <span id="homeSysProxyLabel">System Proxy: Auto</span>
           </button>
 
           <button class="proxy-quick-chip fx-chip" id="btnHomeFirefoxSetup" style="display:none">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
-              <circle cx="12" cy="7" r="4"/>
-            </svg>
+            <svg class="android-icon icon-link" data-android-icon="LinkIcon" width="13" height="13" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M42 34H30C14 34 14 66 30 66H42"/><path d="M58 34H70C86 34 86 66 70 66H58"/><path d="M36 50H64"/></svg>
             <span id="homeFxChipLabel">Firefox Relay</span>
           </button>
         </div>
@@ -3610,10 +3660,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
               <path id="heroInnerPoly" fill="var(--hero-inner-fill)" />
             </svg>
             <div class="hero-power-icon">
-              <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-                <path d="M12 3v8" />
-                <path d="M17.66 6.34a8 8 0 1 1-11.32 0" />
-              </svg>
+              <svg class="android-icon icon-power" data-android-icon="PowerIcon" width="42" height="42" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 14V48"/><path d="M68.9 31.1A32 32 0 1 1 31.1 31.1"/></svg>
             </div>
           </button>
         </div>
@@ -3637,7 +3684,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="inline-banner error" id="homeErrorBanner">
           <div class="banner-body" id="homeErrorText"></div>
           <button class="mini-icon-btn" id="btnErrorLogs" data-i18n-title="viewLogs" title="View Logs" style="color:inherit">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3.5" y="4.5" width="17" height="15" rx="3"/><path d="M8 10l2.8 2.4L8 14.8M12.8 14.8h3.4"/></svg>
+            <svg class="android-icon icon-terminal" data-android-icon="TerminalIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="13" y="19" width="74" height="62" rx="12"/><path d="M29 39L43 50L29 61"/><path d="M52 61H70"/></svg>
           </button>
         </div>
 
@@ -3653,7 +3700,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
             <span class="ping-text" id="homeServerPing">--</span>
           </div>
           <span class="chevron">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            <svg class="android-icon icon-chevron" data-android-icon="ChevronIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M38 24L64 50L38 76"/></svg>
           </span>
         </div>
 
@@ -3682,18 +3729,14 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
 
         <div class="m3-card interactive scanner-summary-card" id="homeScannerCard" role="button" tabindex="0">
           <div class="scanner-icon-box">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="12" cy="12" r="6" />
-              <circle cx="12" cy="12" r="1.5" fill="currentColor" />
-              <path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke-linecap="round" />
-            </svg>
+            <svg class="android-icon icon-reticle" data-android-icon="ReticleIcon" width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="30"/><circle class="reticle-center" cx="50" cy="50" r="6" fill="currentColor" stroke="none"/><path d="M50 8V21M50 79V92M8 50H21M79 50H92"/></svg>
           </div>
           <div class="server-info">
             <div class="scanner-title" data-i18n="scanner">Scanner</div>
             <div class="scanner-sub" id="homeScannerSub">0 verified · 0 countries</div>
           </div>
           <span class="chevron">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18l6-6-6-6"/></svg>
+            <svg class="android-icon icon-chevron" data-android-icon="ChevronIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M38 24L64 50L38 76"/></svg>
           </span>
         </div>
       </section>
@@ -3706,22 +3749,14 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           <h1 class="page-title" data-i18n="configs">Configs</h1>
           <div class="configs-actions">
             <button class="icon-circle-btn" id="btnRefreshAll" data-i18n-title="refreshAllSubs" title="Refresh all subscriptions">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                <path d="M21 3v6h-6" />
-              </svg>
+              <svg class="android-icon icon-refresh" data-android-icon="RefreshIcon" width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M82.8 31.1A33 33 0 1 0 83 50"/><path d="M64 12L82 28L62 36"/></svg>
             </button>
             <button class="accent-pill-btn tonal" id="btnSmartPaste" data-i18n-title="smartPasteTitle" title="Smart paste from clipboard (Ctrl+V)">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                <rect x="8" y="2" width="8" height="4" rx="1.2" />
-              </svg>
+              <svg class="android-icon icon-copy" data-android-icon="CopyIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="34" y="34" width="52" height="52" rx="10"/><path d="M66 28V22C66 16 62 14 56 14H22C16 14 14 18 14 24V58C14 64 18 66 24 66H28"/></svg>
               <span data-i18n="smartPaste">Paste</span>
             </button>
             <button class="accent-pill-btn" id="btnAddOpen">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
-                <path d="M12 5v14M5 12h14" />
-              </svg>
+              <svg class="android-icon icon-plus" data-android-icon="PlusIcon" width="13" height="13" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 18V82M18 50H82"/></svg>
               <span data-i18n="add">Add</span>
             </button>
           </div>
@@ -3731,11 +3766,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="scanner-hero-card" id="scannerHeroCard">
           <div class="scanner-hero-top">
             <div class="scanner-radar-badge">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
-                <circle cx="12" cy="12" r="7.5" />
-                <circle cx="12" cy="12" r="3" />
-                <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
-              </svg>
+              <svg class="android-icon icon-reticle" data-android-icon="ReticleIcon" width="22" height="22" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="30"/><circle class="reticle-center" cx="50" cy="50" r="6" fill="currentColor" stroke="none"/><path d="M50 8V21M50 79V92M8 50H21M79 50H92"/></svg>
             </div>
             <div class="scanner-hero-meta">
               <div class="scanner-hero-title-row">
@@ -3787,13 +3818,10 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         </div>
 
         <div class="search-box">
-          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--ink-muted);flex-shrink:0">
-            <circle cx="11" cy="11" r="7" />
-            <path d="M20 20l-3.5-3.5" />
-          </svg>
+          <svg class="android-icon icon-search" data-android-icon="SearchIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="43" cy="43" r="28"/><path d="M64 64L86 86"/></svg>
           <input type="text" id="cfgSearchInput" placeholder="Filter country or code" />
           <button class="search-clear" id="btnSearchClear" aria-label="Clear search">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg class="android-icon icon-close" data-android-icon="CloseIcon" width="12" height="12" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 24L76 76M76 24L24 76"/></svg>
           </button>
         </div>
 
@@ -3826,18 +3854,18 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="logs-header">
           <div class="header-title-group">
             <button class="overlay-back-btn" id="btnLogsBack" aria-label="Close Logs">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              <svg class="android-icon icon-chevron" data-android-icon="ChevronIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M38 24L64 50L38 76"/></svg>
               <span data-i18n="back">Back</span>
             </button>
             <h1 class="page-title" data-i18n="logs">Logs</h1>
           </div>
           <div class="logs-actions">
             <button class="accent-pill-btn" id="btnCopyLogs">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+              <svg class="android-icon icon-copy" data-android-icon="CopyIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="34" y="34" width="52" height="52" rx="10"/><path d="M66 28V22C66 16 62 14 56 14H22C16 14 14 18 14 24V58C14 64 18 66 24 66H28"/></svg>
               <span data-i18n="copy">Copy</span>
             </button>
             <button class="icon-circle-btn" id="btnClearLogs" data-i18n-title="clearLogsTitle" title="Clear logs">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+              <svg class="android-icon icon-trash" data-android-icon="TrashIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 26H82"/><path d="M38 15H62"/><path d="M26 26L30 80C31 85 34 87 39 87H61C66 87 69 85 70 80L74 26"/></svg>
             </button>
           </div>
         </div>
@@ -3860,7 +3888,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="settings-header">
           <div class="header-title-group">
             <button class="overlay-back-btn" id="btnSettingsBack" aria-label="Close Settings">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+              <svg class="android-icon icon-chevron" data-android-icon="ChevronIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M38 24L64 50L38 76"/></svg>
               <span data-i18n="back">Back</span>
             </button>
             <h1 class="page-title" data-i18n="settings">Settings</h1>
@@ -3938,11 +3966,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
                 <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.1</div>
                 <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg Windows builds.</div>
                 <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
-                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M12 4v12" />
-                    <path d="M7 11l5 5 5-5" />
-                    <path d="M5 20h14" />
-                  </svg>
+                  <svg class="android-icon icon-download" data-android-icon="DownloadIcon" width="17" height="17" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 16V62"/><path d="M34 46L50 62L66 46"/><path d="M20 64V78C20 84 24 86 30 86H70C76 86 80 84 80 78V64"/></svg>
                   <span data-i18n="checkForUpdate">Check for update</span>
                 </button>
                 <div class="update-status" id="updateStatusText"></div>
@@ -4125,37 +4149,22 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="nav-active-pill" id="navActivePill"></div>
 
         <button class="nav-item active" data-nav="0">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
-            <circle cx="12" cy="12" r="5.5" />
-            <circle cx="12" cy="12" r="1.4" fill="currentColor" />
-            <path d="M12 2.5v3.5M12 18v3.5M2.5 12H6M18 12h3.5" stroke-linecap="round" />
-          </svg>
+          <svg class="android-icon icon-reticle" data-android-icon="ReticleIcon" width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="30"/><circle class="reticle-center" cx="50" cy="50" r="11" fill="currentColor" stroke="none"/><path d="M50 8V21M50 79V92M8 50H21M79 50H92"/></svg>
           <span data-i18n="home">Home</span>
         </button>
 
         <button class="nav-item" data-nav="1">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="8.5" />
-            <ellipse cx="12" cy="12" rx="4" ry="8.5" />
-            <path d="M3.8 12h16.4M5.5 7.5h13M5.5 16.5h13" />
-          </svg>
+          <svg class="android-icon icon-globe" data-android-icon="GlobeIcon" width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="37"/><ellipse cx="50" cy="50" rx="17" ry="37"/><path d="M14 50H86"/></svg>
           <span data-i18n="configs">Configs</span>
         </button>
 
         <button class="nav-item" data-nav="2">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3.5" y="4.5" width="17" height="15" rx="3.5" />
-            <path d="M8 10l2.8 2.4L8 14.8M12.8 14.8h3.4" />
-          </svg>
+          <svg class="android-icon icon-terminal" data-android-icon="TerminalIcon" width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="13" y="19" width="74" height="62" rx="12"/><path d="M29 39L43 50L29 61"/><path d="M52 61H70"/></svg>
           <span data-i18n="logs">Logs</span>
         </button>
 
         <button class="nav-item" data-nav="3">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-            <path d="M4 8h10M18 8h2M4 16h2M10 16h10" />
-            <circle cx="16" cy="8" r="2.2" />
-            <circle cx="8" cy="16" r="2.2" />
-          </svg>
+          <svg class="android-icon icon-sliders" data-android-icon="SlidersIcon" width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 30H34M54 30H86"/><circle cx="44" cy="30" r="9"/><path d="M14 70H52M72 70H86"/><circle cx="62" cy="70" r="9"/></svg>
           <span data-i18n="settings">Settings</span>
         </button>
       </div>
@@ -4170,7 +4179,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="sheet-header">
           <div class="sheet-title" data-i18n="addConfigTitle">Add Configs</div>
           <button class="mini-icon-btn" data-close-modal="modalAdd" aria-label="Close">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg class="android-icon icon-close" data-android-icon="CloseIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 24L76 76M76 24L24 76"/></svg>
           </button>
         </div>
         <div class="capsule-seg" id="addModeSeg" style="margin-bottom:14px">
@@ -4184,10 +4193,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
             <div class="smart-detect-bar">
               <span class="detect-badge" id="smartDetectBadge" data-i18n="detectWaiting">Auto-detects links, subscriptions, Base64 &amp; Clash YAML</span>
               <button class="tonal-btn" id="btnFillFromClipboard" style="height:28px;padding:0 10px;font-size:11.5px;border-radius:999px">
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-                  <rect x="8" y="2" width="8" height="4" rx="1" />
-                </svg>
+                <svg class="android-icon icon-copy" data-android-icon="CopyIcon" width="12" height="12" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="34" y="34" width="52" height="52" rx="10"/><path d="M66 28V22C66 16 62 14 56 14H22C16 14 14 18 14 24V58C14 64 18 66 24 66H28"/></svg>
                 <span data-i18n="pasteClipboard">Clipboard</span>
               </button>
             </div>
@@ -4237,7 +4243,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
             <button class="accent-pill-btn" id="btnScanDrawer" style="height:32px;padding:0 12px;font-size:12px" data-i18n="scan">Scan</button>
             <button class="mini-icon-btn" data-close-modal="modalNodes" aria-label="Close">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+              <svg class="android-icon icon-close" data-android-icon="CloseIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 24L76 76M76 24L24 76"/></svg>
             </button>
           </div>
         </div>
@@ -4253,13 +4259,10 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         </div>
 
         <div class="search-box drawer-search">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" style="color:var(--ink-muted);flex-shrink:0">
-            <circle cx="11" cy="11" r="7" />
-            <path d="M20 20l-3.5-3.5" />
-          </svg>
+          <svg class="android-icon icon-search" data-android-icon="SearchIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="43" cy="43" r="28"/><path d="M64 64L86 86"/></svg>
           <input type="text" id="drawerSearchInput" placeholder="Filter nodes..." />
           <button class="search-clear" id="btnDrawerSearchClear" aria-label="Clear search">
-            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg class="android-icon icon-close" data-android-icon="CloseIcon" width="12" height="12" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 24L76 76M76 24L24 76"/></svg>
           </button>
         </div>
 
@@ -4370,7 +4373,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         <div class="sheet-header">
           <div class="sheet-title" data-i18n="renameSource">Rename Source</div>
           <button class="mini-icon-btn" data-close-modal="modalRename" aria-label="Close">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            <svg class="android-icon icon-close" data-android-icon="CloseIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M24 24L76 76M76 24L24 76"/></svg>
           </button>
         </div>
         <div class="sheet-body">
@@ -4914,6 +4917,8 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           noProxyBackup: 'No saved proxy backup to restore',
           scanningProgress: 'Scanning ({v} verified · {tcp} tcp)...',
           logsEmpty: 'No logs yet.',
+          logsEmptyTitle: 'Log stream is quiet',
+          logsEmptySub: 'Live fetch, TCP, and Xray events appear here.',
           enterSubUrl: 'Enter a subscription URL',
           pasteAtLeastOne: 'Paste a config link, subscription URL, or Clash YAML',
           addedConfigs: 'Added {n} config(s)',
@@ -5153,6 +5158,8 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           noProxyBackup: 'پشتیبان پراکسی ذخیره‌شده‌ای وجود ندارد',
           scanningProgress: 'در حال اسکن ({v} تأییدشده · {tcp} tcp)...',
           logsEmpty: 'هنوز لاگی ثبت نشده است.',
+          logsEmptyTitle: 'گزارش خالی است',
+          logsEmptySub: 'رویدادهای دریافت ساب، پیش‌تست TCP و تونل Xray اینجا نمایش داده می‌شوند.',
           enterSubUrl: 'لینک اشتراک را وارد کنید',
           pasteAtLeastOne: 'لینک کانفیگ، اشتراک یا فایل Clash YAML بچسبانید',
           addedConfigs: '{n} کانفیگ اضافه شد',
@@ -5306,7 +5313,9 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
         hasProxyBackup: false,
         systemDark: true,
         isMaximized: false,
-      };let cachedAppInfo = null;
+      };
+      window.__arminNgUi = { state: () => state, countryName: (c, f) => localizedCountryName(c, f), flag: (c) => flagSvg(c) };
+      let cachedAppInfo = null;
       let cachedNetInfo = null;
       let logsCache = [];
       let activeNav = 0;
@@ -5595,8 +5604,25 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
       // ======================================================================
       // 6. ACCENT WAVY SWATCHES (5 PRESETS)
       // ======================================================================
-      const accentDotPath = buildWavyPath(16.5, 1.8, 8, 0, 72);
-      const accentRingPath = buildWavyPath(22.2, 2.2, 8, 0, 72);
+      // ExpressiveShapes.buildCookiePath: r*(1-depth*(.5-.5*cos(lobes*theta))),
+      // lobes=8 depth=0.11 (LogsSettingsScreens AccentColorSwatchRow), 72 samples,
+      // midpoint quadratic joins. Slot 44, ring r22, fill r18 (36) / r17 selected (34).
+      function buildCookiePath(radius, lobes = 8, depth = 0.11, samples = 72) {
+        const pts = [];
+        for (let i = 0; i < samples; i++) {
+          const th = (i / samples) * Math.PI * 2;
+          const r = radius * (1 - depth * (0.5 - 0.5 * Math.cos(lobes * th)));
+          pts.push([r * Math.cos(th), r * Math.sin(th)]);
+        }
+        let d = `M${((pts[samples - 1][0] + pts[0][0]) / 2).toFixed(2)} ${((pts[samples - 1][1] + pts[0][1]) / 2).toFixed(2)}`;
+        for (let i = 0; i < samples; i++) {
+          const n = pts[(i + 1) % samples];
+          d += `Q${pts[i][0].toFixed(2)} ${pts[i][1].toFixed(2)} ${((pts[i][0] + n[0]) / 2).toFixed(2)} ${((pts[i][1] + n[1]) / 2).toFixed(2)}`;
+        }
+        return d + 'Z';
+      }
+      const accentDotPath = buildCookiePath(18);
+      const accentRingPath = buildCookiePath(22);
 
       function buildAccentSwatches() {
         const host = $('accentRow');
@@ -5612,17 +5638,15 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
                 <path class="accent-fill-path" d="${accentDotPath}" />
               </svg>
               <div class="accent-check">
-                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M5 13l4.2 4.2L19 7.5" />
-                </svg>
+                <svg class="android-icon icon-check" data-android-icon="CheckIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 52L42 74L82 28"/></svg>
               </div>
               ${key === 'materialYou' ? `
                 <div class="accent-m3-clover">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="#FFFFFF">
-                    <circle cx="8.2" cy="8.2" r="3.4" />
-                    <circle cx="15.8" cy="8.2" r="3.4" />
-                    <circle cx="8.2" cy="15.8" r="3.4" />
-                    <circle cx="15.8" cy="15.8" r="3.4" />
+                  <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                    <circle class="m3-dot-a" cx="4.8" cy="4.8" r="3.84" fill="#FFFFFF" opacity="0.9" />
+                    <circle class="m3-dot-b" cx="11.2" cy="4.8" r="3.84" fill="#FFFFFF" />
+                    <circle class="m3-dot-c" cx="4.8" cy="11.2" r="3.84" fill="#FFFFFF" />
+                    <circle class="m3-dot-d" cx="11.2" cy="11.2" r="3.84" fill="#FFFFFF" opacity="0.65" />
                   </svg>
                 </div>` : ''}
             </div>
@@ -5650,6 +5674,10 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           sw.querySelector('.accent-fill-path').setAttribute('fill', tone.primary);
           sw.querySelector('.accent-ring-path').setAttribute('stroke', tone.primary);
           sw.querySelector('.accent-check').style.color = tone.onPrimary;
+          const dotA = sw.querySelector('.m3-dot-a'); if (dotA) dotA.setAttribute('fill', tone.onPrimary);
+          const dotB = sw.querySelector('.m3-dot-b'); if (dotB) dotB.setAttribute('fill', tone.primaryContainer);
+          const dotC = sw.querySelector('.m3-dot-c'); if (dotC) dotC.setAttribute('fill', tone.secondaryContainer);
+          const dotD = sw.querySelector('.m3-dot-d'); if (dotD) dotD.setAttribute('fill', tone.onPrimary);
           sw.querySelector('.accent-name').textContent = isFa ? preset.labelFa : preset.labelEn;
         });
       }
@@ -6226,9 +6254,9 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
               <div class="${metaCls}">${metaHtml}</div>
             </div>
             <div class="source-actions">
-              ${src.type === 'sub' ? `<button class="mini-icon-btn" data-act="refresh" title="${escapeHtml(t('refreshSource'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>` : ''}
-              <button class="mini-icon-btn" data-act="rename" title="${escapeHtml(t('rename'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></button>
-              <button class="mini-icon-btn danger" data-act="delete" title="${escapeHtml(t('deleteItem'))}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg></button>
+              ${src.type === 'sub' ? `<button class="mini-icon-btn" data-act="refresh" title="${escapeHtml(t('refreshSource'))}" aria-label="${escapeHtml(t('refreshSource'))}"><svg class="android-icon icon-refresh" data-android-icon="RefreshIcon" width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M82.8 31.1A33 33 0 1 0 83 50"/><path d="M64 12L82 28L62 36"/></svg></button>` : ''}
+              <button class="mini-icon-btn rename-text-btn" data-act="rename" title="${escapeHtml(t('rename'))}">${escapeHtml(state.settings.language === 'fa' ? 'ویرایش نام' : 'Rename')}</button>
+              <button class="mini-icon-btn danger" data-act="delete" title="${escapeHtml(t('deleteItem'))}" aria-label="${escapeHtml(t('deleteItem'))}"><svg class="android-icon icon-trash" data-android-icon="TrashIcon" width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 26H82"/><path d="M38 15H62"/><path d="M26 26L30 80C31 85 34 87 39 87H61C66 87 69 85 70 80L74 26"/></svg></button>
             </div>
           `;
 
@@ -6330,9 +6358,7 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
               <span class="ping-text ${pm.cls}">${pm.text}</span>
             </div>
             <button class="pin-btn${isPinned ? ' pinned' : ''}" data-pin="${escapeHtml(g.code)}" title="${escapeHtml(t('pinCountry'))}">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="${isPinned ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16h14v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V6h1a2 2 0 0 0 0-4H8a2 2 0 0 0 0 4h1z"/>
-              </svg>
+              <svg class="android-icon icon-bookmark" data-android-icon="BookmarkIcon" width="17" height="17" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M26 16H74V86L50 68L26 86Z"/></svg>
             </button>
           `;
 
@@ -6423,13 +6449,13 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
             </div>
             <div class="node-actions">
               <button class="mini-icon-btn accent" data-connect="${cfg.id}" title="${escapeHtml(t('connectNow'))}">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><path d="M12 3v7"/><path d="M17.2 6.8a7.2 7.2 0 1 1-10.4 0"/></svg>
+                <svg class="android-icon icon-power" data-android-icon="PowerIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 14V48"/><path d="M68.9 31.1A32 32 0 1 1 31.1 31.1"/></svg>
               </button>
               <button class="mini-icon-btn" data-test="${cfg.id}" title="${escapeHtml(t('testLatency'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+                <svg class="android-icon icon-pulse" data-android-icon="PulseIcon" width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 54L30 54L42 22L58 80L70 46L90 46"/></svg>
               </button>
               <button class="mini-icon-btn danger" data-del="${cfg.id}" title="${escapeHtml(t('deleteItem'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+                <svg class="android-icon icon-trash" data-android-icon="TrashIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 26H82"/><path d="M38 15H62"/><path d="M26 26L30 80C31 85 34 87 39 87H61C66 87 69 85 70 80L74 26"/></svg>
               </button>
             </div>
           `;
@@ -6586,14 +6612,14 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
             row.className = `fx-account-row${isActive ? ' active' : ''}`;
             row.innerHTML = `
               <div class="scanner-icon-box" style="width:32px;height:32px;border-radius:10px;background:var(--fx-orange-bg);color:var(--fx-orange)">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                <svg class="android-icon icon-reticle" data-android-icon="ReticleIcon" width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="50" cy="50" r="30"/><circle class="reticle-center" cx="50" cy="50" r="6" fill="currentColor" stroke="none"/><path d="M50 8V21M50 79V92M8 50H21M79 50H92"/></svg>
               </div>
               <div class="node-info">
                 <div class="node-name">${escapeHtml(acc.label || 'Firefox Account')}</div>
                 <div class="node-meta mono">${escapeHtml(preview)}</div>
               </div>
               <button class="mini-icon-btn danger" data-fx-del="${escapeHtml(acc.id)}" title="${escapeHtml(t('deleteItem'))}">
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+                <svg class="android-icon icon-trash" data-android-icon="TrashIcon" width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 26H82"/><path d="M38 15H62"/><path d="M26 26L30 80C31 85 34 87 39 87H61C66 87 69 85 70 80L74 26"/></svg>
               </button>
             `;
             row.addEventListener('click', async (e) => {
@@ -6628,7 +6654,8 @@ html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
           : logsCache.filter((l) => l.source === activeLogFilter);
 
         if (filtered.length === 0) {
-          host.innerHTML = `<div class="logs-empty-placeholder" style="color:var(--ink-muted);padding:12px">${escapeHtml(t('logsEmpty'))}</div>`;
+          const faLogs = state.settings.language === 'fa';
+          host.innerHTML = `<div class="logs-empty-placeholder" dir="${faLogs ? 'rtl' : 'ltr'}" lang="${faLogs ? 'fa' : 'en'}"><svg class="tray-empty" width="68" height="68" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="2.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path opacity=".45" d="M20 24H80L90 54V74C90 80 86 84 80 84H20C14 84 10 80 10 74V54Z"/><path opacity=".75" d="M10 54H34C38 68 62 68 66 54H90"/></svg><b>${escapeHtml(t('logsEmptyTitle'))}</b><span>${escapeHtml(t('logsEmptySub'))}</span></div>`;
           return;
         }
 
@@ -7871,9 +7898,10 @@ if(home&&card&&!$('homeScannerCockpit')){
  const order=['working','countries','parsed','best'];
  order.forEach((k,i)=>{if(i){const d=document.createElement('span');d.className='metric-divider';$('metricRow').appendChild(d)}const cell=document.createElement('div');cell.className='metric-cell '+k;if(vals[k])cell.appendChild(vals[k]);if(labels[k]){labels[k].removeAttribute('data-i18n');cell.appendChild(labels[k])}$('metricRow').appendChild(cell)});
  const actions=document.createElement('div');actions.className='scanner-actions';
- actions.innerHTML=`<button class="scanner-primary" id="btnScannerPrimary" type="button"><span class="run-dot"></span><span id="scannerPrimaryLabel">Start Scan</span></button><div class="scanner-chip-row"><button class="scanner-chip" id="btnScannerExport" type="button" disabled title="No Windows export command yet">${icon('Download',15)}<span>Export .txt</span></button><button class="scanner-chip" id="btnScannerShare" type="button" disabled title="No Windows share command yet">${icon('Share',15)}<span>Share</span></button><button class="scanner-chip" id="btnScannerClear" type="button" disabled title="No Windows clear command yet">${icon('Trash',15)}<span>Clear</span></button></div>`;
+ actions.innerHTML=`<button class="scanner-primary" id="btnScannerPrimary" type="button"><span class="run-dot"></span><span id="scannerPrimaryLabel">Start Scan</span></button><div class="scanner-chip-row"><button class="scanner-chip" id="btnScannerExport" type="button" disabled title="No Windows export command yet">${icon('FileTxt',15)}<span>Export .txt</span></button><button class="scanner-chip" id="btnScannerShare" type="button" disabled title="No Windows share command yet">${icon('Share',15)}<span>Share</span></button><button class="scanner-chip" id="btnScannerClear" type="button" disabled title="No Windows clear command yet">${icon('Trash',15)}<span>Clear</span></button></div>`;
  cockpit.appendChild(actions);
- const recent=document.createElement('div');recent.innerHTML=`<div class="recent-head"><b id="recentCountriesTitle">Verified regions</b><button id="btnRecentSeeAll" type="button">See all</button></div><div class="recent-list" id="recentCountriesList"></div>`;cockpit.appendChild(recent);
+ const fastestSlot=document.createElement('div');fastestSlot.id='fastestRegionSlot';cockpit.appendChild(fastestSlot);
+ const recent=document.createElement('div');recent.className='recent-wrap';recent.innerHTML=`<div class="recent-head"><b id="recentCountriesTitle">Verified regions</b><button id="btnRecentSeeAll" type="button">See all</button></div><div class="recent-list" id="recentCountriesList"></div>`;cockpit.appendChild(recent);
  $('btnScannerPrimary').addEventListener('click',()=>$('btnScanAll')?.click());
  $('btnRecentSeeAll').addEventListener('click',()=>document.querySelector('[data-nav="1"]')?.click());
 }
@@ -7893,11 +7921,25 @@ function syncScanner(){
  const primary=$('btnScannerPrimary');if(primary){primary.classList.toggle('running',!!running);const pl=running?(fa?'توقف و ذخیره':'Stop & Save'):(fa?'شروع اسکن':'Start Scan');if($('scannerPrimaryLabel').textContent!==pl)$('scannerPrimaryLabel').textContent=pl}
  const chipLabels=fa?['ذخیره txt','اشتراک','پاکسازی']:['Export .txt','Share','Clear'];
  ['btnScannerExport','btnScannerShare','btnScannerClear'].forEach((id,i)=>{const e=$(id);if(e&&e.querySelector('span').textContent!==chipLabels[i])e.querySelector('span').textContent=chipLabels[i]});
- const rt=fa?'مناطق تاییدشده':'Verified regions';if($('recentCountriesTitle')&&$('recentCountriesTitle').textContent!==rt)$('recentCountriesTitle').textContent=rt;
+ const rt=fa?'مناطق اخیر':'Verified regions';if($('recentCountriesTitle')&&$('recentCountriesTitle').textContent!==rt)$('recentCountriesTitle').textContent=rt;
  const sa=fa?'مشاهده همه':'See all';if($('btnRecentSeeAll')&&$('btnRecentSeeAll').textContent!==sa)$('btnRecentSeeAll').textContent=sa;
- const cards=[...document.querySelectorAll('#pinnedRow .pinned-card')].slice(0,6);
- const sig=cards.map(c=>c.textContent).join('|')+fa;
- if(sig!==lastRecent){lastRecent=sig;const host=$('recentCountriesList');if(host){host.innerHTML=cards.length?'':`<div class="recent-empty"><b>${fa?'کشوری تایید نشده است':'No verified countries yet'}</b><span>${fa?'اسکن را شروع کنید تا مناطق تاییدشده اینجا دیده شوند.':'Start a scan and verified regions will appear here.'}</span></div>`;cards.forEach((c,i)=>{const clone=c.cloneNode(true);clone.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));clone.addEventListener('click',()=>cards[i].click());host.appendChild(clone)})}}
+ const ui=window.__arminNgUi,st=ui?ui.state():null,cfgs=(st&&st.configs)||[];
+ const byCode=new Map();
+ cfgs.filter(c=>c.verified&&typeof c.pingMs==='number'&&c.pingMs>0).forEach(c=>{const code=(c.countryCode||'XX').toUpperCase();if(!byCode.has(code))byCode.set(code,{code,name:ui?ui.countryName(code,c.countryName):(c.countryName||code),items:[]});byCode.get(code).items.push(c)});
+ const groups=[...byCode.values()].map(g=>{g.items.sort((a,b)=>a.pingMs-b.pingMs);g.best=g.items[0].pingMs;g.avg=Math.round(g.items.reduce((x,c)=>x+c.pingMs,0)/g.items.length);return g}).sort((a,b)=>a.best-b.best);
+ const sig=JSON.stringify(groups.map(g=>[g.code,g.best,g.avg,g.items.length,g.items[0].protocol,g.items[0].exitIp||g.items[0].host]))+fa;
+ if($('btnRecentSeeAll'))$('btnRecentSeeAll').style.display=groups.length?'':'none';
+ if(sig!==lastRecent){lastRecent=sig;
+  const esc=v=>String(v??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
+  const chip=(code,hi)=>`<span class="aviation-chip${hi?' highlighted':''}">${esc(code)}</span>`;
+  const bars=ms=>{const lv=ms<160?4:ms<260?3:ms<420?2:1;const col=lv>=3?'var(--status-green,#35d07f)':lv===2?'var(--signal-amber,#ffb224)':'var(--status-red,#ff453a)';return `<span class="signal-bars" aria-hidden="true">${[0,1,2,3].map(i=>`<i style="height:${(12*(0.35+i*0.21)).toFixed(1)}px;background:${i<lv?col:'var(--hairline,#2a2a2e)'}"></i>`).join('')}</span>`};
+  const openGroup=g=>{document.querySelector('[data-nav="1"]')?.click();setTimeout(()=>{const row=[...document.querySelectorAll('#countryList .country-row')].find(r=>r.querySelector('.country-code-chip')?.textContent.trim()===g.code);row?.click()},60)};
+  const fSlot=$('fastestRegionSlot');
+  if(fSlot){fSlot.innerHTML='';const g=groups[0];if(g){const top=g.items[0];const card=document.createElement('button');card.type='button';card.className='fastest-region-card';card.innerHTML=`<span class="fastest-main"><span class="fastest-title">${chip(g.code,true)}<b>${esc(g.name)}</b></span><span class="fastest-sub" dir="ltr">${esc(String(top.protocol||'').toUpperCase())} · ${esc(top.exitIp||top.host||'')}</span></span><span class="fastest-ping" dir="ltr"><b>${g.best}</b><small>ms</small></span>`;card.addEventListener('click',()=>openGroup(g));fSlot.appendChild(card)}}
+  const host=$('recentCountriesList');
+  if(host){host.innerHTML=groups.length?'':`<div class="recent-empty" dir="${fa?'rtl':'ltr'}"><b>${fa?'هنوز کانفیگ تاییدشده‌ای نیست':'No verified nodes yet'}</b><span>${fa?'اسکن را شروع کنید تا آی‌پی خروجی واقعی با Xray-core بررسی شود.':'Start a scan to test real Exit IPs through Xray-core.'}</span></div>`;
+   groups.slice(0,6).forEach((g,i)=>{const row=document.createElement('button');row.type='button';row.className='country-row-card';const pingCls=g.best<160?'good':g.best<280?'warn':'muted';row.innerHTML=`<span class="flag-circle country-flag-38">${ui?ui.flag(g.code):esc(g.code)}</span><span class="country-row-main"><span class="country-row-title"><b>${esc(g.name)}</b>${chip(g.code,i===0)}</span><span class="country-row-sub">${g.items.length} ${fa?'نود':'nodes'} · avg ${g.avg}ms</span></span><span class="country-row-ping">${bars(g.best)}<b class="${pingCls}" dir="ltr">${g.best}ms</b></span>`;row.addEventListener('click',()=>openGroup(g));host.appendChild(row)})}
+ }
  drawHorizon(pct,running);
 }
 applyIcons();syncScanner();
