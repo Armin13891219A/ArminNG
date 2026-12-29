@@ -3374,6 +3374,118 @@ box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 10px 28px rgba(0,0,0,.45)!impor
 #btnSpeedTest .android-icon{color:var(--status-green,#22C55E)}
 #btnSpeedTest.busy .android-icon{color:var(--signal-amber,#F59E0B)}
 [dir="rtl"] #btnNextNode .android-icon{transform:scaleX(-1)}
+
+/* ===== Full Android-source audit layer (2026-12-29) ===== */
+html,body{overflow-x:hidden}
+html[dir=rtl] *,[lang=fa] *,.logs-empty-placeholder{letter-spacing:0!important}
+.android-icon{flex:0 0 auto;display:block}
+#screenHome.scanner-mode>*:not(.home-top-row):not(#homeScannerCockpit){display:none!important}
+#homeScannerCockpit{display:none;flex-direction:column;gap:14px;padding:4px 0 124px;min-width:0}
+#screenHome.scanner-mode #homeScannerCockpit{display:flex}
+#homeScannerCockpit .scanner-hero-card{border-radius:22px!important;padding:18px!important;margin:0!important;background:var(--surface,#141416)!important;border:none!important;box-shadow:none!important;overflow:hidden}
+.gauge-top{display:flex;justify-content:space-between;align-items:flex-end;gap:12px;min-width:0}
+.gauge-stage{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:600;color:var(--ink-secondary)}
+.gauge-badge-slot{width:14px;height:14px;display:grid;place-items:center;flex:0 0 14px}
+.gauge-dot{width:7px;height:7px;border-radius:50%;background:var(--primary-pill,var(--accent))}
+.scanning .gauge-dot{width:14px;height:14px;border-radius:38% 62% 55% 45%/48% 42% 58% 52%;background:var(--accent);animation:gaugeMorph 3.4s linear infinite}
+@keyframes gaugeMorph{to{transform:rotate(360deg);border-radius:55% 45% 40% 60%/45% 58% 42% 55%}}
+.gauge-pct{display:flex;align-items:flex-end;direction:ltr;line-height:50px}
+.gauge-pct b{font:700 46px/50px ui-monospace,monospace;letter-spacing:-1.6px!important;color:var(--ink-primary)}
+.gauge-pct span{font:500 17px ui-monospace,monospace;color:var(--ink-muted);margin:0 0 9px 3px}
+.gauge-chips{display:flex;gap:10px;direction:ltr;padding-bottom:8px}
+.gauge-chip{font:700 9.5px ui-monospace,monospace;color:var(--ink-muted);padding:4px 7px;border-radius:99px;background:var(--surface-elevated,#1d1d20)}
+.gauge-chip.active{color:var(--status-amber,#ffb224);background:rgba(255,178,36,.14)}
+.gauge-chip.done{color:var(--status-green,#35d07f);background:rgba(53,208,127,.13)}
+#homeScannerCockpit .scanner-hero-progress{display:block!important;margin-top:14px}
+#homeScannerCockpit .scanner-progress-row{display:none!important}
+#homeScannerCockpit .scanner-progress-track{height:14px}
+.gauge-horizon{display:block;width:100%;height:48px;margin-top:10px;direction:ltr}
+.gauge-hairline{height:1px;background:var(--hairline,#2a2a2e);margin:14px 0}
+.metric-row{display:flex;align-items:center;min-width:0}
+.metric-cell{flex:1 1 0;min-width:0;text-align:center}
+.metric-cell .scanner-stat-val{font:700 19px ui-monospace,monospace!important;color:var(--ink-primary)!important;white-space:nowrap}
+.metric-cell.working .scanner-stat-val{color:var(--status-green,#35d07f)!important}
+.metric-cell .scanner-stat-lbl{font-size:11px!important;color:var(--ink-muted)!important;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.metric-divider{width:1px;height:28px;background:var(--hairline,#2a2a2e);flex:0 0 1px}
+.scanner-actions{display:flex;flex-direction:column;gap:10px}
+.scanner-primary{height:54px;border-radius:27px;border:1px solid rgba(255,255,255,.14);background:var(--accent);color:var(--accent-ink,#fff);font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:9px;cursor:pointer}
+.scanner-primary.running{background:var(--status-red,#ff453a);color:#fff}
+.scanner-primary .run-dot{display:none;width:7px;height:7px;border-radius:50%;background:currentColor;opacity:.85}
+.scanner-primary.running .run-dot{display:block}
+.scanner-chip-row{display:flex;gap:8px}
+.scanner-chip{flex:1 1 0;min-width:0;height:40px;border-radius:11px;border:none;background:var(--surface,#141416);color:var(--ink-primary);font-size:12px;font-weight:500;display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;overflow:hidden}
+.scanner-chip:disabled{color:var(--ink-muted);opacity:.55;cursor:not-allowed}
+.recent-head{display:flex;justify-content:space-between;align-items:center;padding-top:2px}
+.recent-head b{font-size:12.5px;font-weight:600;color:var(--ink-secondary)}
+.recent-head button{border:none;background:none;color:var(--accent);font-size:12px;font-weight:600;padding:2px 6px;border-radius:6px;cursor:pointer}
+.recent-empty{padding:20px 28px;text-align:center}
+.recent-empty b{display:block;font-size:15px;font-weight:600;color:var(--ink-primary)}
+.recent-empty span{display:block;margin-top:6px;font-size:12.5px;line-height:20px;color:var(--ink-muted)}
+.recent-list{display:flex;flex-direction:column;gap:14px}
+/* Scanner Bridge: Reticle only, no boxed badge */
+.scanner-summary-card{border-radius:18px!important;padding:12px 14px!important;gap:10px!important}
+.scanner-icon-box{background:transparent!important;border:none!important;box-shadow:none!important;width:18px!important;height:18px!important;padding:0!important;color:var(--accent)}
+.scanner-title{font-size:13px!important;font-weight:600!important}.scanner-sub{font-size:11px!important;color:var(--ink-muted)!important}
+/* Configs header capsules */
+.configs-header{flex-wrap:wrap;gap:10px}.configs-actions{flex-wrap:wrap;gap:6px!important}
+#btnRefreshAll{height:34px!important;min-width:34px;border-radius:99px!important;padding:0 11px!important;background:var(--accent-container)!important;color:var(--accent-on-container)!important;border:none!important}
+#btnScanAll{height:34px!important;border-radius:99px!important;padding:0 11px!important;gap:4px!important;background:var(--primary-pill,var(--accent))!important;color:var(--primary-pill-ink,var(--accent-ink,#fff))!important;font-size:11.5px!important;font-weight:700!important;border:none!important}
+#btnScanAll.danger{background:var(--surface,#1a1a1d)!important;color:var(--ink-muted)!important}
+#btnSmartPaste{height:34px!important;border-radius:99px!important;padding:0 11px!important;gap:5px!important;font-size:11.5px!important}
+#btnAddOpen{height:34px!important;border-radius:99px!important;padding:0 13px!important;gap:5px!important;font-size:12.5px!important;font-weight:700!important}
+.search-box{border-radius:13px!important;padding:12px 14px!important;gap:9px!important}.search-box input{font-size:13px!important}
+/* Country cards */
+.pinned-row{gap:10px!important;padding-inline:0!important;overflow-x:auto;overflow-y:hidden;scrollbar-width:thin}
+.pinned-card{width:148px!important;flex:0 0 148px;border-radius:16px!important;padding:14px!important}
+.pinned-top{display:flex;justify-content:space-between;align-items:center}
+.pinned-flag-sm{width:30px!important;height:30px!important}
+.pinned-code-badge,.country-code-chip{border-radius:99px!important;padding:3px 7px!important;font:700 9.5px ui-monospace,monospace!important;background:var(--chip-muted,#222227)!important;color:var(--ink-secondary)!important;border:1px solid var(--hairline,#2a2a2e)!important}
+.pinned-card.best .pinned-code-badge{background:rgba(53,208,127,.14)!important;color:var(--status-green)!important}
+.pinned-country{font-size:13px!important;font-weight:700!important;margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pinned-stats{font:11px ui-monospace,monospace!important;margin-top:2px;color:var(--ink-muted)!important}
+.pinned-card.best .pinned-stats{color:var(--status-green)!important}
+.pinned-bar-track{height:14px!important;margin-top:8px;background:transparent!important;overflow:visible!important}
+.country-row{border-radius:15px!important;padding:12px 14px!important;gap:10px!important}
+.country-row .flag-circle{width:38px!important;height:38px!important;flex:0 0 38px}
+.country-name{font-size:14px!important;font-weight:600!important}.country-nodes{font-size:11px!important;color:var(--ink-muted)!important;margin-top:2px}
+.pin-btn{width:34px;height:34px;display:grid;place-items:center;border-radius:10px}
+.source-card{border-radius:16px!important;padding:12px 13px!important;gap:10px!important}
+.source-actions .mini-icon-btn,.node-actions .mini-icon-btn{width:32px!important;height:32px!important;border-radius:9px!important;display:grid;place-items:center}
+.rename-text-btn{width:auto!important;padding:0 9px!important;font-size:11px;font-weight:600}
+/* Logs */
+.logs-header{flex-wrap:wrap;gap:10px}.logs-actions{gap:8px!important}
+#btnCopyLogs,#btnClearLogs{height:38px!important;min-width:38px;border-radius:10px!important;padding:0 11px!important;gap:6px;background:var(--surface,#17171a)!important;color:var(--ink-primary)!important;border:none!important}
+#btnClearLogs{padding:0!important}
+.logs-empty-placeholder{padding:20px 28px!important;text-align:center!important;font-size:15px!important;font-weight:600!important;line-height:1.6;color:var(--ink-primary)!important;letter-spacing:0!important}
+.logs-console{overflow-x:hidden!important}.log-msg{overflow-wrap:anywhere}
+/* Settings exact SectionCard / SegmentedPicker / ToggleRow */
+.settings-card{border-radius:18px!important;padding:16px!important}
+.section-title-sm{font-size:12px!important;font-weight:600!important;color:var(--ink-secondary)!important;margin:0 0 8px!important}
+.capsule-seg{height:42px!important;border-radius:21px!important;padding:3px!important;min-width:0}
+.capsule-seg-btn{font-size:11.5px!important;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;padding-inline:6px!important}
+.setting-label{font-size:12px!important;font-weight:500!important;color:var(--ink-secondary)!important}
+.setting-row{gap:12px!important;padding-block:4px!important;align-items:center}
+.setting-row+.setting-row{margin-top:12px;padding-top:16px!important;border-top:1px solid var(--hairline,#26262a)}
+.setting-row-title{font-size:14px!important;font-weight:500!important}.setting-row-desc{font-size:12px!important;line-height:19px!important;color:var(--ink-muted)!important;margin-top:2px}
+.m3-switch{width:52px!important;height:32px!important;border-radius:16px!important;flex:0 0 52px}
+.accent-row{display:flex!important;gap:10px!important;overflow-x:auto;overflow-y:hidden;padding:2px 0 6px;scrollbar-width:thin}
+.accent-swatch{flex:0 0 auto!important;min-width:52px!important;display:flex!important;flex-direction:column;align-items:center;gap:5px;padding:4px!important;border-radius:14px!important;background:transparent!important;border:none!important}
+.accent-dot-wrap{width:44px!important;height:44px!important;display:grid;place-items:center;background:transparent!important;border-radius:0!important}
+.accent-dot-svg{width:44px!important;height:44px!important;overflow:visible}
+.accent-ring-path{fill:none;stroke-width:2;opacity:0}.accent-swatch.selected .accent-ring-path{opacity:1}
+.accent-fill-path{transform:scale(.78);transform-origin:center}.accent-swatch.selected .accent-fill-path{transform:scale(.74)}
+.accent-check{width:16px;height:16px;display:none;place-items:center}.accent-swatch.selected .accent-check{display:grid}
+.accent-m3-clover{width:16px;height:16px}.accent-swatch.selected .accent-m3-clover{display:none}
+.accent-name{font-size:10px!important;font-weight:600!important;color:var(--ink-muted);white-space:nowrap}.accent-swatch.selected .accent-name{color:var(--ink-primary)}
+/* Bottom nav exact */
+.bottom-nav{height:60px!important;border-radius:30px!important;padding:5px!important;gap:0!important}
+.nav-item{height:50px;border-radius:25px!important;padding:0 2px!important;gap:2px!important;font-size:9.5px!important;font-weight:600!important;display:flex;flex-direction:column;align-items:center;justify-content:center;color:var(--ink-muted)!important}
+.nav-item svg{width:18px!important;height:18px!important}.nav-item.active{color:var(--accent-on-container,var(--accent))!important;background:var(--accent-container)!important}
+.chevron{display:grid;place-items:center;color:var(--ink-muted)}
+html[dir=rtl] .chevron svg,html[dir=rtl] .icon-chevron{transform:scaleX(-1)}
+.sheet{border-radius:24px 24px 0 0!important}.sheet-header{gap:10px}
+@media(max-width:560px){.gauge-chips{gap:6px}.gauge-chip{padding-inline:5px}.metric-cell .scanner-stat-lbl{font-size:10px!important}.configs-actions{justify-content:flex-end}.scanner-chip{font-size:11px;gap:4px}}
+
 </style>
 </head><body>
   <div class="app-shell">
@@ -3637,8 +3749,7 @@ box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 10px 28px rgba(0,0,0,.45)!impor
             </div>
             <div class="scanner-hero-cta">
               <button class="accent-pill-btn" id="btnScanAll">
-                <svg id="btnScanAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-                  <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
+                <svg id="btnScanAllIcon" class="android-icon" data-android-icon="RefreshIcon" width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M82.8 31.1A33 33 0 1 0 83 50"/><path d="M64 12L82 28L62 36"/>
                 </svg>
                 <span id="btnScanAllLabel" data-i18n="scanAll">Scan all</span>
               </button>
@@ -5070,9 +5181,9 @@ box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 10px 28px rgba(0,0,0,.45)!impor
       // ======================================================================
       // 3. CRISP CIRCULAR COUNTRY FLAG SVG RENDERER (ZERO EMOJI)
       // ======================================================================
-      const GLOBE_SVG = `<svg class="flag-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.4 12h17.2M5.5 7.5h13M5.5 16.5h13"/></svg>`;
-      const BOLT_SVG = `<svg class="flag-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
-      const CHECK_INLINE_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>`;
+      const GLOBE_SVG = `<svg class="flag-icon-sm android-icon" data-android-icon="GlobeIcon" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round"><circle cx="50" cy="50" r="37"/><ellipse cx="50" cy="50" rx="17" ry="37"/><path d="M14 50H86"/></svg>`;
+      const BOLT_SVG = `<svg class="flag-icon-sm android-icon" data-android-icon="PulseIcon" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10" stroke-linecap="round" stroke-linejoin="round"><path d="M10 54L30 54L42 22L58 80L70 46L90 46"/></svg>`;
+      const CHECK_INLINE_SVG = `<svg class="android-icon" data-android-icon="CheckIcon" width="12" height="12" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"><path d="M20 52L42 74L82 28"/></svg>`;
 
       function flagSvg(code) {
         const c = (code || 'XX').toUpperCase();
@@ -6001,9 +6112,7 @@ box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 10px 28px rgba(0,0,0,.45)!impor
         const scanBtn = $('btnScanAll');
         scanBtn.classList.toggle('danger', scanning);
         $('btnScanAllLabel').textContent = scanning ? t('stopScan') : t('scanAll');
-        $('btnScanAllIcon').innerHTML = scanning
-          ? '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" />'
-          : '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />';
+        $('btnScanAllIcon').innerHTML = '<path d="M82.8 31.1A33 33 0 1 0 83 50"/><path d="M64 12L82 28L62 36"/>';
 
         const progWrap = $('scanProgressWrap');
         progWrap.classList.toggle('visible', scanning);
@@ -7689,5 +7798,112 @@ box-shadow:inset 0 1px 0 rgba(255,255,255,.11),0 10px 28px rgba(0,0,0,.45)!impor
  obs.observe(document.body,{subtree:true,characterData:true,childList:true});
 })();
 </script>
+
+<script>
+/* Android NavIcons + ScannerCockpit audit layer. Firefox modal interior intentionally excluded. */
+(function(){
+const P={
+Reticle:['8.5','<circle cx="50" cy="50" r="30"/><circle class="reticle-center" cx="50" cy="50" r="6" fill="currentColor" stroke="none"/><path d="M50 8V21M50 79V92M8 50H21M79 50H92"/>'],
+Link:['8.5','<path d="M42 34H30C14 34 14 66 30 66H42"/><path d="M58 34H70C86 34 86 66 70 66H58"/><path d="M36 50H64"/>'],
+Globe:['8.5','<circle cx="50" cy="50" r="37"/><ellipse cx="50" cy="50" rx="17" ry="37"/><path d="M14 50H86"/>'],
+Terminal:['8.5','<rect x="13" y="19" width="74" height="62" rx="12"/><path d="M29 39L43 50L29 61"/><path d="M52 61H70"/>'],
+Sliders:['8.5','<path d="M14 30H34M54 30H86"/><circle cx="44" cy="30" r="9"/><path d="M14 70H52M72 70H86"/><circle cx="62" cy="70" r="9"/>'],
+Copy:['9','<rect x="34" y="34" width="52" height="52" rx="10"/><path d="M66 28V22C66 16 62 14 56 14H22C16 14 14 18 14 24V58C14 64 18 66 24 66H28"/>'],
+Share:['9','<path d="M50 16V60"/><path d="M34 32L50 16L66 32"/><path d="M20 56V78C20 84 24 86 30 86H70C76 86 80 84 80 78V56"/>'],
+Trash:['9','<path d="M18 26H82"/><path d="M38 15H62"/><path d="M26 26L30 80C31 85 34 87 39 87H61C66 87 69 85 70 80L74 26"/>'],
+FileTxt:['8.5','<path d="M24 14H60L80 34V84H24Z"/><path d="M60 14V34H80"/><path d="M36 54H68M36 69H58"/>'],
+Download:['9','<path d="M50 16V62"/><path d="M34 46L50 62L66 46"/><path d="M20 64V78C20 84 24 86 30 86H70C76 86 80 84 80 78V64"/>'],
+Power:['9.5','<path d="M50 14V48"/><path d="M68.9 31.1A32 32 0 1 1 31.1 31.1"/>'],
+Bookmark:['9','<path d="M26 16H74V86L50 68L26 86Z"/>'],
+Apps:['8.5','<rect x="16" y="16" width="28" height="28" rx="6"/><rect x="56" y="16" width="28" height="28" rx="6"/><rect x="16" y="56" width="28" height="28" rx="6"/><rect x="56" y="56" width="28" height="28" rx="6"/>'],
+NextNode:['10','<path d="M22 22L58 50L22 78"/><path d="M74 22V78"/>'],
+Pulse:['10','<path d="M10 54L30 54L42 22L58 80L70 46L90 46"/>'],
+ShieldCheck:['9','<path d="M50 12L82 24V52C82 72 66 84 50 90C34 84 18 72 18 52V24Z"/><path d="M35 52L46 63L66 40"/>'],
+Plus:['11','<path d="M50 18V82M18 50H82"/>'],
+Chevron:['11','<path d="M38 24L64 50L38 76"/>'],
+Search:['10','<circle cx="43" cy="43" r="28"/><path d="M64 64L86 86"/>'],
+Refresh:['10','<path d="M82.8 31.1A33 33 0 1 0 83 50"/><path d="M64 12L82 28L62 36"/>'],
+Close:['11','<path d="M24 24L76 76M76 24L24 76"/>'],
+Check:['12','<path d="M20 52L42 74L82 28"/>'],
+Eye:['9.5','<path d="M10 50C26 22 74 22 90 50C74 78 26 78 10 50Z"/><circle cx="50" cy="50" r="13"/>'],
+EyeOff:['9.5','<g opacity=".65"><path d="M10 50C26 22 74 22 90 50C74 78 26 78 10 50Z"/><circle cx="50" cy="50" r="13"/></g><path d="M18 82L82 18" stroke-width="10"/>'],
+Qr:['8.5','<rect x="8" y="8" width="30" height="30" rx="7"/><rect x="62" y="8" width="30" height="30" rx="7"/><rect x="8" y="62" width="30" height="30" rx="7"/><circle cx="23" cy="23" r="5.5" fill="currentColor" stroke="none"/><circle cx="77" cy="23" r="5.5" fill="currentColor" stroke="none"/><circle cx="23" cy="77" r="5.5" fill="currentColor" stroke="none"/><circle cx="62" cy="62" r="5.5" fill="currentColor" stroke="none"/><circle cx="80" cy="80" r="5.5" fill="currentColor" stroke="none"/><circle cx="80" cy="62" r="5.5" fill="currentColor" stroke="none"/><circle cx="62" cy="80" r="5.5" fill="currentColor" stroke="none"/>']};
+const $=id=>document.getElementById(id);
+function icon(name,size,filled){const p=P[name];return `<svg class="android-icon icon-${name.toLowerCase()}" data-android-icon="${name}Icon" width="${size}" height="${size}" viewBox="0 0 100 100" fill="${filled?'currentColor':'none'}" stroke="currentColor" stroke-width="${p[0]}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${p[1]}</svg>`}
+function setIcon(el,name,size,filled){if(!el||el.closest('#modalFirefox'))return;const old=el.querySelector(':scope > svg, :scope svg');if(old&&old.dataset.androidIcon===name+'Icon'&&old.getAttribute('width')==String(size))return;const tmp=document.createElement('span');tmp.innerHTML=icon(name,size,filled);const svg=tmp.firstChild;if(old){if(old.id)svg.id=old.id;old.replaceWith(svg)}else el.prepend(svg)}
+function applyIcons(){
+ setIcon($('btnWideLogs'),'Terminal',15);setIcon($('btnWideSettings'),'Sliders',15);
+ setIcon(document.querySelector('[data-engine="xray"]'),'Pulse',13);setIcon(document.querySelector('.home-engine-row [data-engine="firefox"]'),'Globe',13);
+ setIcon($('btnHomeSysProxy'),'Globe',13);setIcon($('btnHomeFirefoxSetup'),'Link',13);
+ const hero=document.querySelector('.hero-power-icon');setIcon(hero,'Power',42);
+ setIcon($('btnErrorLogs'),'Terminal',16);
+ document.querySelectorAll('.chevron').forEach(e=>setIcon(e,'Chevron',15));
+ setIcon(document.querySelector('.scanner-icon-box'),'Reticle',18);
+ setIcon($('btnRefreshAll'),'Refresh',14);setIcon($('btnSmartPaste'),'Copy',15);setIcon($('btnAddOpen'),'Plus',13);setIcon($('btnScanAll'),'Refresh',14);
+ document.querySelectorAll('.search-box').forEach(e=>setIcon(e,'Search',16));
+ setIcon($('btnSearchClear'),'Close',12);setIcon($('btnDrawerSearchClear'),'Close',12);
+ setIcon($('btnLogsBack'),'Chevron',15);setIcon($('btnSettingsBack'),'Chevron',15);
+ setIcon($('btnCopyLogs'),'Copy',15);setIcon($('btnClearLogs'),'Trash',15);
+ setIcon($('btnCheckUpdates'),'Download',17);setIcon($('btnFillFromClipboard'),'Copy',12);
+ document.querySelectorAll('[data-close-modal]').forEach(e=>{if(!e.closest('#modalFirefox'))setIcon(e,'Close',16)});
+ const nav=[['Reticle'],['Globe'],['Terminal'],['Sliders']];
+ document.querySelectorAll('#bottomNav .nav-item').forEach((e,i)=>{setIcon(e,nav[i][0],18);const c=e.querySelector('.reticle-center');if(c)c.setAttribute('r',e.classList.contains('active')?'11':'6')});
+ document.querySelectorAll('[data-act="refresh"]').forEach(e=>setIcon(e,'Refresh',15));
+ document.querySelectorAll('[data-act="delete"],[data-del]').forEach(e=>setIcon(e,'Trash',15));
+ document.querySelectorAll('[data-act="rename"]').forEach(e=>{e.classList.add('rename-text-btn');if(!e.dataset.auditRename||e.textContent==='Rename'||e.textContent==='ویرایش نام'){e.dataset.auditRename='1';e.textContent=(document.documentElement.lang==='fa'||document.documentElement.dir==='rtl')?'ویرایش نام':'Rename'}});
+ document.querySelectorAll('[data-connect]').forEach(e=>setIcon(e,'Power',15));
+ document.querySelectorAll('[data-test]').forEach(e=>setIcon(e,'Pulse',14));
+ document.querySelectorAll('.pin-btn').forEach(e=>setIcon(e,'Bookmark',17,e.classList.contains('pinned')));
+ document.querySelectorAll('.accent-check').forEach(e=>setIcon(e,'Check',16));
+}
+/* Build ScannerCockpitView from existing scanner state/IDs; no invented HTTPS/ready card. */
+const home=$('screenHome'),card=$('scannerHeroCard');
+if(home&&card&&!$('homeScannerCockpit')){
+ const cockpit=document.createElement('section');cockpit.id='homeScannerCockpit';cockpit.setAttribute('aria-label','Scanner');
+ home.querySelector('.home-top-row').after(cockpit);
+ const scanBtn=$('btnScanAll');document.querySelector('.configs-actions')?.insertBefore(scanBtn,$('btnSmartPaste'));
+ const stageText=$('scannerStageText'),sub=$('scannerHeroSub'),progress=$('scanProgressWrap');
+ const vals={working:$('statVerifiedNodes'),countries:$('statCountries'),parsed:$('statTotalNodes'),best:$('statBestPing')};
+ const labels={};Object.keys(vals).forEach(k=>{labels[k]=vals[k]?.parentElement?.querySelector('.scanner-stat-lbl')});
+ card.innerHTML='';cockpit.appendChild(card);
+ card.insertAdjacentHTML('beforeend',`<div class="gauge-top"><div><div class="gauge-stage"><span class="gauge-badge-slot"><span class="gauge-dot"></span></span><span id="gaugeStageSlot"></span></div><div class="gauge-pct"><b id="gaugePct">0</b><span>%</span></div></div><div class="gauge-chips"><span class="gauge-chip" data-stage-chip="FETCH">FETCH</span><span class="gauge-chip" data-stage-chip="TCP">TCP</span><span class="gauge-chip" data-stage-chip="XRAY">XRAY</span></div></div><div id="gaugeProgressSlot"></div><canvas class="gauge-horizon" id="gaugeHorizon" width="900" height="96"></canvas><div class="gauge-hairline"></div><div class="metric-row" id="metricRow"></div>`);
+ $('gaugeStageSlot').appendChild(stageText);$('gaugeProgressSlot').appendChild(progress);card.appendChild(sub);sub.hidden=true;
+ const order=['working','countries','parsed','best'];
+ order.forEach((k,i)=>{if(i){const d=document.createElement('span');d.className='metric-divider';$('metricRow').appendChild(d)}const cell=document.createElement('div');cell.className='metric-cell '+k;if(vals[k])cell.appendChild(vals[k]);if(labels[k]){labels[k].removeAttribute('data-i18n');cell.appendChild(labels[k])}$('metricRow').appendChild(cell)});
+ const actions=document.createElement('div');actions.className='scanner-actions';
+ actions.innerHTML=`<button class="scanner-primary" id="btnScannerPrimary" type="button"><span class="run-dot"></span><span id="scannerPrimaryLabel">Start Scan</span></button><div class="scanner-chip-row"><button class="scanner-chip" id="btnScannerExport" type="button" disabled title="No Windows export command yet">${icon('Download',15)}<span>Export .txt</span></button><button class="scanner-chip" id="btnScannerShare" type="button" disabled title="No Windows share command yet">${icon('Share',15)}<span>Share</span></button><button class="scanner-chip" id="btnScannerClear" type="button" disabled title="No Windows clear command yet">${icon('Trash',15)}<span>Clear</span></button></div>`;
+ cockpit.appendChild(actions);
+ const recent=document.createElement('div');recent.innerHTML=`<div class="recent-head"><b id="recentCountriesTitle">Verified regions</b><button id="btnRecentSeeAll" type="button">See all</button></div><div class="recent-list" id="recentCountriesList"></div>`;cockpit.appendChild(recent);
+ $('btnScannerPrimary').addEventListener('click',()=>$('btnScanAll')?.click());
+ $('btnRecentSeeAll').addEventListener('click',()=>document.querySelector('[data-nav="1"]')?.click());
+}
+function setHomeMode(mode){home.classList.toggle('scanner-mode',mode==='scanner');document.querySelectorAll('#homeModeSeg .capsule-seg-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));const pill=$('homeModePill');if(pill)pill.style.transform=mode==='scanner'?'translateX('+(document.documentElement.dir==='rtl'?'-100%':'100%')+')':'';syncScanner()}
+$('homeModeSeg')?.addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();setHomeMode(b.dataset.mode)},true);
+$('homeScannerCard')?.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();setHomeMode('scanner')},true);
+function drawHorizon(pct,running){const cv=$('gaugeHorizon');if(!cv)return;const ctx=cv.getContext('2d'),w=cv.width,h=cv.height;ctx.clearRect(0,0,w,h);ctx.strokeStyle='rgba(255,255,255,.13)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,h*.78);ctx.quadraticCurveTo(w/2,h*.24,w,h*.78);ctx.stroke();for(let i=0;i<52;i++){const x=(i/51)*w,t=(i/51-.5)*2,y=h*.42+(t*t)*(h*.30),len=i%6===0?32:i%3===0?22:13;ctx.strokeStyle=i/51<=pct/100?'var(--accent)':'rgba(255,255,255,.22)';ctx.strokeStyle=i/51<=pct/100?(running?'#ffb224':'#8ab4ff'):'rgba(255,255,255,.22)';ctx.lineWidth=i%6===0?3.6:2.2;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+len);ctx.stroke()}}
+let lastRecent='';
+function syncScanner(){
+ const fa=document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';
+ const names=fa?['سالم','کشور','کل یکتا','بهترین تأخیر HTTPS']:['Working','Countries','Parsed','Best HTTPS TTFB'];
+ document.querySelectorAll('.metric-cell .scanner-stat-lbl').forEach((e,i)=>{const v=names[i]||e.textContent;if(e.textContent!==v)e.textContent=v});
+ const stats=$('scanProgressStats')?.textContent||'';let pct=0;const m=stats.match(/\((\d+)%\)/);if(m)pct=+m[1];else{const f=parseFloat($('scanProgressFill')?.style.width);if(!isNaN(f))pct=Math.round(f)}
+ if($('gaugePct')&&$('gaugePct').textContent!==String(pct))$('gaugePct').textContent=String(pct);
+ const stage=($('scannerStageText')?.textContent||'').toUpperCase(),running=card?.classList.contains('scanning');
+ document.querySelectorAll('[data-stage-chip]').forEach(ch=>{const k=ch.dataset.stageChip;ch.classList.toggle('active',running&&stage.includes(k));ch.classList.toggle('done',/DONE|تمام|COMPLETE/.test(stage)||(k==='FETCH'&&/TCP|XRAY/.test(stage))||(k==='TCP'&&/XRAY/.test(stage)))});
+ const primary=$('btnScannerPrimary');if(primary){primary.classList.toggle('running',!!running);const pl=running?(fa?'توقف و ذخیره':'Stop & Save'):(fa?'شروع اسکن':'Start Scan');if($('scannerPrimaryLabel').textContent!==pl)$('scannerPrimaryLabel').textContent=pl}
+ const chipLabels=fa?['ذخیره txt','اشتراک','پاکسازی']:['Export .txt','Share','Clear'];
+ ['btnScannerExport','btnScannerShare','btnScannerClear'].forEach((id,i)=>{const e=$(id);if(e&&e.querySelector('span').textContent!==chipLabels[i])e.querySelector('span').textContent=chipLabels[i]});
+ const rt=fa?'مناطق تاییدشده':'Verified regions';if($('recentCountriesTitle')&&$('recentCountriesTitle').textContent!==rt)$('recentCountriesTitle').textContent=rt;
+ const sa=fa?'مشاهده همه':'See all';if($('btnRecentSeeAll')&&$('btnRecentSeeAll').textContent!==sa)$('btnRecentSeeAll').textContent=sa;
+ const cards=[...document.querySelectorAll('#pinnedRow .pinned-card')].slice(0,6);
+ const sig=cards.map(c=>c.textContent).join('|')+fa;
+ if(sig!==lastRecent){lastRecent=sig;const host=$('recentCountriesList');if(host){host.innerHTML=cards.length?'':`<div class="recent-empty"><b>${fa?'کشوری تایید نشده است':'No verified countries yet'}</b><span>${fa?'اسکن را شروع کنید تا مناطق تاییدشده اینجا دیده شوند.':'Start a scan and verified regions will appear here.'}</span></div>`;cards.forEach((c,i)=>{const clone=c.cloneNode(true);clone.querySelectorAll('[id]').forEach(x=>x.removeAttribute('id'));clone.addEventListener('click',()=>cards[i].click());host.appendChild(clone)})}}
+ drawHorizon(pct,running);
+}
+applyIcons();syncScanner();
+let queued=false;new MutationObserver(()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;applyIcons();syncScanner()})}).observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','lang','dir','style']});
+})();
+</script>
+
 </body>
 </html>
