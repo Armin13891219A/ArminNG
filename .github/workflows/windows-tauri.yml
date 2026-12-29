@@ -47,8 +47,11 @@ jobs:
           $armanCommit = 'dd90ff99e4e2aa3006154ef12a37e58cc0629689'
           git clone --quiet https://github.com/armanlife/arman-vpn-client.git arman-src
           git -C arman-src checkout --quiet $armanCommit
-          Push-Location arman-src
-          go build -trimpath -ldflags '-s -w' -o ../src-tauri/resources/armancore.exe ./core/cmd/arman-vpn-core
+          # go.mod lives in core/ (module .../arman-vpn-client/core),
+          # not the repo root, so build from arman-src/core.
+          Push-Location arman-src/core
+          go build -trimpath -ldflags '-s -w' -o ../../src-tauri/resources/armancore.exe ./cmd/arman-vpn-core
+          if ($LASTEXITCODE -ne 0) { throw "armancore go build failed ($LASTEXITCODE)" }
           Pop-Location
           # WARP engine (Aether, arman-org release), SHA-256 verified
           # against the release SHA256SUMS.txt.
