@@ -10,32 +10,32 @@
   <title>ArminNg</title>
   <style>
     /* ========================================================================
-       1. TYPOGRAPHY — BUNDLED VAZIRMATN (ANDROID PARITY) + SYSTEM FALLBACKS
+       1. TYPOGRAPHY — BUNDLED DASTKHAT BAR (ANDROID PARITY) + SYSTEM FALLBACKS
        ======================================================================== */
     @font-face {
-      font-family: 'Vazirmatn';
-      src: url('fonts/vazirmatn_regular.ttf') format('truetype');
+      font-family: 'Dastkhat Bar';
+      src: url('fonts/dastkhat_regular.ttf') format('truetype');
       font-weight: 400;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
-      font-family: 'Vazirmatn';
-      src: url('fonts/vazirmatn_medium.ttf') format('truetype');
+      font-family: 'Dastkhat Bar';
+      src: url('fonts/dastkhat_medium.ttf') format('truetype');
       font-weight: 500;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
-      font-family: 'Vazirmatn';
-      src: url('fonts/vazirmatn_semibold.ttf') format('truetype');
+      font-family: 'Dastkhat Bar';
+      src: url('fonts/dastkhat_semibold.ttf') format('truetype');
       font-weight: 600;
       font-style: normal;
       font-display: swap;
     }
     @font-face {
-      font-family: 'Vazirmatn';
-      src: url('fonts/vazirmatn_bold.ttf') format('truetype');
+      font-family: 'Dastkhat Bar';
+      src: url('fonts/dastkhat_bold.ttf') format('truetype');
       font-weight: 700 800;
       font-style: normal;
       font-display: swap;
@@ -166,20 +166,20 @@
       overflow: hidden;
       background: var(--canvas);
       color: var(--ink-primary);
-      font-family: 'Inter', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
+      font-family: 'Dastkhat Bar', 'Segoe UI Variable', 'Segoe UI', -apple-system, BlinkMacSystemFont, sans-serif;
       font-size: 14px;
       line-height: 1.4;
       user-select: none;
       transition: background-color 0.28s ease, color 0.28s ease;
     }
 
-    /* Persian typography: bundled Vazirmatn (Android parity) + zero letter-spacing */
+    /* Persian typography: bundled Dastkhat Bar (Android parity) + zero letter-spacing */
     html[dir="rtl"] body,
     html[dir="rtl"] button,
     html[dir="rtl"] input,
     html[dir="rtl"] textarea,
     .fa-font {
-      font-family: 'Vazirmatn', 'Dastkhat Bar', 'Segoe UI', Tahoma, sans-serif !important;
+      font-family: 'Dastkhat Bar', 'Segoe UI', Tahoma, sans-serif !important;
       letter-spacing: 0 !important;
     }
 
@@ -3233,7 +3233,7 @@
   
 /* ===== 14. Android 1.3.3 visual parity (Obsidian / M3 Expressive) ===== */
 :root{--sp-1:4px;--sp-2:8px;--sp-3:12px;--sp-4:16px;--sp-5:20px;--sp-6:28px;--sp-7:36px}
-body{background:var(--canvas)!important;font-family:"Vazirmatn","Dastkhat Bar","Segoe UI",Tahoma,system-ui,sans-serif;letter-spacing:0!important}
+body{background:var(--canvas)!important;font-family:"Dastkhat Bar","Segoe UI",Tahoma,system-ui,sans-serif;letter-spacing:0!important}
 *{letter-spacing:0}
 .m3-card,.server-card,.scanner-hero-card,.setting-card,.source-card,.country-card,.pinned-card,.card{background:var(--surface)!important;border:none!important;border-radius:28px!important;box-shadow:none!important;padding:22px!important}
 h1,h2,.screen-title,.configs-title,.hero-title{font-weight:800!important;letter-spacing:0!important}
@@ -3511,7 +3511,7 @@ html[dir=rtl] .gauge-pct b{letter-spacing:-1.6px!important}
 .source-actions .rename-text-btn{width:auto!important;min-width:max-content;flex:0 0 auto;height:32px;padding:0 10px!important;border-radius:9px;font-size:11px;font-weight:600;white-space:nowrap;word-break:keep-all;writing-mode:horizontal-tb;text-orientation:mixed;line-height:32px}
 @media(max-width:520px){.source-card{flex-wrap:wrap}.source-actions{margin-inline-start:auto}}
 /* 2 Logs empty = Android MinimalEmptyState (TrayEmpty 68, pad 20/28, title15 sub12.5/20) */
-.logs-empty-placeholder{display:flex;flex-direction:column;align-items:center;text-align:center;padding:20px 28px!important;font-family:"Dastkhat Bar","Vazirmatn",system-ui,sans-serif!important;letter-spacing:0!important;word-spacing:0!important;direction:inherit}
+.logs-empty-placeholder{display:flex;flex-direction:column;align-items:center;text-align:center;padding:20px 28px!important;font-family:"Dastkhat Bar","Segoe UI",Tahoma,system-ui,sans-serif!important;letter-spacing:0!important;word-spacing:0!important;direction:inherit}
 .logs-empty-placeholder[dir=rtl]{direction:rtl}.logs-empty-placeholder[dir=ltr]{direction:ltr}
 .logs-empty-placeholder .tray-empty{color:var(--ink-muted);margin-bottom:14px}
 .logs-empty-placeholder b{font-size:15px;font-weight:600;color:var(--ink-primary);letter-spacing:0!important}

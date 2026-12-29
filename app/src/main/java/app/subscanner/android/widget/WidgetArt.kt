@@ -258,7 +258,7 @@ object WidgetArt {
             textSize = sizeSp * density * scale
             typeface = typeface(
                 context,
-                if (bold) R.font.vazirmatn_bold else R.font.vazirmatn_medium,
+                if (bold) R.font.dastkhat_bold else R.font.dastkhat_medium,
             )
         }
         val widthPx = kotlin.math.ceil(

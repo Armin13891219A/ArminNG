@@ -31,13 +31,16 @@ import app.subscanner.android.core.AccentPreset
 import app.subscanner.android.core.AppLanguage
 import app.subscanner.android.core.ThemeMode
 
-/** Bundled offline Vazirmatn (v33.003) for crisp Persian & Latin UI typography on API 24+. */
-val VazirmatnFontFamily = FontFamily(
-    Font(R.font.vazirmatn_regular, FontWeight.Normal),
-    Font(R.font.vazirmatn_medium, FontWeight.Medium),
-    Font(R.font.vazirmatn_semibold, FontWeight.SemiBold),
-    Font(R.font.vazirmatn_bold, FontWeight.Bold),
+/** Bundled offline DastkhatBar for crisp Persian & Latin UI typography on API 24+ (matching Windows). */
+val DastkhatFontFamily = FontFamily(
+    Font(R.font.dastkhat_regular, FontWeight.Normal),
+    Font(R.font.dastkhat_medium, FontWeight.Medium),
+    Font(R.font.dastkhat_semibold, FontWeight.SemiBold),
+    Font(R.font.dastkhat_bold, FontWeight.Bold),
 )
+
+/** Backward-compatible alias so every screen inherits DastkhatBar. */
+val VazirmatnFontFamily = DastkhatFontFamily
 
 /**
  * Pure #000000 AMOLED Dark + Gallery Light tokens paired with real Material You dynamic colors
