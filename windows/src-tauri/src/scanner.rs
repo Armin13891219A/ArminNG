@@ -1,21 +1,22 @@
+use crate::configs::country_name_en;
 use crate::state::ProxyConfig;
-use crate::xray::{self, check_local_port};
-use rustls::{ClientConfig, RootCertStore};
-use rustls_pki_types::ServerName;
+use crate::xray::build_xray_scan_config;
 use serde::Serialize;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
-use tokio::process::Command;
 use tokio::sync::{watch, Semaphore};
-use tokio_rustls::TlsConnector;
-use url::Url;
+
+#[cfg(windows)]
+use std::os::windows::process::CommandExt;
+
+#[cfg(windows)]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -28,409 +29,21 @@ pub struct ProbeResult {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct ScanItemResult {
+pub struct ScanResult {
     pub config_id: String,
     pub ok: bool,
+    pub tcp_ok: bool,
     pub latency_ms: Option<u64>,
+    pub status_code: Option<u16>,
+    pub exit_ip: Option<String>,
+    pub country_code: Option<String>,
+    pub country_name: Option<String>,
     pub error: Option<String>,
 }
 
-// ============================================================================
-// REAL TCP CONNECT PING
-// ============================================================================
-pub async fn tcp_connect_once(host: &str, port: u16, timeout_ms: u64) -> ProbeResult {
-    let started = Instant::now();
-    match tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
-        TcpStream::connect((host, port)),
-    )
-    .await
-    {
-        Ok(Ok(_stream)) => ProbeResult {
-            ok: true,
-            latency_ms: Some(started.elapsed().as_millis().max(1) as u64),
-            status_code: None,
-            error: None,
-        },
-        Ok(Err(e)) => ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("TCP error: {e}")),
-        },
-        Err(_) => ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some("TCP connect timeout".into()),
-        },
-    }
-}
-
-async fn test_tcp_config(cfg: &ProxyConfig, mode: &str, timeout_ms: u64) -> ProbeResult {
-    if mode == "warm" {
-        let first = tcp_connect_once(&cfg.host, cfg.port, timeout_ms).await;
-        if !first.ok {
-            return first;
-        }
-        let second = tcp_connect_once(&cfg.host, cfg.port, timeout_ms).await;
-        if second.ok { second } else { first }
-    } else {
-        tcp_connect_once(&cfg.host, cfg.port, timeout_ms).await
-    }
-}
-
-// ============================================================================
-// RUST SOCKS5 -> TLS (rustls) -> HTTPS GET PROBE (HONEST IN-TUNNEL CHECK)
-// ============================================================================
-fn build_tls_connector() -> Result<TlsConnector, String> {
-    let mut root_store = RootCertStore::empty();
-    root_store.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
-    let config = ClientConfig::builder_with_provider(provider)
-        .with_safe_default_protocol_versions()
-        .map_err(|e| format!("TLS protocol config error: {e}"))?
-        .with_root_certificates(root_store)
-        .with_no_client_auth();
-
-    Ok(TlsConnector::from(Arc::new(config)))
-}
-
-async fn probe_through_socks5_inner(
-    socks_host: &str,
-    socks_port: u16,
-    test_url: &str,
-    started: Instant,
-) -> ProbeResult {
-    let parsed = match Url::parse(test_url) {
-        Ok(u) => u,
-        Err(_) => {
-            return ProbeResult {
-                ok: false,
-                latency_ms: None,
-                status_code: None,
-                error: Some("Invalid test URL".into()),
-            }
-        }
-    };
-
-    let target_host = match parsed.host_str() {
-        Some(h) => h.trim_start_matches('[').trim_end_matches(']').to_string(),
-        None => {
-            return ProbeResult {
-                ok: false,
-                latency_ms: None,
-                status_code: None,
-                error: Some("Test URL missing host".into()),
-            }
-        }
-    };
-    let is_https = parsed.scheme() == "https";
-    let target_port = parsed.port().unwrap_or(if is_https { 443 } else { 80 });
-    let mut req_path = if parsed.path().is_empty() {
-        "/".to_string()
-    } else {
-        parsed.path().to_string()
-    };
-    if let Some(q) = parsed.query() {
-        req_path.push('?');
-        req_path.push_str(q);
-    }
-
-    let mut stream = match TcpStream::connect((socks_host, socks_port)).await {
-        Ok(s) => s,
-        Err(e) => {
-            return ProbeResult {
-                ok: false,
-                latency_ms: None,
-                status_code: None,
-                error: Some(format!("SOCKS5 connect error: {e}")),
-            }
-        }
-    };
-
-    // 1. SOCKS5 greeting (version 5, 1 method: no auth)
-    if let Err(e) = stream.write_all(&[0x05, 0x01, 0x00]).await {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("SOCKS5 greeting write error: {e}")),
-        };
-    }
-
-    let mut greet_resp = [0u8; 2];
-    if let Err(e) = stream.read_exact(&mut greet_resp).await {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("SOCKS5 greeting read error: {e}")),
-        };
-    }
-    if greet_resp[0] != 0x05 || greet_resp[1] != 0x00 {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some("SOCKS5 handshake rejected".into()),
-        };
-    }
-
-    // 2. SOCKS5 CONNECT command with ATYP=0x03 (domain)
-    let host_bytes = target_host.as_bytes();
-    if host_bytes.len() > 255 {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some("Target hostname too long for SOCKS5".into()),
-        };
-    }
-    let mut req_buf = Vec::with_capacity(4 + 1 + host_bytes.len() + 2);
-    req_buf.extend_from_slice(&[0x05, 0x01, 0x00, 0x03, host_bytes.len() as u8]);
-    req_buf.extend_from_slice(host_bytes);
-    req_buf.extend_from_slice(&target_port.to_be_bytes());
-
-    if let Err(e) = stream.write_all(&req_buf).await {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("SOCKS5 CONNECT write error: {e}")),
-        };
-    }
-
-    let mut head4 = [0u8; 4];
-    if let Err(e) = stream.read_exact(&mut head4).await {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("SOCKS5 CONNECT read error: {e}")),
-        };
-    }
-    if head4[0] != 0x05 || head4[1] != 0x00 {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("SOCKS5 upstream failed (reply 0x{:02x})", head4[1])),
-        };
-    }
-
-    // Drain remaining bound address + port bytes
-    let drain_len = match head4[3] {
-        0x01 => 4 + 2,
-        0x04 => 16 + 2,
-        0x03 => {
-            let mut len_b = [0u8; 1];
-            if let Err(e) = stream.read_exact(&mut len_b).await {
-                return ProbeResult {
-                    ok: false,
-                    latency_ms: None,
-                    status_code: None,
-                    error: Some(format!("SOCKS5 domain length read error: {e}")),
-                };
-            }
-            len_b[0] as usize + 2
-        }
-        _ => {
-            return ProbeResult {
-                ok: false,
-                latency_ms: None,
-                status_code: None,
-                error: Some("SOCKS5 invalid address type".into()),
-            }
-        }
-    };
-    let mut drain = vec![0u8; drain_len];
-    if let Err(e) = stream.read_exact(&mut drain).await {
-        return ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("SOCKS5 address drain error: {e}")),
-        };
-    }
-
-    // 3. HTTP/HTTPS request over tunnel
-    let http_req = format!(
-        "GET {req_path} HTTP/1.1\r\nHost: {target_host}\r\nUser-Agent: ArminNg/2.0.0\r\nConnection: close\r\n\r\n"
-    );
-
-    let status_line = if is_https {
-        let connector = match build_tls_connector() {
-            Ok(c) => c,
-            Err(e) => {
-                return ProbeResult {
-                    ok: false,
-                    latency_ms: None,
-                    status_code: None,
-                    error: Some(e),
-                }
-            }
-        };
-        let server_name = match ServerName::try_from(target_host.clone()) {
-            Ok(sn) => sn,
-            Err(_) => {
-                return ProbeResult {
-                    ok: false,
-                    latency_ms: None,
-                    status_code: None,
-                    error: Some("Invalid TLS server name".into()),
-                }
-            }
-        };
-        let mut tls_stream = match connector.connect(server_name, stream).await {
-            Ok(s) => s,
-            Err(e) => {
-                return ProbeResult {
-                    ok: false,
-                    latency_ms: None,
-                    status_code: None,
-                    error: Some(format!("TLS handshake error: {e}")),
-                }
-            }
-        };
-        if let Err(e) = tls_stream.write_all(http_req.as_bytes()).await {
-            return ProbeResult {
-                ok: false,
-                latency_ms: None,
-                status_code: None,
-                error: Some(format!("HTTPS write error: {e}")),
-            };
-        }
-        read_http_status_line(&mut tls_stream).await
-    } else {
-        if let Err(e) = stream.write_all(http_req.as_bytes()).await {
-            return ProbeResult {
-                ok: false,
-                latency_ms: None,
-                status_code: None,
-                error: Some(format!("HTTP write error: {e}")),
-            };
-        }
-        read_http_status_line(&mut stream).await
-    };
-
-    match status_line {
-        Ok(line) => {
-            let code = line
-                .split_whitespace()
-                .nth(1)
-                .and_then(|s| s.parse::<u16>().ok())
-                .unwrap_or(0);
-            let latency_ms = started.elapsed().as_millis().max(1) as u64;
-            if (200..400).contains(&code) {
-                ProbeResult {
-                    ok: true,
-                    latency_ms: Some(latency_ms),
-                    status_code: Some(code),
-                    error: None,
-                }
-            } else {
-                ProbeResult {
-                    ok: false,
-                    latency_ms: None,
-                    status_code: if code > 0 { Some(code) } else { None },
-                    error: Some(format!("Unexpected HTTP status: {line}")),
-                }
-            }
-        }
-        Err(e) => ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(e),
-        },
-    }
-}
-
-async fn read_http_status_line<S: AsyncReadExt + Unpin>(stream: &mut S) -> Result<String, String> {
-    let mut buf = Vec::with_capacity(256);
-    let mut tmp = [0u8; 256];
-    while buf.len() < 4096 {
-        let n = stream
-            .read(&mut tmp)
-            .await
-            .map_err(|e| format!("TLS/HTTP read error: {e}"))?;
-        if n == 0 {
-            return Err("Tunnel closed before HTTP response".into());
-        }
-        buf.extend_from_slice(&tmp[..n]);
-        if let Some(pos) = buf.windows(2).position(|w| w == b"\r\n") {
-            return Ok(String::from_utf8_lossy(&buf[..pos]).into_owned());
-        }
-    }
-    Err("HTTP response header too long".into())
-}
-
-pub async fn probe_through_socks5(
-    socks_host: &str,
-    socks_port: u16,
-    test_url: &str,
-    timeout_ms: u64,
-) -> ProbeResult {
-    let started = Instant::now();
-    match tokio::time::timeout(
-        Duration::from_millis(timeout_ms),
-        probe_through_socks5_inner(socks_host, socks_port, test_url, started),
-    )
-    .await
-    {
-        Ok(res) => res,
-        Err(_) => ProbeResult {
-            ok: false,
-            latency_ms: None,
-            status_code: None,
-            error: Some(format!("Tunnel probe timed out after {timeout_ms}ms")),
-        },
-    }
-}
-
-// ============================================================================
-// EPHEMERAL MULTI-OUTBOUND XRAY BATCH SCANNER (REAL HTTPS-THROUGH-PROXY TESTS)
-// ============================================================================
-fn allocate_free_ports(count: usize) -> Result<Vec<u16>, String> {
-    let mut listeners = Vec::with_capacity(count);
-    let mut ports = Vec::with_capacity(count);
-    for _ in 0..count {
-        let l = TcpListener::bind(("127.0.0.1", 0))
-            .map_err(|e| format!("Failed allocating local port: {e}"))?;
-        let port = l
-            .local_addr()
-            .map_err(|e| format!("Failed reading allocated port: {e}"))?
-            .port();
-        ports.push(port);
-        listeners.push(l);
-    }
-    drop(listeners);
-    Ok(ports)
-}
-
-async fn wait_for_port_open(
-    port: u16,
-    timeout_ms: u64,
-    cancel_rx: &watch::Receiver<bool>,
-) -> bool {
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    while Instant::now() < deadline {
-        if *cancel_rx.borrow() {
-            return false;
-        }
-        if check_local_port(port).await {
-            return true;
-        }
-        tokio::time::sleep(Duration::from_millis(80)).await;
-    }
-    false
-}
-
 pub struct ScanOptions {
-    pub method: String,
-    pub mode: String,
+    pub method: String, // "https" | "tcp"
+    pub mode: String,   // "warm" | "cold"
     pub concurrency: usize,
     pub timeout_ms: u64,
     pub test_url: String,
@@ -438,235 +51,513 @@ pub struct ScanOptions {
     pub temp_dir: PathBuf,
 }
 
-async fn scan_https_batch<F>(
-    batch: &[ProxyConfig],
-    opts: &ScanOptions,
-    xray_bin: &Path,
-    cancel_rx: watch::Receiver<bool>,
-    on_result: Arc<F>,
-) where
-    F: Fn(ScanItemResult) + Send + Sync + 'static,
-{
-    let _ = fs::create_dir_all(&opts.temp_dir);
+/// Real HTTPS probe routed through a local SOCKS5 proxy using `socks5h://`
+/// so DNS resolves remotely inside the tunnel (no local DNS leaks or poisoning).
+pub async fn probe_through_socks5(
+    socks_host: &str,
+    socks_port: u16,
+    test_url: &str,
+    timeout_ms: u64,
+) -> ProbeResult {
+    probe_through_socks5_mode(socks_host, socks_port, test_url, timeout_ms, "cold").await
+}
 
-    let mut runnable: Vec<(ProxyConfig, Value)> = Vec::new();
-    for cfg in batch {
-        match xray::build_outbound(cfg) {
-            Ok(outbound) => runnable.push((cfg.clone(), outbound)),
-            Err(err) => {
-                on_result(ScanItemResult {
-                    config_id: cfg.id.clone(),
-                    ok: false,
-                    latency_ms: None,
-                    error: Some(err),
-                });
-            }
-        }
-    }
-    if runnable.is_empty() {
-        return;
-    }
-
-    let ports = match allocate_free_ports(runnable.len()) {
+pub async fn probe_through_socks5_mode(
+    socks_host: &str,
+    socks_port: u16,
+    test_url: &str,
+    timeout_ms: u64,
+    mode: &str,
+) -> ProbeResult {
+    let proxy_url = format!("socks5h://{socks_host}:{socks_port}");
+    let proxy = match reqwest::Proxy::all(&proxy_url) {
         Ok(p) => p,
-        Err(err) => {
-            for (cfg, _) in &runnable {
-                on_result(ScanItemResult {
-                    config_id: cfg.id.clone(),
-                    ok: false,
-                    latency_ms: None,
-                    error: Some(err.clone()),
-                });
-            }
-            return;
-        }
-    };
-    tokio::time::sleep(Duration::from_millis(30)).await;
-
-    let mut inbounds = Vec::with_capacity(runnable.len());
-    let mut outbounds = Vec::with_capacity(runnable.len());
-    let mut rules = Vec::with_capacity(runnable.len());
-
-    for (idx, (_, outbound)) in runnable.iter_mut().enumerate() {
-        let in_tag = format!("in_{idx}");
-        let out_tag = format!("out_{idx}");
-        if let Some(obj) = outbound.as_object_mut() {
-            obj.insert("tag".into(), Value::String(out_tag.clone()));
-        }
-        inbounds.push(json!({
-            "tag": in_tag,
-            "listen": "127.0.0.1",
-            "port": ports[idx],
-            "protocol": "socks",
-            "settings": { "udp": false }
-        }));
-        outbounds.push(outbound.clone());
-        rules.push(json!({
-            "type": "field",
-            "inboundTag": [in_tag],
-            "outboundTag": out_tag
-        }));
-    }
-
-    let config_obj = json!({
-        "log": { "loglevel": "none" },
-        "inbounds": inbounds,
-        "outbounds": outbounds,
-        "routing": { "domainStrategy": "AsIs", "rules": rules }
-    });
-
-    let cfg_file = opts
-        .temp_dir
-        .join(format!("scan_{}.json", crate::configs::make_id("tmp")));
-    if let Err(e) = fs::write(&cfg_file, config_obj.to_string()) {
-        for (cfg, _) in &runnable {
-            on_result(ScanItemResult {
-                config_id: cfg.id.clone(),
+        Err(e) => {
+            return ProbeResult {
                 ok: false,
                 latency_ms: None,
-                error: Some(format!("Failed writing scan config: {e}")),
-            });
+                status_code: None,
+                error: Some(format!("Invalid SOCKS5 proxy URI: {e}")),
+            }
         }
-        return;
+    };
+
+    let client = match reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(Duration::from_millis(timeout_ms.max(1500)))
+        .connect_timeout(Duration::from_millis(timeout_ms.max(1500)))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent("ArminNg-Probe/2.0.1")
+        .build()
+    {
+        Ok(c) => c,
+        Err(e) => {
+            return ProbeResult {
+                ok: false,
+                latency_ms: None,
+                status_code: None,
+                error: Some(format!("HTTP client error: {e}")),
+            }
+        }
+    };
+
+    // First request (establishes TCP + TLS through tunnel)
+    let t0 = Instant::now();
+    let first = match client.get(test_url).send().await {
+        Ok(resp) => {
+            let status = resp.status().as_u16();
+            let ms = t0.elapsed().as_millis().max(1) as u64;
+            if status >= 200 && status < 400 {
+                (ms, status)
+            } else {
+                return ProbeResult {
+                    ok: false,
+                    latency_ms: None,
+                    status_code: Some(status),
+                    error: Some(format!("Probe returned HTTP {status}")),
+                };
+            }
+        }
+        Err(e) => {
+            return ProbeResult {
+                ok: false,
+                latency_ms: None,
+                status_code: None,
+                error: Some(if e.is_timeout() {
+                    "Tunnel probe timed out".into()
+                } else {
+                    format!("Tunnel probe error: {e}")
+                }),
+            }
+        }
+    };
+
+    // Warm mode: measure a second lightweight request over the already-open TLS session
+    if mode == "warm" {
+        let warm_timeout = Duration::from_millis((timeout_ms / 2).clamp(1200, 3500));
+        let t1 = Instant::now();
+        if let Ok(Ok(resp)) =
+            tokio::time::timeout(warm_timeout, client.head(test_url).send()).await
+        {
+            let status = resp.status().as_u16();
+            if status >= 200 && status < 400 {
+                let warm_ms = t1.elapsed().as_millis().max(1) as u64;
+                return ProbeResult {
+                    ok: true,
+                    latency_ms: Some(warm_ms),
+                    status_code: Some(status),
+                    error: None,
+                };
+            }
+        }
+    }
+
+    ProbeResult {
+        ok: true,
+        latency_ms: Some(first.0),
+        status_code: Some(first.1),
+        error: None,
+    }
+}
+
+/// Real in-tunnel GeoIP lookup (mirrors Android `GeoProbe.kt` endpoints).
+/// Returns `Some((exit_ip, iso2_country_code, country_name, elapsed_ms))`.
+pub async fn probe_geo_through_socks5(
+    socks_host: &str,
+    socks_port: u16,
+    timeout_ms: u64,
+) -> Option<(String, String, String, u64)> {
+    let proxy = reqwest::Proxy::all(format!("socks5h://{socks_host}:{socks_port}")).ok()?;
+    let client = reqwest::Client::builder()
+        .proxy(proxy)
+        .timeout(Duration::from_millis(timeout_ms.clamp(2000, 8000)))
+        .user_agent("ArminNg-GeoProbe/2.0.1")
+        .build()
+        .ok()?;
+
+    const GEO_URLS: &[&str] = &[
+        "https://ipwho.is/",
+        "https://ipinfo.io/json",
+        "https://freeipapi.com/api/json",
+    ];
+
+    for &url in GEO_URLS {
+        let t0 = Instant::now();
+        let Ok(resp) = client.get(url).header("Accept", "application/json").send().await else {
+            continue;
+        };
+        if !resp.status().is_success() {
+            continue;
+        }
+        let Ok(json) = resp.json::<Value>().await else {
+            continue;
+        };
+        let elapsed = t0.elapsed().as_millis().max(1) as u64;
+
+        // 1. ipwho.is
+        if url.contains("ipwho.is") {
+            if json.get("success").and_then(|v| v.as_bool()) == Some(true) {
+                if let (Some(ip), Some(cc)) = (
+                    json.get("ip").and_then(|v| v.as_str()),
+                    json.get("country_code").and_then(|v| v.as_str()),
+                ) {
+                    let cc_up = normalize_iso2(cc);
+                    if !cc_up.is_empty() {
+                        let name = json
+                            .get("country")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.trim().is_empty())
+                            .map(|s| s.trim().to_string())
+                            .unwrap_or_else(|| country_name_en(&cc_up).to_string());
+                        return Some((ip.trim().to_string(), cc_up, name, elapsed));
+                    }
+                }
+            }
+            continue;
+        }
+
+        // 2. ipinfo.io
+        if url.contains("ipinfo.io") {
+            if let (Some(ip), Some(cc)) = (
+                json.get("ip").and_then(|v| v.as_str()),
+                json.get("country").and_then(|v| v.as_str()),
+            ) {
+                let cc_up = normalize_iso2(cc);
+                if !cc_up.is_empty() {
+                    let name = country_name_en(&cc_up).to_string();
+                    return Some((ip.trim().to_string(), cc_up, name, elapsed));
+                }
+            }
+            continue;
+        }
+
+        // 3. freeipapi.com
+        if let (Some(ip), Some(cc)) = (
+            json.get("ipAddress").and_then(|v| v.as_str()),
+            json.get("countryCode").and_then(|v| v.as_str()),
+        ) {
+            let cc_up = normalize_iso2(cc);
+            if !cc_up.is_empty() {
+                let name = json
+                    .get("countryName")
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| s.trim().to_string())
+                    .unwrap_or_else(|| country_name_en(&cc_up).to_string());
+                return Some((ip.trim().to_string(), cc_up, name, elapsed));
+            }
+        }
+    }
+
+    None
+}
+
+fn normalize_iso2(raw: &str) -> String {
+    let up = raw.trim().to_ascii_uppercase();
+    if up.len() == 2 && up.chars().all(|c| c.is_ascii_alphabetic()) && up != "UN" && up != "XX" {
+        if up == "UK" {
+            "GB".to_string()
+        } else {
+            up
+        }
+    } else {
+        String::new()
+    }
+}
+
+async fn tcp_connect_ping(host: &str, port: u16, timeout_ms: u64) -> Result<u64, String> {
+    let target = format!("{host}:{port}");
+    let t0 = Instant::now();
+    match tokio::time::timeout(
+        Duration::from_millis(timeout_ms.clamp(1000, 10000)),
+        TcpStream::connect(&target),
+    )
+    .await
+    {
+        Ok(Ok(_stream)) => Ok(t0.elapsed().as_millis().max(1) as u64),
+        Ok(Err(e)) => Err(format!("TCP failed: {e}")),
+        Err(_) => Err("TCP connect timed out".into()),
+    }
+}
+
+fn allocate_ephemeral_port() -> Option<u16> {
+    let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+    listener.local_addr().ok().map(|a| a.port())
+}
+
+struct EphemeralXrayGuard {
+    child: Option<Child>,
+    cfg_path: PathBuf,
+}
+
+impl Drop for EphemeralXrayGuard {
+    fn drop(&mut self) {
+        if let Some(mut ch) = self.child.take() {
+            let _ = ch.kill();
+            let _ = ch.wait();
+        }
+        let _ = fs::remove_file(&self.cfg_path);
+    }
+}
+
+async fn scan_single_via_xray(
+    cfg: &ProxyConfig,
+    xray_bin: &Path,
+    temp_dir: &Path,
+    test_url: &str,
+    mode: &str,
+    timeout_ms: u64,
+    cancel_rx: &watch::Receiver<bool>,
+) -> ScanResult {
+    let is_udp_proto = matches!(
+        cfg.protocol.to_ascii_lowercase().as_str(),
+        "hysteria2" | "hy2" | "wireguard" | "wg"
+    );
+
+    // Fast TCP pre-check for TCP-based protocols so dead nodes skip Xray spawn entirely
+    let mut tcp_ok = is_udp_proto;
+    if !is_udp_proto {
+        let tcp_budget = timeout_ms.min(2800);
+        match tcp_connect_ping(&cfg.host, cfg.port, tcp_budget).await {
+            Ok(_) => tcp_ok = true,
+            Err(e) => {
+                return ScanResult {
+                    config_id: cfg.id.clone(),
+                    ok: false,
+                    tcp_ok: false,
+                    latency_ms: None,
+                    status_code: None,
+                    exit_ip: None,
+                    country_code: None,
+                    country_name: None,
+                    error: Some(e),
+                };
+            }
+        }
+    }
+
+    if *cancel_rx.borrow() {
+        return ScanResult {
+            config_id: cfg.id.clone(),
+            ok: false,
+            tcp_ok,
+            latency_ms: None,
+            status_code: None,
+            exit_ip: None,
+            country_code: None,
+            country_name: None,
+            error: Some("Cancelled".into()),
+        };
+    }
+
+    let Some(port) = allocate_ephemeral_port() else {
+        return ScanResult {
+            config_id: cfg.id.clone(),
+            ok: false,
+            tcp_ok,
+            latency_ms: None,
+            status_code: None,
+            exit_ip: None,
+            country_code: None,
+            country_name: None,
+            error: Some("Could not allocate local port".into()),
+        };
+    };
+
+    let scan_cfg = match build_xray_scan_config(cfg, port) {
+        Ok(v) => v,
+        Err(e) => {
+            return ScanResult {
+                config_id: cfg.id.clone(),
+                ok: false,
+                tcp_ok,
+                latency_ms: None,
+                status_code: None,
+                exit_ip: None,
+                country_code: None,
+                country_name: None,
+                error: Some(e),
+            };
+        }
+    };
+
+    let _ = fs::create_dir_all(temp_dir);
+    let cfg_path = temp_dir.join(format!("scan_{}_{}.json", cfg.id, port));
+    if let Err(e) = fs::write(&cfg_path, scan_cfg.to_string()) {
+        return ScanResult {
+            config_id: cfg.id.clone(),
+            ok: false,
+            tcp_ok,
+            latency_ms: None,
+            status_code: None,
+            exit_ip: None,
+            country_code: None,
+            country_name: None,
+            error: Some(format!("Failed writing temp scan config: {e}")),
+        };
     }
 
     let mut cmd = Command::new(xray_bin);
     cmd.arg("run")
         .arg("-c")
-        .arg(&cfg_file)
+        .arg(&cfg_path)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::null());
 
     #[cfg(windows)]
-    cmd.creation_flags(xray::CREATE_NO_WINDOW);
+    cmd.creation_flags(CREATE_NO_WINDOW);
 
-    let mut child = match cmd.spawn() {
+    let child = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
-            let _ = fs::remove_file(&cfg_file);
-            for (cfg, _) in &runnable {
-                on_result(ScanItemResult {
-                    config_id: cfg.id.clone(),
-                    ok: false,
-                    latency_ms: None,
-                    error: Some(format!("Failed spawning scanner Xray: {e}")),
-                });
-            }
-            return;
+            let _ = fs::remove_file(&cfg_path);
+            return ScanResult {
+                config_id: cfg.id.clone(),
+                ok: false,
+                tcp_ok,
+                latency_ms: None,
+                status_code: None,
+                exit_ip: None,
+                country_code: None,
+                country_name: None,
+                error: Some(format!("Failed launching Xray: {e}")),
+            };
         }
     };
 
-    let ready = wait_for_port_open(ports[0], 4000, &cancel_rx).await;
-    if !ready || *cancel_rx.borrow() {
-        let _ = child.kill().await;
-        let _ = child.wait().await;
-        let _ = fs::remove_file(&cfg_file);
-        let err_msg = if *cancel_rx.borrow() {
-            "Scan cancelled".to_string()
-        } else {
-            "Scanner Xray startup failed".to_string()
-        };
-        for (cfg, _) in &runnable {
-            on_result(ScanItemResult {
+    let mut guard = EphemeralXrayGuard {
+        child: Some(child),
+        cfg_path,
+    };
+
+    // Wait for local SOCKS5 inbound to accept connections (up to 2.2s)
+    let ready_deadline = Instant::now() + Duration::from_millis(2200);
+    let mut ready = false;
+    while Instant::now() < ready_deadline {
+        if *cancel_rx.borrow() {
+            return ScanResult {
                 config_id: cfg.id.clone(),
                 ok: false,
+                tcp_ok,
                 latency_ms: None,
-                error: Some(err_msg.clone()),
-            });
+                status_code: None,
+                exit_ip: None,
+                country_code: None,
+                country_name: None,
+                error: Some("Cancelled".into()),
+            };
         }
-        return;
-    }
-
-    let mut handles = Vec::with_capacity(runnable.len());
-    for (idx, (cfg, _)) in runnable.into_iter().enumerate() {
-        let port = ports[idx];
-        let test_url = opts.test_url.clone();
-        let timeout_ms = opts.timeout_ms;
-        let mode = opts.mode.clone();
-        let rx = cancel_rx.clone();
-        let cb = on_result.clone();
-
-        handles.push(tokio::spawn(async move {
-            if *rx.borrow() {
-                cb(ScanItemResult {
-                    config_id: cfg.id,
+        if let Some(ref mut ch) = guard.child {
+            if let Ok(Some(st)) = ch.try_wait() {
+                return ScanResult {
+                    config_id: cfg.id.clone(),
                     ok: false,
+                    tcp_ok,
                     latency_ms: None,
-                    error: Some("Cancelled".into()),
-                });
-                return;
+                    status_code: None,
+                    exit_ip: None,
+                    country_code: None,
+                    country_name: None,
+                    error: Some(format!("Xray exited during scan (code {:?})", st.code())),
+                };
             }
-            let first = probe_through_socks5("127.0.0.1", port, &test_url, timeout_ms).await;
-            if !first.ok {
-                cb(ScanItemResult {
-                    config_id: cfg.id,
-                    ok: false,
-                    latency_ms: None,
-                    error: first.error,
-                });
-                return;
-            }
-            if mode == "warm" && !*rx.borrow() {
-                let second = probe_through_socks5("127.0.0.1", port, &test_url, timeout_ms).await;
-                let best = if second.ok { second } else { first };
-                cb(ScanItemResult {
-                    config_id: cfg.id,
-                    ok: true,
-                    latency_ms: best.latency_ms,
-                    error: None,
-                });
-            } else {
-                cb(ScanItemResult {
-                    config_id: cfg.id,
-                    ok: true,
-                    latency_ms: first.latency_ms,
-                    error: None,
-                });
-            }
-        }));
+        }
+        if tokio::time::timeout(
+            Duration::from_millis(90),
+            TcpStream::connect(format!("127.0.0.1:{port}")),
+        )
+        .await
+        .map(|r| r.is_ok())
+        .unwrap_or(false)
+        {
+            ready = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(45)).await;
     }
 
-    for h in handles {
-        let _ = h.await;
+    if !ready {
+        return ScanResult {
+            config_id: cfg.id.clone(),
+            ok: false,
+            tcp_ok,
+            latency_ms: None,
+            status_code: None,
+            exit_ip: None,
+            country_code: None,
+            country_name: None,
+            error: Some("Xray SOCKS5 inbound did not open in time".into()),
+        };
     }
 
-    let _ = child.kill().await;
-    let _ = child.wait().await;
-    let _ = fs::remove_file(&cfg_file);
+    let probe = probe_through_socks5_mode("127.0.0.1", port, test_url, timeout_ms, mode).await;
+    if !probe.ok {
+        return ScanResult {
+            config_id: cfg.id.clone(),
+            ok: false,
+            tcp_ok,
+            latency_ms: None,
+            status_code: probe.status_code,
+            exit_ip: None,
+            country_code: None,
+            country_name: None,
+            error: probe.error,
+        };
+    }
+
+    // Resolve real exit country & IP through the verified tunnel when missing or unknown
+    let mut exit_ip = cfg.exit_ip.clone();
+    let mut country_code = if cfg.country_code != "XX" {
+        Some(cfg.country_code.clone())
+    } else {
+        None
+    };
+    let mut country_name = if cfg.country_code != "XX" {
+        Some(cfg.country_name.clone())
+    } else {
+        None
+    };
+
+    if !*cancel_rx.borrow() && (country_code.is_none() || exit_ip.is_none()) {
+        if let Some((ip, cc, cn, _geo_ms)) =
+            probe_geo_through_socks5("127.0.0.1", port, timeout_ms.min(4000)).await
+        {
+            exit_ip = Some(ip);
+            country_code = Some(cc);
+            country_name = Some(cn);
+        }
+    }
+
+    ScanResult {
+        config_id: cfg.id.clone(),
+        ok: true,
+        tcp_ok,
+        latency_ms: probe.latency_ms,
+        status_code: probe.status_code,
+        exit_ip,
+        country_code,
+        country_name,
+        error: None,
+    }
 }
 
-// ============================================================================
-// PUBLIC SCANNER ENTRY POINT
-// ============================================================================
 pub async fn scan_configs<F>(
-    configs: Vec<ProxyConfig>,
+    targets: Vec<ProxyConfig>,
     opts: ScanOptions,
     cancel_rx: watch::Receiver<bool>,
     on_result: F,
 ) where
-    F: Fn(ScanItemResult) + Send + Sync + 'static,
+    F: Fn(ScanResult) + Send + Sync + 'static,
 {
-    let safe_concurrency = opts.concurrency.clamp(1, 32);
-    let cb = Arc::new(on_result);
+    let concurrency = opts.concurrency.clamp(1, 32);
+    let sem = Arc::new(Semaphore::new(concurrency));
+    let on_result = Arc::new(on_result);
+    let opts = Arc::new(opts);
 
-    if opts.method == "https" {
-        if let Some(ref xray_bin) = opts.xray_bin_path {
-            for batch in configs.chunks(safe_concurrency) {
-                if *cancel_rx.borrow() {
-                    break;
-                }
-                scan_https_batch(batch, &opts, xray_bin, cancel_rx.clone(), cb.clone()).await;
-            }
-            return;
-        }
-    }
+    let mut handles = Vec::with_capacity(targets.len());
 
-    // TCP Ping worker pool with bounded concurrency
-    let sem = Arc::new(Semaphore::new(safe_concurrency));
-    let mut handles = Vec::with_capacity(configs.len());
-
-    for cfg in configs {
+    for cfg in targets {
         if *cancel_rx.borrow() {
             break;
         }
@@ -674,27 +565,74 @@ pub async fn scan_configs<F>(
             Ok(p) => p,
             Err(_) => break,
         };
-        let mode = opts.mode.clone();
-        let timeout_ms = opts.timeout_ms;
-        let rx = cancel_rx.clone();
-        let cb_clone = cb.clone();
+        if *cancel_rx.borrow() {
+            drop(permit);
+            break;
+        }
+
+        let opts_c = opts.clone();
+        let cb = on_result.clone();
+        let cancel_c = cancel_rx.clone();
 
         handles.push(tokio::spawn(async move {
             let _permit = permit;
-            if *rx.borrow() {
-                return;
-            }
-            let res = test_tcp_config(&cfg, &mode, timeout_ms).await;
-            cb_clone(ScanItemResult {
-                config_id: cfg.id,
-                ok: res.ok,
-                latency_ms: res.latency_ms,
-                error: res.error,
-            });
+            let res = if opts_c.method == "https" {
+                if let Some(ref bin) = opts_c.xray_bin_path {
+                    scan_single_via_xray(
+                        &cfg,
+                        bin,
+                        &opts_c.temp_dir,
+                        &opts_c.test_url,
+                        &opts_c.mode,
+                        opts_c.timeout_ms,
+                        &cancel_c,
+                    )
+                    .await
+                } else {
+                    ScanResult {
+                        config_id: cfg.id.clone(),
+                        ok: false,
+                        tcp_ok: false,
+                        latency_ms: None,
+                        status_code: None,
+                        exit_ip: None,
+                        country_code: None,
+                        country_name: None,
+                        error: Some("Xray-core binary missing".into()),
+                    }
+                }
+            } else {
+                match tcp_connect_ping(&cfg.host, cfg.port, opts_c.timeout_ms).await {
+                    Ok(ms) => ScanResult {
+                        config_id: cfg.id.clone(),
+                        ok: true,
+                        tcp_ok: true,
+                        latency_ms: Some(ms),
+                        status_code: None,
+                        exit_ip: None,
+                        country_code: None,
+                        country_name: None,
+                        error: None,
+                    },
+                    Err(e) => ScanResult {
+                        config_id: cfg.id.clone(),
+                        ok: false,
+                        tcp_ok: false,
+                        latency_ms: None,
+                        status_code: None,
+                        exit_ip: None,
+                        country_code: None,
+                        country_name: None,
+                        error: Some(e),
+                    },
+                }
+            };
+            cb(res);
         }));
     }
 
     for h in handles {
         let _ = h.await;
     }
+    let _ = fs::remove_dir_all(&opts.temp_dir);
 }

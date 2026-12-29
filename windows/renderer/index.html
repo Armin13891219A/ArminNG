@@ -55,15 +55,26 @@
       --seg-pill-ink: #FAFAFC;
       --seg-pill-shadow: 0 2px 8px rgba(0, 0, 0, 0);
 
+      --scroll-track: transparent;
+      --scroll-thumb: rgba(197, 198, 245, 0.22);
+      --scroll-thumb-hover: rgba(197, 198, 245, 0.42);
+      --scroll-thumb-active: rgba(197, 198, 245, 0.62);
+
       --status-green: #2DD47E;
       --status-green-bg: rgba(15, 82, 35, 0.35);
       --status-green-border: rgba(45, 212, 126, 0.55);
       --status-amber: #F5C518;
+      --status-amber-bg: rgba(120, 90, 12, 0.28);
+      --status-amber-border: rgba(245, 197, 24, 0.42);
       --status-red: #F87171;
       --status-red-bg: rgba(127, 29, 29, 0.36);
       --status-red-border: rgba(248, 113, 113, 0.45);
       --status-red-text: #FECACA;
       --banner-track-bg: rgba(255, 255, 255, 0.16);
+
+      --fx-orange: #FF9400;
+      --fx-orange-bg: rgba(255, 148, 0, 0.14);
+      --fx-orange-border: rgba(255, 148, 0, 0.42);
 
       --hero-outer-fill: #262742;
       --hero-outer-stroke: rgba(197, 198, 245, 0.24);
@@ -79,6 +90,55 @@
       --radius-pill: 999px;
       --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
       --ease-bouncy: cubic-bezier(0.34, 1.56, 0.64, 1);
+    }
+
+    /* ========================================================================
+       THEMED SCROLLBARS EVERYWHERE — ZERO DEFAULT WINDOWS SCROLLBARS
+       ======================================================================== */
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+
+    *::-webkit-scrollbar {
+      width: 7px;
+      height: 7px;
+    }
+
+    *::-webkit-scrollbar-track {
+      background: var(--scroll-track);
+      border-radius: 999px;
+      margin: 4px;
+    }
+
+    *::-webkit-scrollbar-thumb {
+      background: var(--scroll-thumb);
+      border-radius: 999px;
+      border: 2px solid transparent;
+      background-clip: padding-box;
+      transition: background-color 0.2s ease;
+    }
+
+    *::-webkit-scrollbar-thumb:hover {
+      background: var(--scroll-thumb-hover);
+      border: 1px solid transparent;
+      background-clip: padding-box;
+    }
+
+    *::-webkit-scrollbar-thumb:active {
+      background: var(--scroll-thumb-active);
+      border: 1px solid transparent;
+      background-clip: padding-box;
+    }
+
+    *::-webkit-scrollbar-corner {
+      background: transparent;
+    }
+
+    *::-webkit-scrollbar-button {
+      display: none;
+      width: 0;
+      height: 0;
     }
 
     html, body {
@@ -181,11 +241,39 @@
     }
 
     .titlebar-icon {
-      width: 18px;
-      height: 18px;
-      border-radius: 5px;
+      width: 20px;
+      height: 20px;
+      border-radius: 6px;
       overflow: hidden;
       flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+    }
+
+    .titlebar-icon svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    .brand-logo-lg {
+      width: 40px;
+      height: 40px;
+      border-radius: 12px;
+      overflow: hidden;
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+    }
+
+    .brand-logo-lg svg {
+      width: 100%;
+      height: 100%;
+      display: block;
     }
 
     /* Top-left desktop quick buttons (hidden in narrow mode <900px) */
@@ -309,21 +397,13 @@
       transform: translateY(8px) scale(0.992);
       pointer-events: none;
       transition: opacity 0.24s var(--ease-spring), transform 0.28s var(--ease-spring);
-      scrollbar-width: thin;
-      scrollbar-color: var(--surface-elevated) transparent;
+      scrollbar-gutter: stable;
     }
 
     .screen.active {
       opacity: 1;
       transform: translateY(0) scale(1);
       pointer-events: auto;
-    }
-
-    .screen::-webkit-scrollbar { width: 5px; }
-    .screen::-webkit-scrollbar-track { background: transparent; }
-    .screen::-webkit-scrollbar-thumb {
-      background: var(--surface-elevated);
-      border-radius: 999px;
     }
 
     /* ========================================================================
@@ -388,6 +468,7 @@
       display: flex;
       align-items: center;
       justify-content: center;
+      gap: 6px;
       font-size: 13px;
       font-weight: 600;
       color: var(--ink-secondary);
@@ -460,6 +541,12 @@
 
     .accent-pill-btn:active {
       transform: scale(0.96);
+    }
+
+    .accent-pill-btn.tonal {
+      background: var(--accent-container);
+      color: var(--accent-on-container);
+      border: 1px solid var(--hairline-strong);
     }
 
     .accent-pill-btn.danger {
@@ -630,6 +717,12 @@
       display: block;
     }
 
+    .flag-circle .flag-icon-sm {
+      width: 22px;
+      height: 22px;
+      color: var(--accent);
+    }
+
     .chevron {
       color: var(--ink-muted);
       display: inline-flex;
@@ -722,7 +815,7 @@
     }
 
     .home-engine-row {
-      margin-top: 14px;
+      margin-top: 12px;
       display: flex;
       align-items: center;
       justify-content: center;
@@ -730,32 +823,36 @@
       flex-wrap: wrap;
     }
 
-    .engine-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      height: 30px;
-      padding: 0 13px;
-      border-radius: var(--radius-pill);
-      background: var(--surface);
-      border: 1px solid var(--hairline);
-      font-size: 12px;
-      font-weight: 700;
-      color: var(--ink-primary);
+    /* Interactive Xray / Firefox Engine Selector Pill */
+    .engine-seg {
+      width: 222px;
+      padding: 3px;
+      flex-shrink: 0;
     }
 
-    .engine-chip .dot {
-      width: 6px;
-      height: 6px;
-      border-radius: 50%;
-      background: var(--accent);
+    .engine-seg .capsule-seg-pill {
+      top: 3px;
+      bottom: 3px;
+      left: 3px;
+    }
+
+    html[dir="rtl"] .engine-seg .capsule-seg-pill {
+      left: auto;
+      right: 3px;
+    }
+
+    .engine-seg .capsule-seg-btn {
+      height: 28px;
+      font-size: 12px;
+      padding: 0 8px;
+      gap: 5px;
     }
 
     .proxy-quick-chip {
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      height: 30px;
+      height: 34px;
       padding: 0 12px;
       border-radius: var(--radius-pill);
       background: var(--surface);
@@ -787,6 +884,12 @@
       border-color: var(--status-red-border);
       color: var(--status-red-text);
       background: var(--status-red-bg);
+    }
+
+    .proxy-quick-chip.fx-chip {
+      border-color: var(--fx-orange-border);
+      color: var(--fx-orange);
+      background: var(--fx-orange-bg);
     }
 
     .home-meta-line {
@@ -894,7 +997,7 @@
     .hero-labels {
       text-align: center;
       margin-top: 2px;
-      margin-bottom: 18px;
+      margin-bottom: 16px;
       padding: 0 12px;
     }
 
@@ -973,6 +1076,10 @@
       border-color: var(--status-green-border);
     }
 
+    .server-card.firefox-mode {
+      border-color: var(--fx-orange-border);
+    }
+
     .server-info {
       flex: 1;
       min-width: 0;
@@ -1000,10 +1107,18 @@
     }
 
     .amber-dot {
-      width: 9px;
-      height: 9px;
+      width: 8px;
+      height: 8px;
       border-radius: 50%;
       background: var(--status-amber);
+      flex-shrink: 0;
+    }
+
+    .fx-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--fx-orange);
       flex-shrink: 0;
     }
 
@@ -1015,13 +1130,14 @@
     }
 
     .scanner-icon-box {
-      width: 34px;
-      height: 34px;
-      border-radius: 12px;
+      width: 38px;
+      height: 38px;
+      border-radius: 14px;
+      background: var(--accent-container);
+      color: var(--accent);
       display: flex;
       align-items: center;
       justify-content: center;
-      color: var(--ink-secondary);
       flex-shrink: 0;
     }
 
@@ -1038,7 +1154,7 @@
     }
 
     /* ========================================================================
-       6. SCREEN 2: CONFIGS
+       6. SCREEN 2: CONFIGS & ANDROID-STYLE SCANNER HERO
        ======================================================================== */
     .configs-header {
       display: flex;
@@ -1053,6 +1169,279 @@
       align-items: center;
       gap: 7px;
       flex-shrink: 0;
+    }
+
+    /* Expressive Android-style Scanner Telemetry Hero Card */
+    .scanner-hero-card {
+      position: relative;
+      padding: 16px;
+      border-radius: 26px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      margin-bottom: 13px;
+      overflow: hidden;
+      transition: border-color 0.25s ease, background-color 0.25s ease;
+    }
+
+    .scanner-hero-card.scanning {
+      border-color: var(--accent);
+    }
+
+    .scanner-hero-card.done-has-verified {
+      border-color: var(--status-green-border);
+    }
+
+    .scanner-hero-top {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 13px;
+    }
+
+    .scanner-radar-badge {
+      position: relative;
+      width: 46px;
+      height: 46px;
+      border-radius: 16px;
+      background: var(--accent-container);
+      color: var(--accent);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .scanner-hero-card.scanning .scanner-radar-badge::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: conic-gradient(from 0deg, transparent 0deg, var(--accent) 55deg, transparent 90deg);
+      opacity: 0.26;
+      animation: spin 1.6s linear infinite;
+    }
+
+    .scanner-hero-meta {
+      flex: 1;
+      min-width: 0;
+    }
+
+    .scanner-hero-title-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .scanner-hero-title {
+      font-size: 15.5px;
+      font-weight: 800;
+      color: var(--ink-primary);
+      letter-spacing: -0.01em;
+    }
+
+    .scanner-stage-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 9px;
+      border-radius: var(--radius-pill);
+      background: var(--surface-elevated);
+      border: 1px solid var(--hairline);
+      font-size: 10.5px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+
+    .scanner-stage-pill.live {
+      background: var(--accent-container);
+      border-color: var(--accent);
+      color: var(--accent-on-container);
+    }
+
+    .scanner-stage-pill.done {
+      background: var(--status-green-bg);
+      border-color: var(--status-green-border);
+      color: var(--status-green);
+    }
+
+    .scanner-stage-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .scanner-stage-pill.live .scanner-stage-dot {
+      animation: pulseDot 0.9s ease-in-out infinite;
+    }
+
+    .scanner-hero-sub {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .scanner-hero-cta {
+      flex-shrink: 0;
+    }
+
+    .scanner-stats-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+    }
+
+    .scanner-stat-tile {
+      padding: 9px 10px;
+      border-radius: 16px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--hairline);
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .scanner-stat-val {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--ink-primary);
+      font-variant-numeric: tabular-nums;
+      line-height: 1.2;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .scanner-stat-val.green { color: var(--status-green); }
+    .scanner-stat-val.accent { color: var(--accent); }
+    .scanner-stat-val.amber { color: var(--status-amber); }
+
+    .scanner-stat-lbl {
+      font-size: 10.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .scanner-hero-progress {
+      margin-top: 12px;
+      display: none;
+    }
+
+    .scanner-hero-progress.visible {
+      display: block;
+    }
+
+    .scanner-progress-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      margin-bottom: 6px;
+    }
+
+    .scanner-progress-track {
+      height: 6px;
+      border-radius: 999px;
+      background: var(--surface-elevated);
+      overflow: hidden;
+      position: relative;
+    }
+
+    .scanner-progress-fill {
+      height: 100%;
+      width: 0%;
+      border-radius: 999px;
+      background: var(--accent);
+      transition: width 0.22s var(--ease-spring);
+      position: relative;
+    }
+
+    .scanner-hero-card.scanning .scanner-progress-fill::after {
+      content: '';
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+      animation: shimmerSlide 1.2s ease-in-out infinite;
+    }
+
+    @keyframes shimmerSlide {
+      0% { transform: translateX(-100%); }
+      100% { transform: translateX(100%); }
+    }
+
+    /* Filter Chips Row (All / Verified / Unverified + Smart Paste Hint) */
+    .filter-chips-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 12px;
+      flex-wrap: wrap;
+    }
+
+    .filter-chips-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .filter-chip {
+      height: 30px;
+      padding: 0 12px;
+      border-radius: var(--radius-pill);
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: background-color 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+    }
+
+    .filter-chip:hover {
+      background: var(--surface-hover);
+      color: var(--ink-primary);
+    }
+
+    .filter-chip.active {
+      background: var(--accent-container);
+      border-color: var(--accent);
+      color: var(--accent-on-container);
+    }
+
+    .paste-kbd-hint {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    .kbd-pill {
+      padding: 2px 6px;
+      border-radius: 6px;
+      background: var(--surface-elevated);
+      border: 1px solid var(--hairline-strong);
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--ink-secondary);
     }
 
     .scan-progress-wrap {
@@ -1102,7 +1491,7 @@
       display: flex;
       align-items: center;
       gap: 10px;
-      margin-bottom: 13px;
+      margin-bottom: 12px;
       transition: border-color 0.2s ease;
     }
 
@@ -1122,15 +1511,14 @@
     }
 
     .search-clear {
-      width: 22px;
-      height: 22px;
+      width: 24px;
+      height: 24px;
       border-radius: 50%;
       background: var(--surface-elevated);
       color: var(--ink-secondary);
       display: none;
       align-items: center;
       justify-content: center;
-      font-size: 12px;
       flex-shrink: 0;
     }
 
@@ -1154,7 +1542,7 @@
     }
 
     .source-badge {
-      min-width: 40px;
+      min-width: 42px;
       height: 34px;
       padding: 0 7px;
       border-radius: 11px;
@@ -1165,7 +1553,7 @@
       justify-content: center;
       font-size: 11px;
       font-weight: 800;
-      color: var(--ink-secondary);
+      color: var(--accent);
       flex-shrink: 0;
     }
 
@@ -1189,6 +1577,9 @@
       font-weight: 600;
       color: var(--status-green);
       font-variant-numeric: tabular-nums;
+      display: flex;
+      align-items: center;
+      gap: 5px;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
@@ -1243,21 +1634,18 @@
       animation: spin 0.9s linear infinite;
     }
 
-    /* Pinned Countries Horizontal Cards */
+    /* Pinned Countries Horizontal Cards (Themed Thin Horizontal Scrollbar) */
     .pinned-row {
       display: flex;
       gap: 10px;
       overflow-x: auto;
-      padding-bottom: 6px;
-      margin-bottom: 10px;
-      scrollbar-width: none;
+      padding-bottom: 10px;
+      margin-bottom: 8px;
       max-width: 100%;
     }
 
-    .pinned-row::-webkit-scrollbar { display: none; }
-
     .pinned-card {
-      width: 146px;
+      width: 150px;
       padding: 13px;
       border-radius: 22px;
       background: var(--surface);
@@ -1283,16 +1671,13 @@
       margin-bottom: 10px;
     }
 
-    .pinned-code-lg {
-      font-size: 21px;
-      font-weight: 800;
-      color: var(--ink-primary);
-      line-height: 1;
+    .pinned-flag-sm {
+      width: 30px;
+      height: 30px;
     }
 
     .pinned-code-badge {
-      width: 28px;
-      height: 28px;
+      padding: 3px 8px;
       border-radius: 9px;
       background: var(--surface-elevated);
       border: 1px solid var(--hairline);
@@ -1300,7 +1685,7 @@
       align-items: center;
       justify-content: center;
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 800;
       color: var(--ink-secondary);
     }
 
@@ -1417,7 +1802,7 @@
     }
 
     .empty-state {
-      padding: 30px 20px;
+      padding: 28px 20px;
       text-align: center;
       border-radius: var(--radius-card);
       background: var(--surface);
@@ -1436,6 +1821,14 @@
       font-size: 12.5px;
       margin-bottom: 14px;
       line-height: 1.5;
+    }
+
+    .empty-actions {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      flex-wrap: wrap;
     }
 
     /* ========================================================================
@@ -1523,6 +1916,10 @@
 
     .log-src.xray {
       color: var(--status-green);
+    }
+
+    .log-src.firefox {
+      color: var(--fx-orange);
     }
 
     .log-msg {
@@ -1753,7 +2150,7 @@
     }
 
     .m3-textarea {
-      min-height: 110px;
+      min-height: 118px;
       resize: vertical;
       line-height: 1.5;
     }
@@ -1806,6 +2203,91 @@
 
     .update-install-btn.visible {
       display: flex;
+    }
+
+    /* Smart Paste Detection Pill inside Add Modal */
+    .smart-detect-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 8px;
+      min-height: 24px;
+    }
+
+    .detect-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      height: 22px;
+      padding: 0 9px;
+      border-radius: var(--radius-pill);
+      background: var(--surface-elevated);
+      border: 1px solid var(--hairline);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--ink-secondary);
+    }
+
+    .detect-badge.matched {
+      background: var(--accent-container);
+      border-color: var(--accent);
+      color: var(--accent-on-container);
+    }
+
+    /* Firefox Engine Account & Server List Styles */
+    .fx-status-banner {
+      padding: 12px 14px;
+      border-radius: 18px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 12px;
+    }
+
+    .fx-status-banner.ok {
+      border-color: var(--status-green-border);
+      background: var(--status-green-bg);
+    }
+
+    .fx-status-banner.warn {
+      border-color: var(--fx-orange-border);
+      background: var(--fx-orange-bg);
+    }
+
+    .fx-account-list,
+    .fx-server-list {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .fx-account-row,
+    .fx-server-row {
+      padding: 11px 13px;
+      border-radius: 18px;
+      background: var(--surface);
+      border: 1px solid var(--hairline);
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      cursor: pointer;
+      transition: background-color 0.18s ease, border-color 0.18s ease;
+    }
+
+    .fx-account-row:hover,
+    .fx-server-row:hover {
+      background: var(--surface-hover);
+      border-color: var(--hairline-strong);
+    }
+
+    .fx-account-row.active,
+    .fx-server-row.active {
+      border-color: var(--fx-orange-border);
+      background: var(--fx-orange-bg);
     }
 
     /* ========================================================================
@@ -1888,7 +2370,7 @@
     }
 
     /* ========================================================================
-       10. SHEETS / MODALS (COUNTRY NODES DRAWER, ADD CONFIG, RENAME)
+       10. SHEETS / MODALS (NODES DRAWER, SMART ADD, FIREFOX MANAGER, RENAME)
        ======================================================================== */
     .modal-overlay {
       position: fixed;
@@ -1911,7 +2393,7 @@
 
     .sheet {
       width: 100%;
-      max-height: 84%;
+      max-height: 86%;
       background: var(--canvas);
       border-top: 1px solid var(--hairline-strong);
       border-radius: 30px 30px 0 0;
@@ -1966,6 +2448,7 @@
       overflow-y: auto;
       flex: 1;
       padding-bottom: 6px;
+      padding-inline-end: 2px;
     }
 
     .drawer-search {
@@ -2063,6 +2546,9 @@
       z-index: 120;
       transition: opacity 0.2s ease, transform 0.24s var(--ease-spring);
       text-align: center;
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
     }
 
     .toast.visible {
@@ -2070,14 +2556,14 @@
       transform: translateX(-50%) translateY(0);
     }
 
-    /* Compact narrow-width polish (<= 415px, esp. Persian header fit) */
-    @media (max-width: 415px) {
+    /* Compact narrow-width polish (<= 430px) */
+    @media (max-width: 430px) {
       .screen {
         padding-left: 14px;
         padding-right: 14px;
       }
       .configs-header .page-title {
-        font-size: 22px;
+        font-size: 21px;
       }
       .configs-actions {
         gap: 5px;
@@ -2092,8 +2578,14 @@
         width: 34px;
         height: 34px;
       }
+      .scanner-stats-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
       .home-mode-seg {
-        width: 152px;
+        width: 150px;
+      }
+      .engine-seg {
+        width: 204px;
       }
     }
 
@@ -2113,7 +2605,7 @@
 
     /* ========================================================================
        11. WIDE DESKTOP SPLIT-PANE LAYOUT (>= 900px)
-       Left half: Home (always visible) | Right half: Configs (always visible)
+       Left half: Home (always visible) | Right half: Configs/Scanner (always visible)
        Top-left: Minimal Logs & Settings buttons opening full slide-over panels
        ======================================================================== */
     @media (min-width: 900px) {
@@ -2178,12 +2670,11 @@
         padding: 22px 30px 28px;
       }
 
-      /* Hide redundant VPN/Scanner toggle pill on Home when Configs is live right next to it */
+      /* Hide redundant VPN/Scanner toggle pill on Home when Configs/Scanner is live right next to it */
       #homeModeSeg {
         display: none;
       }
 
-      /* Balance Home top bar and center hero smoothly within full column height */
       #screenHome .home-top-row {
         justify-content: space-between;
         margin-top: 0;
@@ -2244,12 +2735,12 @@
       }
 
       #screenConfigs .configs-header {
-        margin-bottom: 16px;
+        margin-bottom: 14px;
       }
 
       #screenConfigs .search-box {
         height: 46px;
-        margin-bottom: 16px;
+        margin-bottom: 14px;
       }
 
       #screenConfigs .source-list {
@@ -2301,7 +2792,7 @@
       }
 
       #screenLogs .logs-filter-seg {
-        max-width: 420px;
+        max-width: 520px;
         margin-bottom: 16px;
       }
 
@@ -2351,8 +2842,8 @@
       }
 
       .sheet {
-        width: min(540px, 100%);
-        max-height: 82%;
+        width: min(560px, 100%);
+        max-height: 84%;
         border: 1px solid var(--hairline-strong);
         border-radius: 30px;
         padding: 22px 24px 24px;
@@ -2414,21 +2905,26 @@
       animation: panePulse 0.65s ease;
     }
   </style>
-</head>
-<body>
+</head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
     <header class="titlebar" id="appTitlebar" data-tauri-drag-region>
       <div class="titlebar-left" data-tauri-drag-region>
         <div class="titlebar-brand" data-tauri-drag-region>
           <div class="titlebar-icon" data-tauri-drag-region>
-            <svg viewBox="0 0 100 100" width="18" height="18" xmlns="http://www.w3.org/2000/svg" style="pointer-events:none">
-              <rect width="100" height="100" rx="22" fill="#0B0C0E" />
-              <rect x="46.2" y="10" width="7.6" height="15" rx="1.2" fill="#F5C518" />
-              <rect x="46.2" y="75" width="7.6" height="15" rx="1.2" fill="#F5C518" />
-              <rect x="10" y="46.2" width="15" height="7.6" rx="1.2" fill="#F5C518" />
-              <rect x="75" y="46.2" width="15" height="7.6" rx="1.2" fill="#F5C518" />
-              <circle cx="50" cy="50" r="21.5" fill="none" stroke="#F4F1E8" stroke-width="6.8" />
+            <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg" style="pointer-events:none">
+              <defs>
+                <linearGradient id="arminTileBg" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#14161D" />
+                  <stop offset="100%" stop-color="#090A0D" />
+                </linearGradient>
+              </defs>
+              <rect x="2" y="2" width="96" height="96" rx="24" fill="url(#arminTileBg)" stroke="rgba(255,255,255,0.12)" stroke-width="2" />
+              <rect x="46.2" y="11" width="7.6" height="14.5" rx="2" fill="#F5C518" />
+              <rect x="46.2" y="74.5" width="7.6" height="14.5" rx="2" fill="#F5C518" />
+              <rect x="11" y="46.2" width="14.5" height="7.6" rx="2" fill="#F5C518" />
+              <rect x="74.5" y="46.2" width="14.5" height="7.6" rx="2" fill="#F5C518" />
+              <circle cx="50" cy="50" r="21" fill="none" stroke="#F4F1E8" stroke-width="6.8" />
               <circle cx="50" cy="50" r="8.2" fill="#F4F1E8" />
             </svg>
           </div>
@@ -2484,16 +2980,38 @@
         </div>
 
         <div class="home-engine-row">
-          <div class="engine-chip" data-i18n-title="xrayEngineTitle" title="Xray-core Windows Engine">
-            <span class="dot"></span>
-            <span>Xray-core</span>
+          <!-- Xray / Firefox Engine Selector -->
+          <div class="capsule-seg engine-seg" id="homeEngineSeg" role="tablist" aria-label="VPN Engine">
+            <div class="capsule-seg-pill" id="homeEnginePill" style="width: calc(50% - 3px);"></div>
+            <button class="capsule-seg-btn active" data-engine="xray">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
+              </svg>
+              <span>Xray</span>
+            </button>
+            <button class="capsule-seg-btn" data-engine="firefox">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 3a9 9 0 0 1 6.5 15.2M8.5 9.5c1.2-2.2 4.4-2.8 6.4-1.2 1.6 1.3 1.8 3.8.5 5.4-1.3 1.6-3.9 1.8-5.4.4" />
+              </svg>
+              <span>Firefox</span>
+            </button>
           </div>
+
           <button class="proxy-quick-chip on" id="btnHomeSysProxy" data-i18n-title="toggleSysProxyTitle" title="Toggle Windows System Proxy">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
               <circle cx="12" cy="12" r="9"/>
               <path d="M3.6 9h16.8M3.6 15h16.8M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/>
             </svg>
             <span id="homeSysProxyLabel">System Proxy: Auto</span>
+          </button>
+
+          <button class="proxy-quick-chip fx-chip" id="btnHomeFirefoxSetup" style="display:none">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/>
+              <circle cx="12" cy="7" r="4"/>
+            </svg>
+            <span id="homeFxChipLabel">Firefox Relay</span>
           </button>
         </div>
 
@@ -2541,7 +3059,7 @@
           </button>
         </div>
 
-        <div class="section-eyebrow" data-i18n="serverLocation">SERVER LOCATION</div>
+        <div class="section-eyebrow" id="homeServerEyebrow" data-i18n="serverLocation">SERVER LOCATION</div>
         <div class="m3-card interactive server-card" id="homeServerCard" role="button" tabindex="0">
           <div class="flag-circle" id="homeServerFlag"></div>
           <div class="server-info">
@@ -2559,7 +3077,7 @@
 
         <div class="m3-card interactive scanner-summary-card" id="homeScannerCard" role="button" tabindex="0">
           <div class="scanner-icon-box">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="6" />
               <circle cx="12" cy="12" r="1.5" fill="currentColor" />
               <path d="M12 2v4M12 18v4M2 12h4M18 12h4" stroke-linecap="round" />
@@ -2576,24 +3094,24 @@
       </section>
 
       <!-- ====================================================================
-           SCREEN 2: CONFIGS (Right half in wide mode)
+           SCREEN 2: CONFIGS & ANDROID-STYLE SCANNER (Right half in wide mode)
            ==================================================================== -->
       <section class="screen" id="screenConfigs">
         <div class="configs-header">
           <h1 class="page-title" data-i18n="configs">Configs</h1>
           <div class="configs-actions">
             <button class="icon-circle-btn" id="btnRefreshAll" data-i18n-title="refreshAllSubs" title="Refresh all subscriptions">
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M21 12a9 9 0 1 1-2.64-6.36" />
                 <path d="M21 3v6h-6" />
               </svg>
             </button>
-            <button class="accent-pill-btn" id="btnScanAll">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
-                <path d="M12 3v7" />
-                <path d="M16.95 7.05a7 7 0 1 1-9.9 0" />
+            <button class="accent-pill-btn tonal" id="btnSmartPaste" data-i18n-title="smartPasteTitle" title="Smart paste from clipboard (Ctrl+V)">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                <rect x="8" y="2" width="8" height="4" rx="1.2" />
               </svg>
-              <span id="btnScanAllLabel" data-i18n="scanAll">Scan all</span>
+              <span data-i18n="smartPaste">Paste</span>
             </button>
             <button class="accent-pill-btn" id="btnAddOpen">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round">
@@ -2604,13 +3122,63 @@
           </div>
         </div>
 
-        <div class="scan-progress-wrap" id="scanProgressWrap">
-          <div class="scan-progress-top">
-            <span id="scanProgressLabel">Scanning...</span>
-            <span id="scanProgressStats" class="mono">0/0</span>
+        <!-- Android-Style Expressive Scanner Hero Card -->
+        <div class="scanner-hero-card" id="scannerHeroCard">
+          <div class="scanner-hero-top">
+            <div class="scanner-radar-badge">
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round">
+                <circle cx="12" cy="12" r="7.5" />
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 2v3M12 19v3M2 12h3M19 12h3" />
+              </svg>
+            </div>
+            <div class="scanner-hero-meta">
+              <div class="scanner-hero-title-row">
+                <span class="scanner-hero-title" data-i18n="scanner">Scanner</span>
+                <span class="scanner-stage-pill" id="scannerStagePill">
+                  <span class="scanner-stage-dot"></span>
+                  <span id="scannerStageText">READY</span>
+                </span>
+              </div>
+              <div class="scanner-hero-sub" id="scannerHeroSub">HTTPS tunnel probe · Warm · 8 threads</div>
+            </div>
+            <div class="scanner-hero-cta">
+              <button class="accent-pill-btn" id="btnScanAll">
+                <svg id="btnScanAllIcon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />
+                </svg>
+                <span id="btnScanAllLabel" data-i18n="scanAll">Scan all</span>
+              </button>
+            </div>
           </div>
-          <div class="scan-progress-track">
-            <div class="scan-progress-fill" id="scanProgressFill"></div>
+
+          <div class="scanner-stats-grid">
+            <div class="scanner-stat-tile">
+              <div class="scanner-stat-val" id="statTotalNodes">0</div>
+              <div class="scanner-stat-lbl" data-i18n="statTotal">Total</div>
+            </div>
+            <div class="scanner-stat-tile">
+              <div class="scanner-stat-val green" id="statVerifiedNodes">0</div>
+              <div class="scanner-stat-lbl" data-i18n="statVerified">Verified</div>
+            </div>
+            <div class="scanner-stat-tile">
+              <div class="scanner-stat-val accent mono" id="statBestPing">--</div>
+              <div class="scanner-stat-lbl" data-i18n="statFastest">Fastest</div>
+            </div>
+            <div class="scanner-stat-tile">
+              <div class="scanner-stat-val amber" id="statCountries">0</div>
+              <div class="scanner-stat-lbl" data-i18n="statCountries">Countries</div>
+            </div>
+          </div>
+
+          <div class="scanner-hero-progress" id="scanProgressWrap">
+            <div class="scanner-progress-row">
+              <span id="scanProgressLabel">Scanning...</span>
+              <span id="scanProgressStats" class="mono">0/0</span>
+            </div>
+            <div class="scanner-progress-track">
+              <div class="scanner-progress-fill" id="scanProgressFill"></div>
+            </div>
           </div>
         </div>
 
@@ -2620,7 +3188,21 @@
             <path d="M20 20l-3.5-3.5" />
           </svg>
           <input type="text" id="cfgSearchInput" placeholder="Filter country or code" />
-          <button class="search-clear" id="btnSearchClear" aria-label="Clear search">✕</button>
+          <button class="search-clear" id="btnSearchClear" aria-label="Clear search">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
+        </div>
+
+        <div class="filter-chips-row">
+          <div class="filter-chips-group" id="cfgFilterChips">
+            <button class="filter-chip active" data-cfilter="all" data-i18n="all">All</button>
+            <button class="filter-chip" data-cfilter="verified" data-i18n="filterVerified">Verified only</button>
+            <button class="filter-chip" data-cfilter="pinned" data-i18n="filterPinned">Pinned</button>
+          </div>
+          <div class="paste-kbd-hint">
+            <span class="kbd-pill mono">Ctrl+V</span>
+            <span data-i18n="smartPasteHint">Smart import</span>
+          </div>
         </div>
 
         <div class="source-list" id="sourceList"></div>
@@ -2657,10 +3239,11 @@
         </div>
 
         <div class="capsule-seg logs-filter-seg" id="logsFilterSeg">
-          <div class="capsule-seg-pill" id="logsFilterPill" style="width: calc((100% - 8px) / 3);"></div>
+          <div class="capsule-seg-pill" id="logsFilterPill" style="width: calc((100% - 8px) / 4);"></div>
           <button class="capsule-seg-btn active" data-log-filter="all" data-i18n="all">All</button>
           <button class="capsule-seg-btn" data-log-filter="app" data-i18n="appLogs">App</button>
           <button class="capsule-seg-btn" data-log-filter="xray">Xray</button>
+          <button class="capsule-seg-btn" data-log-filter="firefox">Firefox</button>
         </div>
 
         <div class="logs-console" id="logsConsole"></div>
@@ -2748,7 +3331,7 @@
             <div class="settings-col">
               <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
               <div class="m3-card settings-card">
-                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.0</div>
+                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.1</div>
                 <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg Windows builds.</div>
                 <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
                   <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -2765,18 +3348,38 @@
               <div class="section-title-sm" data-i18n="about">About</div>
               <div class="m3-card settings-card">
                 <div class="setting-row" style="padding-top:0">
-                  <div>
-                    <div class="setting-row-title">ArminNg for Windows</div>
-                    <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.0.0 · Tauri 2 · Rust</div>
+                  <div style="display:flex;align-items:center;gap:12px;min-width:0">
+                    <div class="brand-logo-lg">
+                      <svg viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                        <rect x="2" y="2" width="96" height="96" rx="24" fill="#0B0C10" stroke="rgba(255,255,255,0.14)" stroke-width="2" />
+                        <rect x="46.2" y="11" width="7.6" height="14.5" rx="2" fill="#F5C518" />
+                        <rect x="46.2" y="74.5" width="7.6" height="14.5" rx="2" fill="#F5C518" />
+                        <rect x="11" y="46.2" width="14.5" height="7.6" rx="2" fill="#F5C518" />
+                        <rect x="74.5" y="46.2" width="14.5" height="7.6" rx="2" fill="#F5C518" />
+                        <circle cx="50" cy="50" r="21" fill="none" stroke="#F4F1E8" stroke-width="6.8" />
+                        <circle cx="50" cy="50" r="8.2" fill="#F4F1E8" />
+                      </svg>
+                    </div>
+                    <div style="min-width:0">
+                      <div class="setting-row-title">ArminNg for Windows</div>
+                      <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.0.1 · Tauri 2 · Rust</div>
+                    </div>
                   </div>
                   <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
                 </div>
-                <div class="setting-row" style="padding-bottom:0">
+                <div class="setting-row">
                   <div>
                     <div class="setting-row-title" data-i18n="xrayCore">Xray-core binary</div>
                     <div class="setting-row-desc" id="xrayBinaryStatus">Checking...</div>
                   </div>
                   <button class="tonal-btn" id="btnInstallXray" style="height:34px;padding:0 12px;font-size:12px" data-i18n="installUpdate">Update</button>
+                </div>
+                <div class="setting-row" style="padding-bottom:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="firefoxCore">Firefox Relay engine</div>
+                    <div class="setting-row-desc" id="firefoxCoreStatusText">Built-in Rust TLS Relay</div>
+                  </div>
+                  <button class="tonal-btn" id="btnOpenFirefoxFromAbout" style="height:34px;padding:0 12px;font-size:12px" data-i18n="manage">Manage</button>
                 </div>
               </div>
             </div>
@@ -2787,7 +3390,26 @@
         <div class="settings-pane" id="stabVpn">
           <div class="settings-grid">
             <div class="settings-col">
-              <div class="section-title-sm" style="margin-top:0" data-i18n="windowsSystemProxy">Windows System Proxy</div>
+              <div class="section-title-sm" style="margin-top:0" data-i18n="vpnEngineSection">VPN Engine</div>
+              <div class="m3-card settings-card">
+                <div class="setting-label-row">
+                  <span class="setting-label" data-i18n="activeEngine">Active engine</span>
+                </div>
+                <div class="capsule-seg" id="settingsEngineSeg" style="margin-bottom:14px">
+                  <div class="capsule-seg-pill" id="settingsEnginePill" style="width: calc(50% - 4px);"></div>
+                  <button class="capsule-seg-btn" data-engine="xray">Xray-core</button>
+                  <button class="capsule-seg-btn" data-engine="firefox">Firefox Relay</button>
+                </div>
+                <div class="setting-row" style="padding-bottom:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="firefoxAccountsAndServers">Firefox accounts &amp; servers</div>
+                    <div class="setting-row-desc" id="settingsFirefoxSummary">Configure credentials and ping Firefox relay servers</div>
+                  </div>
+                  <button class="tonal-btn" id="btnOpenFirefoxManager" style="height:34px;padding:0 12px;font-size:12px" data-i18n="manage">Manage</button>
+                </div>
+              </div>
+
+              <div class="section-title-sm" data-i18n="windowsSystemProxy">Windows System Proxy</div>
               <div class="m3-card settings-card">
                 <div class="setting-row" style="padding-top:0">
                   <div>
@@ -2936,23 +3558,42 @@
     </nav>
 
     <!-- ======================================================================
-         MODAL 1: ADD SUBSCRIPTION / LINK / FILE
+         MODAL 1: ADD CONFIGS (SMART PASTE / SUB URL / FILE)
          ====================================================================== -->
     <div class="modal-overlay" id="modalAdd">
       <div class="sheet">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
           <div class="sheet-title" data-i18n="addConfigTitle">Add Configs</div>
-          <button class="mini-icon-btn" data-close-modal="modalAdd" aria-label="Close">✕</button>
+          <button class="mini-icon-btn" data-close-modal="modalAdd" aria-label="Close">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
         <div class="capsule-seg" id="addModeSeg" style="margin-bottom:14px">
           <div class="capsule-seg-pill" id="addModePill" style="width: calc((100% - 8px) / 3);"></div>
-          <button class="capsule-seg-btn active" data-addtab="sub" data-i18n="subUrl">Sub URL</button>
-          <button class="capsule-seg-btn" data-addtab="paste" data-i18n="pasteLink">Paste Link</button>
+          <button class="capsule-seg-btn active" data-addtab="smart" data-i18n="smartPasteTab">Smart Paste</button>
+          <button class="capsule-seg-btn" data-addtab="sub" data-i18n="subUrl">Sub URL</button>
           <button class="capsule-seg-btn" data-addtab="file" data-i18n="importFile">File</button>
         </div>
         <div class="sheet-body">
-          <div id="addPaneSub">
+          <div id="addPaneSmart">
+            <div class="smart-detect-bar">
+              <span class="detect-badge" id="smartDetectBadge" data-i18n="detectWaiting">Auto-detects links, subscriptions, Base64 &amp; Clash YAML</span>
+              <button class="tonal-btn" id="btnFillFromClipboard" style="height:28px;padding:0 10px;font-size:11.5px;border-radius:999px">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
+                  <rect x="8" y="2" width="8" height="4" rx="1" />
+                </svg>
+                <span data-i18n="pasteClipboard">Clipboard</span>
+              </button>
+            </div>
+            <div class="input-group" style="margin-top:0">
+              <textarea class="m3-textarea mono" id="inpPasteRaw" placeholder="vless://...&#10;vmess://...&#10;trojan://...&#10;ss://...&#10;https://example.com/sub.txt&#10;proxies: (Clash YAML)"></textarea>
+            </div>
+            <button class="accent-pill-btn" id="btnSubmitPaste" style="width:100%;height:42px;margin-top:14px" data-i18n="smartImportBtn">Detect &amp; Import</button>
+          </div>
+
+          <div id="addPaneSub" style="display:none">
             <div class="input-group" style="margin-top:0">
               <label for="inpSubName" data-i18n="sourceNameOptional">Name (optional)</label>
               <input class="m3-input" id="inpSubName" type="text" placeholder="e.g. Sub1, GitHub" />
@@ -2962,14 +3603,6 @@
               <input class="m3-input mono" id="inpSubUrl" type="url" placeholder="https://example.com/sub.txt" />
             </div>
             <button class="accent-pill-btn" id="btnSubmitSub" style="width:100%;height:42px;margin-top:16px" data-i18n="fetchAndAdd">Fetch &amp; Add</button>
-          </div>
-
-          <div id="addPanePaste" style="display:none">
-            <div class="input-group" style="margin-top:0">
-              <label for="inpPasteRaw" data-i18n="pasteConfigLinks">Config link(s) or Base64</label>
-              <textarea class="m3-textarea mono" id="inpPasteRaw" placeholder="vless://...&#10;vmess://...&#10;trojan://...&#10;ss://...&#10;hy2://..."></textarea>
-            </div>
-            <button class="accent-pill-btn" id="btnSubmitPaste" style="width:100%;height:42px;margin-top:14px" data-i18n="addConfigs">Add Configs</button>
           </div>
 
           <div id="addPaneFile" style="display:none">
@@ -2987,7 +3620,7 @@
          MODAL 2: COUNTRY / SOURCE NODES LIST
          ====================================================================== -->
     <div class="modal-overlay" id="modalNodes">
-      <div class="sheet" style="height:80%">
+      <div class="sheet" style="height:82%">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
           <div class="sheet-title-wrap">
@@ -2999,7 +3632,9 @@
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
             <button class="accent-pill-btn" id="btnScanDrawer" style="height:32px;padding:0 12px;font-size:12px" data-i18n="scan">Scan</button>
-            <button class="mini-icon-btn" data-close-modal="modalNodes" aria-label="Close">✕</button>
+            <button class="mini-icon-btn" data-close-modal="modalNodes" aria-label="Close">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
           </div>
         </div>
 
@@ -3019,7 +3654,9 @@
             <path d="M20 20l-3.5-3.5" />
           </svg>
           <input type="text" id="drawerSearchInput" placeholder="Filter nodes..." />
-          <button class="search-clear" id="btnDrawerSearchClear" aria-label="Clear search">✕</button>
+          <button class="search-clear" id="btnDrawerSearchClear" aria-label="Clear search">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
 
         <div class="sheet-body" id="nodesModalList"></div>
@@ -3027,14 +3664,79 @@
     </div>
 
     <!-- ======================================================================
-         MODAL 3: RENAME SOURCE
+         MODAL 3: FIREFOX RELAY MANAGER (ACCOUNTS & SERVERS)
+         ====================================================================== -->
+    <div class="modal-overlay" id="modalFirefox">
+      <div class="sheet" style="height:82%">
+        <div class="sheet-handle"></div>
+        <div class="sheet-header">
+          <div class="sheet-title-wrap">
+            <div class="scanner-icon-box" style="width:34px;height:34px;border-radius:11px;background:var(--fx-orange-bg);color:var(--fx-orange)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="12" r="9" />
+                <path d="M12 3a9 9 0 0 1 6.5 15.2M8.5 9.5c1.2-2.2 4.4-2.8 6.4-1.2 1.6 1.3 1.8 3.8.5 5.4-1.3 1.6-3.9 1.8-5.4.4" />
+              </svg>
+            </div>
+            <div style="min-width:0">
+              <div class="sheet-title" data-i18n="firefoxManagerTitle">Firefox Relay Engine</div>
+              <div style="font-size:11.5px;color:var(--ink-secondary)" id="fxModalSubtitle">Built-in Rust TLS Relay</div>
+            </div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
+            <button class="accent-pill-btn" id="btnFxPingAll" style="height:32px;padding:0 12px;font-size:12px" data-i18n="pingServers">Ping</button>
+            <button class="mini-icon-btn" data-close-modal="modalFirefox" aria-label="Close">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="capsule-seg" id="fxTabSeg" style="margin-bottom:12px;flex-shrink:0">
+          <div class="capsule-seg-pill" id="fxTabPill" style="width: calc(50% - 4px);"></div>
+          <button class="capsule-seg-btn active" data-fxtab="servers" data-i18n="fxServers">Relay Servers</button>
+          <button class="capsule-seg-btn" data-fxtab="accounts" data-i18n="fxAccounts">Accounts</button>
+        </div>
+
+        <div class="sheet-body">
+          <div class="fx-status-banner" id="fxModalStatusBanner">
+            <div style="min-width:0">
+              <div style="font-size:13px;font-weight:700" id="fxModalStatusTitle">Account status</div>
+              <div style="font-size:11.5px;color:var(--ink-secondary);margin-top:2px" id="fxModalStatusDesc"></div>
+            </div>
+          </div>
+
+          <div id="fxPaneServers">
+            <div class="fx-server-list" id="fxServerList"></div>
+          </div>
+
+          <div id="fxPaneAccounts" style="display:none">
+            <div class="m3-card" style="padding:14px;border-radius:20px;margin-bottom:12px">
+              <div class="input-group" style="margin-top:0">
+                <label for="inpFxLabel" data-i18n="fxAccountLabel">Account label (optional)</label>
+                <input class="m3-input" id="inpFxLabel" type="text" placeholder="My Firefox Relay" maxlength="48" />
+              </div>
+              <div class="input-group">
+                <label for="inpFxToken" data-i18n="fxAccountToken">Proxy token or user:pass</label>
+                <input class="m3-input mono" id="inpFxToken" type="password" placeholder="token or username:password" />
+              </div>
+              <button class="accent-pill-btn" id="btnFxAddAccount" style="width:100%;height:38px;margin-top:12px" data-i18n="fxAddAccountBtn">Add Account</button>
+            </div>
+            <div class="fx-account-list" id="fxAccountList"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ======================================================================
+         MODAL 4: RENAME SOURCE
          ====================================================================== -->
     <div class="modal-overlay" id="modalRename">
       <div class="sheet">
         <div class="sheet-handle"></div>
         <div class="sheet-header">
           <div class="sheet-title" data-i18n="renameSource">Rename Source</div>
-          <button class="mini-icon-btn" data-close-modal="modalRename" aria-label="Close">✕</button>
+          <button class="mini-icon-btn" data-close-modal="modalRename" aria-label="Close">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M18 6L6 18M6 6l12 12"/></svg>
+          </button>
         </div>
         <div class="sheet-body">
           <div class="input-group" style="margin-top:0">
@@ -3054,7 +3756,7 @@
       'use strict';
 
       // ======================================================================
-      // 0. TAURI 2 IPC BRIDGE (Replaces Electron preload.js with identical API)
+      // 0. TAURI 2 IPC BRIDGE (Exact match to src-tauri/src/lib.rs commands)
       // ======================================================================
       const tauriApi = window.__TAURI__ || {};
       const tauriInvoke = (cmd, args) => {
@@ -3111,6 +3813,7 @@
 
         // Sources & Configs
         addSubscription: (name, url) => tauriInvoke('source_add_sub', { name: name || null, url }),
+        smartImport: (rawText) => tauriInvoke('source_smart_import', { rawText }),
         importFile: () => tauriInvoke('source_import_file'),
         addManualConfig: (rawText) => tauriInvoke('source_add_manual', { rawText }),
         renameSource: (sourceId, name) => tauriInvoke('source_rename', { sourceId, name }),
@@ -3119,6 +3822,13 @@
         deleteSource: (sourceId) => tauriInvoke('source_delete', { sourceId }),
         deleteConfig: (configId) => tauriInvoke('config_delete', { configId }),
         togglePinCountry: (countryCode) => tauriInvoke('country_toggle_pin', { countryCode }),
+
+        // Firefox Relay Engine
+        firefoxAddAccount: (label, token) => tauriInvoke('firefox_add_account', { label: label || null, token }),
+        firefoxRemoveAccount: (accountId) => tauriInvoke('firefox_remove_account', { accountId }),
+        firefoxSelectAccount: (accountId) => tauriInvoke('firefox_select_account', { accountId }),
+        firefoxSelectServer: (serverId) => tauriInvoke('firefox_select_server', { serverId }),
+        firefoxPingServers: () => tauriInvoke('firefox_ping_servers'),
 
         // Scanner
         scanAll: (filter) => tauriInvoke('scan_start', { filter: filter || null }),
@@ -3296,7 +4006,7 @@
       }
 
       // ======================================================================
-      // 2. FULL PERSIAN & ENGLISH I18N (ZERO UNTRANSLATED UI STRINGS)
+      // 2. FULL PERSIAN & ENGLISH I18N (ZERO EMOJIS, ZERO UNTRANSLATED STRINGS)
       // ======================================================================
       const I18N = {
         en: {
@@ -3311,23 +4021,27 @@
           maximize: 'Maximize',
           restoreWindow: 'Restore',
           close: 'Close',
-          xrayEngineTitle: 'Xray-core Windows Engine',
           toggleSysProxyTitle: 'Toggle Windows System Proxy',
           viewLogs: 'View Logs',
           refreshAllSubs: 'Refresh all subscriptions',
           clearLogsTitle: 'Clear logs',
           notConnected: 'Not connected',
-          connecting: 'Connecting…',
+          connecting: 'Connecting...',
           connected: 'Connected',
           connectFailed: 'Connection failed',
           connect: 'Connect',
-          select: 'Select',
           tapToConnect: 'Tap to tunnel through fastest verified node',
-          connectingSub: 'Starting Xray & verifying live tunnel…',
+          tapToConnectFx: 'Tap to connect via Firefox TLS Relay',
+          connectingSub: 'Starting Xray & verifying live tunnel...',
+          connectingSubFx: 'Connecting Firefox Relay & verifying live tunnel...',
           connectedSub: 'Verified Xray encrypted tunnel',
+          connectedSubFx: 'Verified Firefox TLS Relay tunnel',
           serverLocation: 'SERVER LOCATION',
+          firefoxRelayLocation: 'FIREFOX RELAY SERVER',
           noServer: 'No server selected',
-          addFirstSub: 'Add a subscription or paste a config link',
+          addFirstSub: 'Add a subscription or press Ctrl+V to smart paste',
+          fxNoAccountSub: 'No account configured — tap to add Firefox token',
+          fxReadySub: '{host}:{port} · {accounts} account(s)',
           verifiedCount: '{v} verified · {c} countries',
           sysProxyActive: 'System Proxy: Active',
           sysProxyAuto: 'System Proxy: Auto',
@@ -3336,13 +4050,34 @@
           scanAll: 'Scan all',
           stopScan: 'Stop',
           add: 'Add',
+          smartPaste: 'Paste',
+          smartPasteTitle: 'Smart paste config, subscription URL, or Clash YAML (Ctrl+V)',
+          smartPasteTab: 'Smart Paste',
+          smartPasteHint: 'Smart import',
+          pasteClipboard: 'Clipboard',
+          smartImportBtn: 'Detect & Import',
+          detectWaiting: 'Auto-detects links, subscriptions, Base64 & Clash YAML',
+          detectedKind: 'Detected: {kind}',
           filterPlaceholder: 'Filter country, code, or server',
           filterNodesPlaceholder: 'Filter nodes by name, host, or protocol',
+          filterVerified: 'Verified only',
+          filterPinned: 'Pinned',
           savedAndPinned: 'Saved & pinned',
           nodesWord: 'nodes',
+          verifiedWord: 'verified',
           avgWord: 'avg',
+          statTotal: 'Total',
+          statVerified: 'Verified',
+          statFastest: 'Fastest',
+          statCountries: 'Countries',
+          stageReady: 'READY',
+          stageXray: 'XRAY PROBE',
+          stageTcp: 'TCP PING',
+          stageDone: 'DONE',
+          stageStopped: 'STOPPED',
+          scannerHeroSub: '{method} · {mode} · {conc} threads',
           noConfigsTitle: 'No configs yet',
-          noConfigsDesc: 'Add a subscription URL, paste vless/vmess/trojan/ss/hy2 links, or import a file.',
+          noConfigsDesc: 'Press Ctrl+V anywhere or tap Paste to import vmess, vless, trojan, ss, hy2, Clash YAML, or subscription URLs.',
           noMatchesFor: 'No matches for "{q}"',
           showMoreNodes: 'Show more ({n} remaining)',
           copy: 'Copy',
@@ -3371,9 +4106,30 @@
           downloadUpdate: 'Download new version',
           about: 'About',
           xrayCore: 'Xray-core binary',
+          firefoxCore: 'Firefox Relay engine',
+          manage: 'Manage',
           installUpdate: 'Update',
           xrayInstalled: 'Installed & ready',
           xrayMissing: 'Downloads automatically on first connect',
+          vpnEngineSection: 'VPN Engine',
+          activeEngine: 'Active engine',
+          firefoxAccountsAndServers: 'Firefox accounts & servers',
+          firefoxManagerTitle: 'Firefox Relay Engine',
+          fxServers: 'Relay Servers',
+          fxAccounts: 'Accounts',
+          pingServers: 'Ping',
+          pingingServers: 'Pinging...',
+          fxAccountLabel: 'Account label (optional)',
+          fxAccountToken: 'Proxy token or user:pass',
+          fxAddAccountBtn: 'Add Account',
+          fxNoAccounts: 'No Firefox accounts added yet. Add a Mozilla/Firefox proxy token above.',
+          fxStatusReady: 'Ready · {n} account(s) configured',
+          fxStatusMissing: 'Account required to connect',
+          fxStatusMissingDesc: 'Add your Mozilla/Firefox proxy credentials in the Accounts tab.',
+          fxReachableCount: '{r}/{t} Firefox servers reachable',
+          fxAccountAdded: 'Firefox account added',
+          fxAccountRemoved: 'Firefox account removed',
+          fxEnterToken: 'Enter a valid Firefox proxy token',
           windowsSystemProxy: 'Windows System Proxy',
           enableSystemProxy: 'Set Windows system proxy',
           enableSystemProxyDesc: 'Routes Windows apps via local HTTP proxy on connect and restores on exit',
@@ -3402,13 +4158,10 @@
           probeUrl: 'HTTPS Probe URL',
           addConfigTitle: 'Add Configs',
           subUrl: 'Sub URL',
-          pasteLink: 'Paste Link',
           importFile: 'File',
           sourceNameOptional: 'Name (optional)',
           subscriptionUrl: 'Subscription URL',
           fetchAndAdd: 'Fetch & Add',
-          pasteConfigLinks: 'Config link(s) or Base64',
-          addConfigs: 'Add Configs',
           importFromDisk: 'Import .txt, .json, or Clash .yaml',
           importFromDiskDesc: 'Supports raw links, Base64 subscriptions, JSON lists, and Clash YAML files up to 10 MB.',
           chooseFile: 'Choose File',
@@ -3426,32 +4179,39 @@
           newVersionAvailable: 'New version available: v{v}',
           copiedLogs: 'Logs copied to clipboard',
           copyFailed: 'Could not access clipboard',
+          clipboardEmpty: 'Clipboard is empty',
+          clipboardReadFailed: 'Could not read clipboard — press Ctrl+V directly',
+          smartImportedToast: 'Imported {c} config(s) ({kind})',
+          smartImportedSubToast: 'Imported {s} subscription(s) · {c} config(s)',
+          smartImportNothing: 'Clipboard does not contain a supported config or subscription',
           settingsSaved: 'Settings saved',
-          settingsSavedReconnect: 'Settings saved & reconnecting…',
+          settingsSavedReconnect: 'Settings saved & reconnecting...',
           proxyRestored: 'Windows proxy restored',
           noProxyBackup: 'No saved proxy backup to restore',
-          scanningProgress: 'Scanning ({v} verified)...',
+          scanningProgress: 'Scanning ({v} verified · {tcp} tcp)...',
           logsEmpty: 'No logs yet.',
           enterSubUrl: 'Enter a subscription URL',
-          pasteAtLeastOne: 'Paste at least one config link',
+          pasteAtLeastOne: 'Paste a config link, subscription URL, or Clash YAML',
           addedConfigs: 'Added {n} config(s)',
           importedConfigs: 'Imported {n} config(s)',
           updatedConfigs: 'Updated ({n} configs)',
           refreshedSubs: 'Refreshed {n} subscription(s)',
           someSourcesFailed: 'Some sources failed to refresh',
           failedAddSub: 'Failed to add subscription',
-          invalidConfigLink: 'Invalid config link',
+          invalidConfigLink: 'No valid config or subscription detected',
           importFailed: 'Import failed',
           refreshFailed: 'Refresh failed',
           renameFailed: 'Rename failed',
           updateCheckFailed: 'Update check failed',
-          downloadingXray: 'Downloading latest Xray-core…',
-          xrayUpdated: 'Xray-core updated!',
+          downloadingXray: 'Downloading latest Xray-core...',
+          xrayUpdated: 'Xray-core updated',
           xrayFailed: 'Xray download failed',
-          xrayStageChecking: 'Checking latest Xray-core release…',
-          xrayStageDownloading: 'Downloading Xray-core {tag} ({rec} / {tot} MB)…',
-          xrayStageVerifying: 'Verifying Xray-core SHA-256 checksum…',
-          xrayStageExtracting: 'Extracting Xray-core…',
+          xrayStageChecking: 'Checking latest Xray-core release...',
+          xrayStageDownloading: 'Downloading Xray-core {tag} ({rec} / {tot} MB)...',
+          xrayStageVerifying: 'Verifying Xray-core SHA-256 checksum...',
+          xrayStageExtracting: 'Extracting Xray-core...',
+          engineSwitchedXray: 'Switched to Xray-core engine',
+          engineSwitchedFx: 'Switched to Firefox Relay engine',
         },
         fa: {
           home: 'خانه',
@@ -3465,23 +4225,27 @@
           maximize: 'بزرگ‌نمایی',
           restoreWindow: 'اندازه قبلی',
           close: 'بستن',
-          xrayEngineTitle: 'موتور ویندوز Xray-core',
           toggleSysProxyTitle: 'تغییر وضعیت پراکسی سیستم ویندوز',
           viewLogs: 'مشاهده لاگ‌ها',
           refreshAllSubs: 'به‌روزرسانی همه اشتراک‌ها',
           clearLogsTitle: 'پاک کردن لاگ‌ها',
           notConnected: 'متصل نیست',
-          connecting: 'در حال اتصال…',
+          connecting: 'در حال اتصال...',
           connected: 'متصل شد',
           connectFailed: 'اتصال ناموفق',
           connect: 'اتصال',
-          select: 'انتخاب',
-          tapToConnect: 'با یک لمس به سریع‌ترین سرور تأییدشده وصل شو',
-          connectingSub: 'اجرای Xray و تست واقعی تونل…',
+          tapToConnect: 'با یک کلیک به سریع‌ترین سرور تأییدشده وصل شو',
+          tapToConnectFx: 'اتصال از طریق موتور رله TLS فایرفاکس',
+          connectingSub: 'اجرای Xray و تست واقعی تونل...',
+          connectingSubFx: 'اتصال به رله فایرفاکس و تست واقعی تونل...',
           connectedSub: 'تونل رمزنگاری‌شده Xray برقرار است',
+          connectedSubFx: 'تونل رمزنگاری‌شده رله فایرفاکس برقرار است',
           serverLocation: 'موقعیت سرور',
+          firefoxRelayLocation: 'سرور رله فایرفاکس',
           noServer: 'سروری انتخاب نشده',
-          addFirstSub: 'اشتراک اضافه کنید یا لینک کانفیگ بچسبانید',
+          addFirstSub: 'اشتراک اضافه کنید یا کلید Ctrl+V را بزنید',
+          fxNoAccountSub: 'حساب تنظیم نشده — برای افزودن توکن کلیک کنید',
+          fxReadySub: '{host}:{port} · {accounts} حساب',
           verifiedCount: '{v} تأییدشده · {c} کشور',
           sysProxyActive: 'پراکسی ویندوز: فعال',
           sysProxyAuto: 'پراکسی ویندوز: خودکار',
@@ -3490,13 +4254,34 @@
           scanAll: 'اسکن همه',
           stopScan: 'توقف',
           add: 'افزودن',
+          smartPaste: 'چسباندن',
+          smartPasteTitle: 'چسباندن هوشمند کانفیگ، لینک اشتراک یا کلش (Ctrl+V)',
+          smartPasteTab: 'چسباندن هوشمند',
+          smartPasteHint: 'تشخیص خودکار',
+          pasteClipboard: 'کلیپ‌بورد',
+          smartImportBtn: 'تشخیص و افزودن',
+          detectWaiting: 'تشخیص خودکار لینک، اشتراک، Base64 و Clash YAML',
+          detectedKind: 'تشخیص داده‌شد: {kind}',
           filterPlaceholder: 'جستجوی کشور، کد یا سرور',
           filterNodesPlaceholder: 'جستجوی سرور بر اساس نام، آدرس یا پروتکل',
+          filterVerified: 'فقط تأییدشده',
+          filterPinned: 'پین‌شده',
           savedAndPinned: 'ذخیره و پین‌شده',
           nodesWord: 'سرور',
+          verifiedWord: 'تأییدشده',
           avgWord: 'میانگین',
+          statTotal: 'کل سرورها',
+          statVerified: 'تأییدشده',
+          statFastest: 'سریع‌ترین',
+          statCountries: 'کشورها',
+          stageReady: 'آماده',
+          stageXray: 'تست XRAY',
+          stageTcp: 'پینگ TCP',
+          stageDone: 'تکمیل شد',
+          stageStopped: 'متوقف شد',
+          scannerHeroSub: '{method} · {mode} · {conc} رشته هم‌زمان',
           noConfigsTitle: 'هنوز کانفیگی نیست',
-          noConfigsDesc: 'لینک اشتراک اضافه کنید، کانفیگ vless/vmess/trojan/ss/hy2 بچسبانید یا فایل وارد کنید.',
+          noConfigsDesc: 'هر جای برنامه Ctrl+V بزنید یا روی چسباندن کلیک کنید تا لینک vmess/vless/trojan/ss/hy2، اشتراک یا Clash YAML وارد شود.',
           noMatchesFor: 'نتیجه‌ای برای «{q}» پیدا نشد',
           showMoreNodes: 'نمایش بیشتر ({n} مورد دیگر)',
           copy: 'کپی',
@@ -3525,9 +4310,30 @@
           downloadUpdate: 'دانلود نسخه جدید',
           about: 'درباره برنامه',
           xrayCore: 'هسته Xray-core',
+          firefoxCore: 'موتور رله فایرفاکس',
+          manage: 'مدیریت',
           installUpdate: 'به‌روزرسانی',
           xrayInstalled: 'نصب و آماده اجرا',
           xrayMissing: 'در اولین اتصال به‌صورت خودکار دانلود می‌شود',
+          vpnEngineSection: 'موتور وی‌پی‌ان',
+          activeEngine: 'موتور فعال',
+          firefoxAccountsAndServers: 'حساب‌ها و سرورهای فایرفاکس',
+          firefoxManagerTitle: 'موتور رله فایرفاکس',
+          fxServers: 'سرورهای رله',
+          fxAccounts: 'حساب‌ها',
+          pingServers: 'تست پینگ',
+          pingingServers: 'در حال تست...',
+          fxAccountLabel: 'نام حساب (اختیاری)',
+          fxAccountToken: 'توکن پراکسی یا user:pass',
+          fxAddAccountBtn: 'افزودن حساب',
+          fxNoAccounts: 'هنوز حساب فایرفاکس ثبت نشده است. توکن پراکسی خود را در بالا وارد کنید.',
+          fxStatusReady: 'آماده · {n} حساب ثبت‌شده',
+          fxStatusMissing: 'برای اتصال نیاز به حساب است',
+          fxStatusMissingDesc: 'اطلاعات حساب پراکسی موزیلا/فایرفاکس را در تب حساب‌ها وارد کنید.',
+          fxReachableCount: '{r} از {t} سرور فایرفاکس در دسترس است',
+          fxAccountAdded: 'حساب فایرفاکس اضافه شد',
+          fxAccountRemoved: 'حساب فایرفاکس حذف شد',
+          fxEnterToken: 'توکن معتبر فایرفاکس وارد کنید',
           windowsSystemProxy: 'پراکسی سیستم ویندوز',
           enableSystemProxy: 'تنظیم خودکار پراکسی ویندوز',
           enableSystemProxyDesc: 'هدایت برنامه‌های ویندوز از پراکسی محلی هنگام اتصال و بازگردانی هنگام خروج',
@@ -3556,13 +4362,10 @@
           probeUrl: 'آدرس تست HTTPS',
           addConfigTitle: 'افزودن کانفیگ',
           subUrl: 'لینک اشتراک',
-          pasteLink: 'چسباندن لینک',
           importFile: 'فایل',
           sourceNameOptional: 'نام منبع (اختیاری)',
           subscriptionUrl: 'آدرس اشتراک',
           fetchAndAdd: 'دریافت و افزودن',
-          pasteConfigLinks: 'لینک کانفیگ یا Base64',
-          addConfigs: 'افزودن کانفیگ‌ها',
           importFromDisk: 'وارد کردن فایل .txt، .json یا Clash .yaml',
           importFromDiskDesc: 'پشتیبانی از لینک مستقیم، اشتراک Base64، لیست JSON و Clash YAML تا ۱۰ مگابایت.',
           chooseFile: 'انتخاب فایل',
@@ -3580,38 +4383,49 @@
           newVersionAvailable: 'نسخه جدید در دسترس است: v{v}',
           copiedLogs: 'لاگ‌ها کپی شدند',
           copyFailed: 'دسترسی به کلیپ‌بورد ممکن نشد',
+          clipboardEmpty: 'کلیپ‌بورد خالی است',
+          clipboardReadFailed: 'خواندن کلیپ‌بورد ممکن نشد — کلید Ctrl+V را مستقیم بزنید',
+          smartImportedToast: '{c} کانفیگ اضافه شد ({kind})',
+          smartImportedSubToast: '{s} اشتراک اضافه شد · {c} کانفیگ',
+          smartImportNothing: 'متن کلیپ‌بورد شامل کانفیگ یا لینک اشتراک معتبر نیست',
           settingsSaved: 'تنظیمات ذخیره شد',
-          settingsSavedReconnect: 'تنظیمات ذخیره شد؛ در حال اتصال مجدد…',
+          settingsSavedReconnect: 'تنظیمات ذخیره شد؛ در حال اتصال مجدد...',
           proxyRestored: 'پراکسی ویندوز بازگردانی شد',
           noProxyBackup: 'پشتیبان پراکسی ذخیره‌شده‌ای وجود ندارد',
-          scanningProgress: 'در حال اسکن ({v} تأییدشده)...',
+          scanningProgress: 'در حال اسکن ({v} تأییدشده · {tcp} tcp)...',
           logsEmpty: 'هنوز لاگی ثبت نشده است.',
           enterSubUrl: 'لینک اشتراک را وارد کنید',
-          pasteAtLeastOne: 'حداقل یک لینک کانفیگ بچسبانید',
+          pasteAtLeastOne: 'لینک کانفیگ، اشتراک یا فایل Clash YAML بچسبانید',
           addedConfigs: '{n} کانفیگ اضافه شد',
           importedConfigs: '{n} کانفیگ وارد شد',
           updatedConfigs: 'به‌روزرسانی شد ({n} کانفیگ)',
           refreshedSubs: '{n} اشتراک به‌روزرسانی شد',
           someSourcesFailed: 'به‌روزرسانی برخی منابع ناموفق بود',
           failedAddSub: 'افزودن اشتراک ناموفق بود',
-          invalidConfigLink: 'لینک کانفیگ نامعتبر است',
+          invalidConfigLink: 'کانفیگ یا لینک اشتراک معتبری یافت نشد',
           importFailed: 'وارد کردن فایل ناموفق بود',
           refreshFailed: 'به‌روزرسانی ناموفق بود',
           renameFailed: 'تغییر نام ناموفق بود',
           updateCheckFailed: 'بررسی نسخه جدید ناموفق بود',
-          downloadingXray: 'در حال دانلود آخرین نسخه Xray-core…',
-          xrayUpdated: 'هسته Xray-core به‌روزرسانی شد!',
+          downloadingXray: 'در حال دانلود آخرین نسخه Xray-core...',
+          xrayUpdated: 'هسته Xray-core به‌روزرسانی شد',
           xrayFailed: 'دانلود Xray ناموفق بود',
-          xrayStageChecking: 'بررسی آخرین نسخه Xray-core…',
-          xrayStageDownloading: 'در حال دانلود Xray-core {tag} ({rec} از {tot} مگابایت)…',
-          xrayStageVerifying: 'در حال بررسی صحت فایل (SHA-256)…',
-          xrayStageExtracting: 'در حال استخراج Xray-core…',
+          xrayStageChecking: 'بررسی آخرین نسخه Xray-core...',
+          xrayStageDownloading: 'در حال دانلود Xray-core {tag} ({rec} از {tot} مگابایت)...',
+          xrayStageVerifying: 'در حال بررسی صحت فایل (SHA-256)...',
+          xrayStageExtracting: 'در حال استخراج Xray-core...',
+          engineSwitchedXray: 'موتور به Xray-core تغییر کرد',
+          engineSwitchedFx: 'موتور به رله فایرفاکس تغییر کرد',
         },
       };
 
       // ======================================================================
-      // 3. CRISP CIRCULAR COUNTRY FLAG SVG RENDERER
+      // 3. CRISP CIRCULAR COUNTRY FLAG SVG RENDERER (ZERO EMOJI)
       // ======================================================================
+      const GLOBE_SVG = `<svg class="flag-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4.2" ry="9"/><path d="M3.4 12h17.2M5.5 7.5h13M5.5 16.5h13"/></svg>`;
+      const BOLT_SVG = `<svg class="flag-icon-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z"/></svg>`;
+      const CHECK_INLINE_SVG = `<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>`;
+
       function flagSvg(code) {
         const c = (code || 'XX').toUpperCase();
         const triH = (a, b, d) =>
@@ -3667,7 +4481,7 @@
         };
 
         if (map[c]) return map[c];
-        return `<span>${c === 'XX' ? '🌐' : c}</span>`;
+        return c === 'XX' ? GLOBE_SVG : `<span>${c}</span>`;
       }
 
       // ======================================================================
@@ -3678,6 +4492,7 @@
           theme: 'obsidian',
           accent: 'materialYou',
           language: 'en',
+          vpnEngine: 'xray',
           systemProxy: true,
           minimizeToTray: true,
           autostart: false,
@@ -3698,25 +4513,50 @@
         selectedConfigId: null,
         vpnStatus: {
           state: 'disconnected',
+          engine: 'xray',
           configId: null,
           activeConfigSnapshot: null,
           pingMs: null,
+          exitIp: null,
+          countryCode: null,
+          countryName: null,
           error: null,
           systemProxyActive: false,
+          connectedAt: null,
         },
-        scanState: { running: false, completed: 0, total: 0, verified: 0 },
+        scanState: {
+          running: false,
+          stage: 'idle',
+          completed: 0,
+          total: 0,
+          verified: 0,
+          tcpReachable: 0,
+          currentId: null,
+        },
+        firefox: {
+          hasAccount: false,
+          accounts: [],
+          activeAccountId: null,
+          selectedServerId: null,
+          servers: [],
+          pinging: false,
+          coreInstalled: true,
+          coreStatus: 'Built-in Rust TLS Relay',
+          lastError: null,
+        },
+        hasProxyBackup: false,
         systemDark: true,
         isMaximized: false,
-      };
-
-      let cachedAppInfo = null;
+      };let cachedAppInfo = null;
       let cachedNetInfo = null;
       let logsCache = [];
       let activeNav = 0;
       let wideOverlay = null; // null | 'logs' | 'settings'
       let activeSettingsTab = 'general';
       let activeLogFilter = 'all';
-      let activeAddTab = 'sub';
+      let activeAddTab = 'smart';
+      let activeFxTab = 'servers';
+      let activeConfigFilter = 'all'; // 'all' | 'verified' | 'pinned'
       let searchQuery = '';
       let drawerContext = null; // { type: 'country'|'source', code?, sourceId?, title }
       let drawerSearchQuery = '';
@@ -3725,6 +4565,7 @@
       let renameTargetSourceId = null;
       let latestReleaseDownloadUrl = null;
       let lastXrayProgress = null;
+      let smartPasteBusy = false;
 
       // Dirty form guards so background scan updates never clobber unsaved edits or active drags
       const dirtyVpnFields = new Set();
@@ -3766,7 +4607,7 @@
       }
 
       let toastTimer = null;
-      function showToast(msg, ms = 2600) {
+      function showToast(msg, ms = 2800) {
         const el = $('toast');
         el.textContent = msg;
         el.classList.add('visible');
@@ -3786,7 +4627,7 @@
       }
 
       // ======================================================================
-      // 5. APPLY THEME, ACCENT & I18N (EXACT ANDROID APPEARANCE)
+      // 5. APPLY THEME, ACCENT, SCROLLBAR TOKENS & I18N
       // ======================================================================
       function isDarkMode() {
         if (state.settings.theme === 'obsidian') return true;
@@ -3828,18 +4669,25 @@
           rs.setProperty('--seg-pill-bg', rgb(activeNavBg));
           rs.setProperty('--seg-pill-ink', '#FAFAFC');
           rs.setProperty('--seg-pill-shadow', '0 2px 8px rgba(0, 0, 0, 0)');
+          rs.setProperty('--scroll-track', 'transparent');
+          rs.setProperty('--scroll-thumb', rgb(accent, 0.24));
+          rs.setProperty('--scroll-thumb-hover', rgb(accent, 0.44));
+          rs.setProperty('--scroll-thumb-active', rgb(accent, 0.65));
           rs.setProperty('--status-green', '#2DD47E');
           rs.setProperty('--status-green-bg', 'rgba(15, 82, 35, 0.36)');
           rs.setProperty('--status-green-border', 'rgba(45, 212, 126, 0.56)');
+          rs.setProperty('--status-amber', '#F5C518');
           rs.setProperty('--status-red', '#F87171');
           rs.setProperty('--status-red-bg', 'rgba(127, 29, 29, 0.36)');
           rs.setProperty('--status-red-border', 'rgba(248, 113, 113, 0.45)');
           rs.setProperty('--status-red-text', '#FECACA');
           rs.setProperty('--banner-track-bg', 'rgba(255, 255, 255, 0.16)');
+          rs.setProperty('--fx-orange', '#FF9400');
+          rs.setProperty('--fx-orange-bg', 'rgba(255, 148, 0, 0.14)');
+          rs.setProperty('--fx-orange-border', 'rgba(255, 148, 0, 0.42)');
           rs.setProperty('--dock-shadow', '0 14px 36px rgba(0, 0, 0, 0.65)');
           rs.setProperty('--card-shadow', 'none');
         } else {
-          // Light Paper theme (exact match to light Emerald screenshot + high-contrast error tokens)
           const canvas = mixRgb([255, 255, 255], accent, 0.014);
           const surface = mixRgb([238, 241, 241], accent, 0.045);
           const elevated = mixRgb([228, 232, 232], accent, 0.07);
@@ -3861,14 +4709,22 @@
           rs.setProperty('--seg-pill-bg', '#FFFFFF');
           rs.setProperty('--seg-pill-ink', rgb(accent));
           rs.setProperty('--seg-pill-shadow', '0 2px 8px rgba(0, 0, 0, 0.11)');
+          rs.setProperty('--scroll-track', 'transparent');
+          rs.setProperty('--scroll-thumb', rgb(accent, 0.28));
+          rs.setProperty('--scroll-thumb-hover', rgb(accent, 0.48));
+          rs.setProperty('--scroll-thumb-active', rgb(accent, 0.68));
           rs.setProperty('--status-green', '#16A34A');
           rs.setProperty('--status-green-bg', 'rgba(22, 163, 74, 0.12)');
           rs.setProperty('--status-green-border', 'rgba(22, 163, 74, 0.5)');
+          rs.setProperty('--status-amber', '#B45309');
           rs.setProperty('--status-red', '#DC2626');
           rs.setProperty('--status-red-bg', '#FEE2E2');
           rs.setProperty('--status-red-border', 'rgba(220, 38, 38, 0.35)');
           rs.setProperty('--status-red-text', '#991B1B');
           rs.setProperty('--banner-track-bg', 'rgba(17, 19, 24, 0.14)');
+          rs.setProperty('--fx-orange', '#C2410C');
+          rs.setProperty('--fx-orange-bg', 'rgba(234, 88, 12, 0.12)');
+          rs.setProperty('--fx-orange-border', 'rgba(234, 88, 12, 0.38)');
           rs.setProperty('--dock-shadow', '0 10px 28px rgba(17, 19, 24, 0.14)');
           rs.setProperty('--card-shadow', '0 1px 2px rgba(17, 19, 24, 0.04)');
         }
@@ -3909,6 +4765,12 @@
           rs.setProperty('--hero-inner-fill', dark ? '#FCA5A5' : '#DC2626');
           rs.setProperty('--hero-icon-ink', dark ? '#450A0A' : '#FFFFFF');
           rs.setProperty('--hero-glow', 'rgba(248, 113, 113, 0.25)');
+        } else if (state.settings.vpnEngine === 'firefox') {
+          rs.setProperty('--hero-outer-fill', dark ? '#3B230B' : '#FFEDD5');
+          rs.setProperty('--hero-outer-stroke', dark ? 'rgba(255, 148, 0, 0.42)' : 'rgba(194, 65, 12, 0.32)');
+          rs.setProperty('--hero-inner-fill', dark ? '#FFB048' : '#EA580C');
+          rs.setProperty('--hero-icon-ink', dark ? '#3B1800' : '#FFFFFF');
+          rs.setProperty('--hero-glow', 'rgba(255, 148, 0, 0.24)');
         } else {
           rs.setProperty('--hero-outer-fill', m3.primaryContainer);
           rs.setProperty('--hero-outer-stroke', rgb(hexToRgb(m3.primary), 0.28));
@@ -3942,11 +4804,16 @@
         positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(state.settings.theme));
         positionSeg($('langSeg'), $('langSegPill'), isFa ? 0 : 1);
         positionSeg($('settingsTabs'), $('settingsTabsPill'), ['general', 'vpn', 'scanner'].indexOf(activeSettingsTab));
-        positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray'].indexOf(activeLogFilter));
-        positionSeg($('addModeSeg'), $('addModePill'), ['sub', 'paste', 'file'].indexOf(activeAddTab));
+        positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray', 'firefox'].indexOf(activeLogFilter));
+        positionSeg($('addModeSeg'), $('addModePill'), ['smart', 'sub', 'file'].indexOf(activeAddTab));
+        positionSeg($('fxTabSeg'), $('fxTabPill'), ['servers', 'accounts'].indexOf(activeFxTab));
         positionSeg($('scanMethodSeg'), $('scanMethodPill'), state.settings.scanMethod === 'tcp' ? 1 : 0);
         positionSeg($('scanModeSeg'), $('scanModePill'), state.settings.scanMode === 'cold' ? 1 : 0);
         positionSeg($('homeModeSeg'), $('homeModePill'), 0);
+
+        const engIdx = state.settings.vpnEngine === 'firefox' ? 1 : 0;
+        positionSeg($('homeEngineSeg'), $('homeEnginePill'), engIdx);
+        positionSeg($('settingsEngineSeg'), $('settingsEnginePill'), engIdx);
 
         renderRuntimeInfo();
         if (lastXrayProgress) renderXrayDownloadProgress(lastXrayProgress);
@@ -4029,7 +4896,7 @@
       }
 
       // ======================================================================
-      // 7. HERO WAVY POLYGON ANIMATION (PAUSES WHEN HIDDEN / REDUCED MOTION)
+      // 7. HERO WAVY POLYGON ANIMATION
       // ======================================================================
       let heroOuterPhase = 0;
       let heroInnerPhase = 0;
@@ -4075,7 +4942,99 @@
       }
 
       // ======================================================================
-      // 8. RENDERERS (HOME, CONFIGS, DRAWER, LOGS, SETTINGS)
+      // 8. SMART PASTE DETECTION & IMPORT ENGINE
+      // ======================================================================
+      function detectLocalPasteKind(text) {
+        const raw = (text || '').trim();
+        if (!raw) return null;
+        const lower = raw.toLowerCase();
+
+        if (/^(vless|vmess|trojan|ss|ssr|hy2|hysteria2|tuic):\/\//im.test(raw)) {
+          const matches = raw.match(/(vless|vmess|trojan|ss|ssr|hy2|hysteria2|tuic):\/\//gi) || [];
+          const hasSub = /https?:\/\/\S+/i.test(raw);
+          if (hasSub) return 'Mixed Links + Sub URL';
+          return matches.length > 1 ? `Config Bundle (${matches.length})` : matches[0].replace('://', '').toUpperCase();
+        }
+        if (/^\s*proxies\s*:/m.test(raw) || (/proxy-groups\s*:/i.test(raw) && /type\s*:/i.test(raw))) {
+          return 'Clash YAML';
+        }
+        if ((raw.startsWith('{') && raw.endsWith('}')) || (raw.startsWith('[') && raw.endsWith(']'))) {
+          if (lower.includes('outbounds') || lower.includes('servers') || lower.includes('server_port')) {
+            return 'JSON / SIP008';
+          }
+        }
+        if (/^https?:\/\/\S+/im.test(raw)) {
+          return 'Subscription URL';
+        }
+        if (/^[A-Za-z0-9+/=_-]{24,}$/.test(raw.replace(/\s+/g, ''))) {
+          return 'Base64 Bundle';
+        }
+        return null;
+      }
+
+      function updateSmartDetectPreview() {
+        const raw = $('inpPasteRaw').value;
+        const badge = $('smartDetectBadge');
+        const detected = detectLocalPasteKind(raw);
+        if (detected) {
+          badge.classList.add('matched');
+          badge.textContent = t('detectedKind', { kind: detected });
+        } else {
+          badge.classList.remove('matched');
+          badge.textContent = t('detectWaiting');
+        }
+      }
+
+      async function executeSmartImport(rawText, opts = {}) {
+        const text = (rawText || '').trim();
+        if (!text) {
+          if (!opts.silentEmpty) showToast(t('clipboardEmpty'));
+          return { ok: false };
+        }
+        if (smartPasteBusy) return { ok: false };
+
+        smartPasteBusy = true;
+        const pasteBtn = $('btnSmartPaste');
+        if (pasteBtn) pasteBtn.style.opacity = '0.6';
+
+        try {
+          const res = await window.armin.smartImport(text);
+          if (res && res.ok) {
+            const addedConfigs = Number(res.addedConfigs || 0);
+            const addedSubs = Number(res.addedSubs || 0);
+            const kind = res.kind || 'config';
+            if (addedSubs > 0) {
+              showToast(t('smartImportedSubToast', { s: addedSubs, c: addedConfigs }), 3400);
+            } else {
+              showToast(t('smartImportedToast', { c: addedConfigs, kind }), 3200);
+            }
+            if (isWideMode()) {
+              pulseConfigsPane();
+            }
+            return res;
+          }
+          const errMsg = (res && res.error) || t('smartImportNothing');
+          showToast(errMsg, 3600);
+          return res || { ok: false };
+        } catch (err) {
+          showToast(err && err.message ? err.message : t('invalidConfigLink'), 3600);
+          return { ok: false };
+        } finally {
+          smartPasteBusy = false;
+          if (pasteBtn) pasteBtn.style.opacity = '1';
+        }
+      }
+
+      function isEditableElement(el) {
+        if (!el || el === document.body || el === document.documentElement) return false;
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+        if (el.isContentEditable) return true;
+        return Boolean(el.closest && el.closest('input, textarea, select, [contenteditable="true"]'));
+      }
+
+      // ======================================================================
+      // 9. RENDERERS (HOME, SCANNER HERO, CONFIGS, DRAWER, FIREFOX, LOGS, SETTINGS)
       // ======================================================================
       function pingMeta(ms) {
         if (typeof ms !== 'number' || ms <= 0) return { cls: 'muted', bars: '', text: '--' };
@@ -4087,7 +5046,7 @@
 
       function getCurrentDisplayConfig() {
         const byId = (id) => state.configs.find((c) => c.id === id);
-        if (state.vpnStatus.configId) {
+        if (state.vpnStatus.configId && state.vpnStatus.engine !== 'firefox') {
           const active = byId(state.vpnStatus.configId);
           if (active) return active;
           if (state.vpnStatus.activeConfigSnapshot) return state.vpnStatus.activeConfigSnapshot;
@@ -4100,6 +5059,19 @@
           .filter((c) => c.verified && typeof c.pingMs === 'number')
           .sort((a, b) => a.pingMs - b.pingMs)[0];
         return fastest || state.configs[0] || null;
+      }
+
+      function getSelectedFirefoxServer() {
+        const fx = state.firefox || { servers: [] };
+        const servers = Array.isArray(fx.servers) ? fx.servers : [];
+        if (fx.selectedServerId) {
+          const found = servers.find((s) => s.id === fx.selectedServerId);
+          if (found) return found;
+        }
+        const fastest = servers
+          .filter((s) => s.reachable && typeof s.pingMs === 'number')
+          .sort((a, b) => a.pingMs - b.pingMs)[0];
+        return fastest || servers[0] || null;
       }
 
       function renderXrayDownloadProgress(p) {
@@ -4137,34 +5109,50 @@
           const runtimeLabel = cachedAppInfo.runtime || `Tauri ${cachedAppInfo.tauri || '2'}`;
           $('aboutRuntimeInfo').textContent = `v${cachedAppInfo.version} · ${runtimeLabel}`;
           $('xrayBinaryStatus').textContent = cachedAppInfo.xrayInstalled ? t('xrayInstalled') : t('xrayMissing');
+          if (cachedAppInfo.firefoxCoreStatus) {
+            $('firefoxCoreStatusText').textContent = cachedAppInfo.firefoxCoreStatus;
+            $('fxModalSubtitle').textContent = cachedAppInfo.firefoxCoreStatus;
+          }
         }
       }
 
       function renderHome() {
         const vpn = state.vpnStatus;
+        const isFx = state.settings.vpnEngine === 'firefox';
         const pill = $('homeStatusPill');
         pill.className = 'status-pill ' + (vpn.state !== 'disconnected' ? vpn.state : '');
+
+        positionSeg($('homeEngineSeg'), $('homeEnginePill'), isFx ? 1 : 0);
+
+        const fxChip = $('btnHomeFirefoxSetup');
+        fxChip.style.display = isFx ? 'inline-flex' : 'none';
+        if (isFx) {
+          const accCount = (state.firefox && state.firefox.accounts ? state.firefox.accounts.length : 0);
+          $('homeFxChipLabel').textContent = accCount > 0
+            ? `${t('fxAccounts')}: ${accCount}`
+            : t('fxStatusMissing');
+        }
 
         if (vpn.state === 'connected') {
           $('homeStatusText').textContent = t('connected');
           $('heroTitle').textContent = t('connected');
-          const cfg = getCurrentDisplayConfig();
-          const cName = cfg ? localizedCountryName(cfg.countryCode, cfg.countryName) : '';
-          $('heroSubtitle').textContent = cfg
-            ? `${cName} · ${vpn.pingMs || cfg.pingMs || '--'}ms · ${t('connectedSub')}`
-            : t('connectedSub');
+          const cCode = vpn.countryCode || (vpn.activeConfigSnapshot && vpn.activeConfigSnapshot.countryCode) || 'XX';
+          const cName = localizedCountryName(cCode, vpn.countryName || (vpn.activeConfigSnapshot && vpn.activeConfigSnapshot.countryName));
+          const ipPart = vpn.exitIp ? ` · ${vpn.exitIp}` : '';
+          const subLbl = vpn.engine === 'firefox' ? t('connectedSubFx') : t('connectedSub');
+          $('heroSubtitle').textContent = `${cName} · ${vpn.pingMs || '--'}ms${ipPart} · ${subLbl}`;
         } else if (vpn.state === 'connecting') {
           $('homeStatusText').textContent = t('connecting');
           $('heroTitle').textContent = t('connecting');
-          $('heroSubtitle').textContent = t('connectingSub');
+          $('heroSubtitle').textContent = isFx ? t('connectingSubFx') : t('connectingSub');
         } else if (vpn.state === 'error') {
           $('homeStatusText').textContent = t('connectFailed');
           $('heroTitle').textContent = t('connect');
-          $('heroSubtitle').textContent = t('tapToConnect');
+          $('heroSubtitle').textContent = isFx ? t('tapToConnectFx') : t('tapToConnect');
         } else {
           $('homeStatusText').textContent = t('notConnected');
           $('heroTitle').textContent = t('connect');
-          $('heroSubtitle').textContent = t('tapToConnect');
+          $('heroSubtitle').textContent = isFx ? t('tapToConnectFx') : t('tapToConnect');
         }
 
         const errBanner = $('homeErrorBanner');
@@ -4193,34 +5181,73 @@
           $('homeSysProxyLabel').textContent = t('sysProxyAuto');
         }
 
-        // Server location card
-        const cfg = getCurrentDisplayConfig();
+        // Server location card (adapts cleanly between Xray and Firefox engines)
         const srvCard = $('homeServerCard');
         srvCard.classList.toggle('connected', vpn.state === 'connected');
+        srvCard.classList.toggle('firefox-mode', isFx && vpn.state !== 'connected');
+        $('homeServerEyebrow').textContent = isFx ? t('firefoxRelayLocation') : t('serverLocation');
 
-        if (cfg) {
-          $('homeServerFlag').innerHTML = flagSvg(cfg.countryCode);
-          $('homeServerCountry').textContent = localizedCountryName(cfg.countryCode, cfg.countryName);
-          $('homeServerSub').innerHTML = `
-            <span>${escapeHtml(cfg.protocol.toUpperCase())} · ${escapeHtml((cfg.transport || 'tcp').toUpperCase())}</span>
-            <span class="amber-dot"></span>
-            <span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(cfg.name)}</span>
-          `;
-          const livePing = vpn.state === 'connected' && vpn.configId === cfg.id ? vpn.pingMs : cfg.pingMs;
-          if (typeof livePing === 'number' && livePing > 0) {
-            const pm = pingMeta(livePing);
-            $('homeServerPingWrap').style.display = 'inline-flex';
-            $('homeServerBars').className = `ping-bars ${pm.bars}`;
-            $('homeServerPing').className = `ping-text ${pm.cls}`;
-            $('homeServerPing').textContent = pm.text;
+        if (isFx) {
+          const fxSrv = getSelectedFirefoxServer();
+          const hasAcc = Boolean(state.firefox && state.firefox.hasAccount);
+          const accCount = (state.firefox && state.firefox.accounts) ? state.firefox.accounts.length : 0;
+          if (fxSrv) {
+            $('homeServerFlag').innerHTML = flagSvg(fxSrv.countryCode);
+            $('homeServerCountry').textContent = `${localizedCountryName(fxSrv.countryCode, fxSrv.countryName)} · ${fxSrv.city}`;
+            if (hasAcc) {
+              $('homeServerSub').innerHTML = `
+                <span>TLS RELAY</span>
+                <span class="fx-dot"></span>
+                <span class="mono" style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(t('fxReadySub', { host: fxSrv.host, port: fxSrv.port, accounts: accCount }))}</span>
+              `;
+            } else {
+              $('homeServerSub').innerHTML = `
+                <span class="fx-dot"></span>
+                <span style="color:var(--fx-orange);font-weight:600;overflow:hidden;text-overflow:ellipsis">${escapeHtml(t('fxNoAccountSub'))}</span>
+              `;
+            }
+            const livePing = vpn.state === 'connected' && vpn.engine === 'firefox' ? vpn.pingMs : fxSrv.pingMs;
+            if (typeof livePing === 'number' && livePing > 0) {
+              const pm = pingMeta(livePing);
+              $('homeServerPingWrap').style.display = 'inline-flex';
+              $('homeServerBars').className = `ping-bars ${pm.bars}`;
+              $('homeServerPing').className = `ping-text ${pm.cls}`;
+              $('homeServerPing').textContent = pm.text;
+            } else {
+              $('homeServerPingWrap').style.display = 'none';
+            }
           } else {
+            $('homeServerFlag').innerHTML = flagSvg('XX');
+            $('homeServerCountry').textContent = 'Firefox Relay';
+            $('homeServerSub').textContent = t('fxNoAccountSub');
             $('homeServerPingWrap').style.display = 'none';
           }
         } else {
-          $('homeServerFlag').innerHTML = flagSvg('XX');
-          $('homeServerCountry').textContent = t('noServer');
-          $('homeServerSub').textContent = t('addFirstSub');
-          $('homeServerPingWrap').style.display = 'none';
+          const cfg = getCurrentDisplayConfig();
+          if (cfg) {
+            $('homeServerFlag').innerHTML = flagSvg(cfg.countryCode);
+            $('homeServerCountry').textContent = localizedCountryName(cfg.countryCode, cfg.countryName);
+            $('homeServerSub').innerHTML = `
+              <span>${escapeHtml(cfg.protocol.toUpperCase())} · ${escapeHtml((cfg.transport || 'tcp').toUpperCase())}</span>
+              <span class="amber-dot"></span>
+              <span style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(cfg.name)}</span>
+            `;
+            const livePing = vpn.state === 'connected' && vpn.configId === cfg.id ? vpn.pingMs : cfg.pingMs;
+            if (typeof livePing === 'number' && livePing > 0) {
+              const pm = pingMeta(livePing);
+              $('homeServerPingWrap').style.display = 'inline-flex';
+              $('homeServerBars').className = `ping-bars ${pm.bars}`;
+              $('homeServerPing').className = `ping-text ${pm.cls}`;
+              $('homeServerPing').textContent = pm.text;
+            } else {
+              $('homeServerPingWrap').style.display = 'none';
+            }
+          } else {
+            $('homeServerFlag').innerHTML = flagSvg('XX');
+            $('homeServerCountry').textContent = t('noServer');
+            $('homeServerSub').textContent = t('addFirstSub');
+            $('homeServerPingWrap').style.display = 'none';
+          }
         }
 
         // Scanner summary
@@ -4231,25 +5258,71 @@
         updateHeroColors();
       }
 
-      // Lightweight scan progress updater — never tears down source/country lists mid-scan
+      // Android-style Scanner Hero + Drawer progress updater
       function updateScanProgressUI() {
-        const scanning = Boolean(state.scanState.running);
-        const pct = state.scanState.total > 0
-          ? Math.round((state.scanState.completed / state.scanState.total) * 100)
-          : 0;
-        const label = t('scanningProgress', { v: state.scanState.verified });
-        const stats = `${state.scanState.completed}/${state.scanState.total}`;
+        const sc = state.scanState || {};
+        const scanning = Boolean(sc.running);
+        const total = sc.total || 0;
+        const completed = sc.completed || 0;
+        const verifiedLive = sc.verified || 0;
+        const tcpLive = sc.tcpReachable || 0;
+        const pct = total > 0 ? Math.round((completed / total) * 100) : 0;
+
+        const label = t('scanningProgress', { v: verifiedLive, tcp: tcpLive });
+        const stats = `${completed}/${total}`;
+
+        // Update Scanner Hero telemetry tiles
+        const totalConfigs = state.configs.length;
+        const verifiedConfigs = state.configs.filter((c) => c.verified && typeof c.pingMs === 'number' && c.pingMs > 0);
+        const fastestMs = verifiedConfigs.length ? Math.min(...verifiedConfigs.map((c) => c.pingMs)) : null;
+        const uniqueCountries = new Set(state.configs.map((c) => c.countryCode || 'XX')).size;
+
+        $('statTotalNodes').textContent = String(totalConfigs);
+        $('statVerifiedNodes').textContent = String(scanning ? Math.max(verifiedLive, verifiedConfigs.length) : verifiedConfigs.length);
+        $('statBestPing').textContent = fastestMs ? `${fastestMs}ms` : '--';
+        $('statCountries').textContent = String(uniqueCountries);
+
+        const methodLabel = state.settings.scanMethod === 'tcp' ? t('tcpPing') : t('httpsTunnel');
+        const modeLabel = state.settings.scanMode === 'cold' ? t('cold') : t('warm');
+        $('scannerHeroSub').textContent = t('scannerHeroSub', {
+          method: methodLabel,
+          mode: modeLabel,
+          conc: state.settings.scanConcurrency,
+        });
+
+        const heroCard = $('scannerHeroCard');
+        const stagePill = $('scannerStagePill');
+        const stageText = $('scannerStageText');
+
+        heroCard.classList.toggle('scanning', scanning);
+        heroCard.classList.toggle('done-has-verified', !scanning && verifiedConfigs.length > 0);
+
+        stagePill.classList.remove('live', 'done');
+        if (scanning) {
+          stagePill.classList.add('live');
+          stageText.textContent = sc.stage === 'tcp' ? t('stageTcp') : t('stageXray');
+        } else if (sc.stage === 'done') {
+          stagePill.classList.add('done');
+          stageText.textContent = t('stageDone');
+        } else if (sc.stage === 'stopped') {
+          stageText.textContent = t('stageStopped');
+        } else {
+          stageText.textContent = t('stageReady');
+        }
 
         const scanBtn = $('btnScanAll');
         scanBtn.classList.toggle('danger', scanning);
         $('btnScanAllLabel').textContent = scanning ? t('stopScan') : t('scanAll');
+        $('btnScanAllIcon').innerHTML = scanning
+          ? '<rect x="6" y="6" width="12" height="12" rx="2.5" fill="currentColor" stroke="none" />'
+          : '<polygon points="6 4 20 12 6 20 6 4" fill="currentColor" stroke="none" />';
 
         const progWrap = $('scanProgressWrap');
         progWrap.classList.toggle('visible', scanning);
         if (scanning) {
           $('scanProgressLabel').textContent = label;
-          $('scanProgressStats').textContent = stats;
-          $('scanProgressFill').style.width = `${pct}%`;
+          $('scanProgressStats').textContent = `${stats} (${pct}%)`;
+          $('scanProgressFill').style.width = `${Math.max(3, pct)}%`;
         }
 
         // Sync Nodes drawer Scan/Stop button & progress bar
@@ -4262,7 +5335,7 @@
         if (scanning) {
           $('drawerScanProgressLabel').textContent = label;
           $('drawerScanProgressStats').textContent = stats;
-          $('drawerScanProgressFill').style.width = `${pct}%`;
+          $('drawerScanProgressFill').style.width = `${Math.max(3, pct)}%`;
         }
       }
 
@@ -4271,12 +5344,18 @@
         const groups = new Map();
 
         for (const cfg of state.configs) {
-          const faName = COUNTRY_NAMES_FA[cfg.countryCode] || '';
-          if (q) {
-            const hay = `${cfg.countryName} ${faName} ${cfg.countryCode} ${cfg.name} ${cfg.host} ${cfg.protocol}`.toLowerCase();
-            if (!hay.includes(q)) continue;
+          if (activeConfigFilter === 'verified' && !(cfg.verified && typeof cfg.pingMs === 'number' && cfg.pingMs > 0)) {
+            continue;
           }
           const cc = cfg.countryCode || 'XX';
+          if (activeConfigFilter === 'pinned' && !state.pinnedCountries.includes(cc)) {
+            continue;
+          }
+          const faName = COUNTRY_NAMES_FA[cc] || '';
+          if (q) {
+            const hay = `${cfg.countryName} ${faName} ${cc} ${cfg.name} ${cfg.host} ${cfg.protocol}`.toLowerCase();
+            if (!hay.includes(q)) continue;
+          }
           if (!groups.has(cc)) {
             groups.set(cc, {
               code: cc,
@@ -4318,6 +5397,10 @@
       function renderConfigs() {
         updateScanProgressUI();
 
+        document.querySelectorAll('#cfgFilterChips .filter-chip').forEach((ch) => {
+          ch.classList.toggle('active', ch.dataset.cfilter === activeConfigFilter);
+        });
+
         // Sources list
         const srcHost = $('sourceList');
         srcHost.innerHTML = '';
@@ -4333,7 +5416,7 @@
             metaHtml = escapeHtml(src.lastError);
             metaCls = 'source-meta err';
           } else if (verified.length > 0) {
-            metaHtml = `${nodes.length} ${t('nodesWord')} · ${verified.length} ✓ · ${best}ms`;
+            metaHtml = `<span>${nodes.length} ${escapeHtml(t('nodesWord'))} · ${verified.length}</span>${CHECK_INLINE_SVG}<span>· ${best}ms</span>`;
             metaCls = 'source-meta';
           }
 
@@ -4376,7 +5459,7 @@
         const pinnedGroups = groups.filter((g) => state.pinnedCountries.includes(g.code));
         const showcaseGroups = pinnedGroups.length > 0
           ? pinnedGroups
-          : groups.filter((g) => g.bestPing !== null).slice(0, 4);
+          : groups.filter((g) => g.bestPing !== null).slice(0, 5);
 
         if (showcaseGroups.length > 0) {
           pinnedSection.style.display = 'block';
@@ -4387,11 +5470,11 @@
             pc.className = `pinned-card${idx === 0 && g.bestPing ? ' best' : ''}`;
             pc.innerHTML = `
               <div class="pinned-top">
-                <div class="pinned-code-lg">${escapeHtml(g.code)}</div>
+                <div class="flag-circle pinned-flag-sm">${flagSvg(g.code)}</div>
                 <div class="pinned-code-badge">${escapeHtml(g.code)}</div>
               </div>
               <div class="pinned-country">${escapeHtml(g.name)}</div>
-              <div class="pinned-stats">${g.bestPing ? `${g.bestPing}ms` : '--'} · ${g.configs.length}</div>
+              <div class="pinned-stats">${g.bestPing ? `${g.bestPing}ms` : '--'} · ${g.verifiedCount}/${g.configs.length}</div>
               <div class="pinned-bar-track">
                 <div class="pinned-bar-fill" style="width:${barPct}%"></div>
               </div>
@@ -4413,16 +5496,21 @@
             <div class="empty-state">
               <h3>${escapeHtml(t('noConfigsTitle'))}</h3>
               <p>${escapeHtml(t('noConfigsDesc'))}</p>
-              <button class="accent-pill-btn" id="btnEmptyAdd">+ ${escapeHtml(t('add'))}</button>
+              <div class="empty-actions">
+                <button class="accent-pill-btn tonal" id="btnEmptyPaste">${escapeHtml(t('smartPaste'))}</button>
+                <button class="accent-pill-btn" id="btnEmptyAdd">${escapeHtml(t('add'))}</button>
+              </div>
             </div>
           `;
+          const ep = $('btnEmptyPaste');
+          if (ep) ep.addEventListener('click', () => $('btnSmartPaste').click());
           const eb = $('btnEmptyAdd');
           if (eb) eb.addEventListener('click', () => openModal('modalAdd'));
           return;
         }
 
         if (groups.length === 0) {
-          listHost.innerHTML = `<div class="empty-state"><p>${escapeHtml(t('noMatchesFor', { q: searchQuery }))}</p></div>`;
+          listHost.innerHTML = `<div class="empty-state"><p>${escapeHtml(searchQuery ? t('noMatchesFor', { q: searchQuery }) : t('noConfigsTitle'))}</p></div>`;
           return;
         }
 
@@ -4438,7 +5526,7 @@
                 <span class="country-name">${escapeHtml(g.name)}</span>
                 <span class="country-code-chip">${escapeHtml(g.code)}</span>
               </div>
-              <div class="country-nodes">${g.configs.length} ${t('nodesWord')}${g.avgPing ? ` · ${t('avgWord')} ${g.avgPing}ms` : ''}</div>
+              <div class="country-nodes">${g.configs.length} ${escapeHtml(t('nodesWord'))}${g.verifiedCount ? ` · ${g.verifiedCount} ${escapeHtml(t('verifiedWord'))}` : ''}${g.avgPing ? ` · ${escapeHtml(t('avgWord'))} ${g.avgPing}ms` : ''}</div>
             </div>
             <div class="ping-wrap">
               ${g.bestPing ? `<div class="ping-bars ${pm.bars}"><span></span><span></span><span></span><span></span></div>` : ''}
@@ -4485,7 +5573,7 @@
           $('nodesModalTitle').textContent = localizedCountryName(drawerContext.code, drawerContext.title);
         } else {
           nodes = state.configs.filter((c) => c.sourceId === drawerContext.sourceId);
-          $('nodesModalFlag').innerHTML = '<span>⚡</span>';
+          $('nodesModalFlag').innerHTML = BOLT_SVG;
           $('nodesModalTitle').textContent = drawerContext.title;
         }
 
@@ -4580,7 +5668,6 @@
               await window.armin.deleteConfig(cfg.id);
               return;
             }
-            // Clicking row selects the node without forcing an unintended disconnect
             await window.armin.selectConfig(cfg.id);
             showToast(t('selectedNode', { name: cfg.name }), 1800);
           });
@@ -4610,10 +5697,120 @@
         host.appendChild(frag);
       }
 
+      // ======================================================================
+      // FIREFOX RELAY ENGINE MODAL RENDERER
+      // ======================================================================
+      function setFirefoxModalTab(tab) {
+        activeFxTab = tab === 'accounts' ? 'accounts' : 'servers';
+        positionSeg($('fxTabSeg'), $('fxTabPill'), activeFxTab === 'accounts' ? 1 : 0);
+        $('fxPaneServers').style.display = activeFxTab === 'servers' ? 'block' : 'none';
+        $('fxPaneAccounts').style.display = activeFxTab === 'accounts' ? 'block' : 'none';
+      }
+
+      function openFirefoxModal(tab = 'servers') {
+        setFirefoxModalTab(tab);
+        renderFirefoxModal();
+        openModal('modalFirefox');
+      }
+
+      function renderFirefoxModal() {
+        const fx = state.firefox || {
+          hasAccount: false,
+          accounts: [],
+          activeAccountId: null,
+          selectedServerId: null,
+          servers: [],
+          pinging: false,
+          coreStatus: 'Built-in Rust TLS Relay',
+          lastError: null,
+        };
+
+        $('fxModalSubtitle').textContent = fx.coreStatus || 'Built-in Rust TLS Relay';
+
+        const pingBtn = $('btnFxPingAll');
+        pingBtn.disabled = Boolean(fx.pinging);
+        pingBtn.style.opacity = fx.pinging ? '0.6' : '1';
+        pingBtn.textContent = fx.pinging ? t('pingingServers') : t('pingServers');
+
+        const banner = $('fxModalStatusBanner');
+        banner.className = 'fx-status-banner ' + (fx.hasAccount ? 'ok' : 'warn');
+        if (fx.hasAccount) {
+          $('fxModalStatusTitle').textContent = t('fxStatusReady', { n: fx.accounts.length });
+          $('fxModalStatusDesc').textContent = fx.lastError || (fx.coreStatus || '');
+        } else {
+          $('fxModalStatusTitle').textContent = t('fxStatusMissing');
+          $('fxModalStatusDesc').textContent = fx.lastError || t('fxStatusMissingDesc');
+        }
+
+        // Servers list
+        const srvHost = $('fxServerList');
+        srvHost.innerHTML = '';
+        for (const srv of fx.servers || []) {
+          const isSel = fx.selectedServerId === srv.id;
+          const pm = pingMeta(srv.pingMs);
+          const row = document.createElement('div');
+          row.className = `fx-server-row${isSel ? ' active' : ''}`;
+          row.innerHTML = `
+            <div class="flag-circle" style="width:36px;height:36px">${flagSvg(srv.countryCode)}</div>
+            <div class="node-info">
+              <div class="node-name">${escapeHtml(localizedCountryName(srv.countryCode, srv.countryName))} · ${escapeHtml(srv.city)}</div>
+              <div class="node-meta mono">${escapeHtml(srv.host)}:${srv.port}</div>
+            </div>
+            <div class="ping-wrap">
+              ${srv.pingMs ? `<div class="ping-bars ${pm.bars}"><span></span><span></span><span></span><span></span></div>` : ''}
+              <span class="ping-text ${pm.cls}">${pm.text}</span>
+            </div>
+          `;
+          row.addEventListener('click', async () => {
+            await window.armin.firefoxSelectServer(srv.id);
+            showToast(t('selectedNode', { name: `${srv.city} (${srv.countryCode})` }), 1800);
+          });
+          srvHost.appendChild(row);
+        }
+
+        // Accounts list
+        const accHost = $('fxAccountList');
+        accHost.innerHTML = '';
+        const accounts = fx.accounts || [];
+        if (accounts.length === 0) {
+          accHost.innerHTML = `<div class="empty-state" style="padding:18px"><p style="margin:0">${escapeHtml(t('fxNoAccounts'))}</p></div>`;
+        } else {
+          for (const acc of accounts) {
+            const isActive = fx.activeAccountId === acc.id;
+            const preview = acc.tokenPreview || acc.maskedToken || '••••••••';
+            const row = document.createElement('div');
+            row.className = `fx-account-row${isActive ? ' active' : ''}`;
+            row.innerHTML = `
+              <div class="scanner-icon-box" style="width:32px;height:32px;border-radius:10px;background:var(--fx-orange-bg);color:var(--fx-orange)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+              </div>
+              <div class="node-info">
+                <div class="node-name">${escapeHtml(acc.label || 'Firefox Account')}</div>
+                <div class="node-meta mono">${escapeHtml(preview)}</div>
+              </div>
+              <button class="mini-icon-btn danger" data-fx-del="${escapeHtml(acc.id)}" title="${escapeHtml(t('deleteItem'))}">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
+              </button>
+            `;
+            row.addEventListener('click', async (e) => {
+              const del = e.target.closest('[data-fx-del]');
+              if (del) {
+                e.stopPropagation();
+                await window.armin.firefoxRemoveAccount(acc.id);
+                showToast(t('fxAccountRemoved'), 2000);
+                return;
+              }
+              await window.armin.firefoxSelectAccount(acc.id);
+            });
+            accHost.appendChild(row);
+          }
+        }
+      }
+
       function createLogLineEl(l) {
         const d = new Date(l.ts);
         const ts = d.toTimeString().slice(0, 8);
-        const srcTag = l.source === 'xray' ? 'XRAY' : 'APP';
+        const srcTag = l.source === 'xray' ? 'XRAY' : l.source === 'firefox' ? 'FIREFOX' : 'APP';
         const div = document.createElement('div');
         div.className = `log-line ${l.level || 'info'}`;
         div.innerHTML = `<span class="log-ts">${ts}</span><span class="log-src ${escapeHtml(l.source)}">${srcTag}</span><span class="log-msg">${escapeHtml(l.message)}</span>`;
@@ -4696,8 +5893,14 @@
           $('inpTestUrl').value = s.scanTestUrl;
         }
 
+        const fx = state.firefox || { accounts: [], servers: [] };
+        $('settingsFirefoxSummary').textContent = fx.hasAccount
+          ? t('fxStatusReady', { n: fx.accounts.length })
+          : t('fxStatusMissingDesc');
+
         positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(s.theme));
         positionSeg($('langSeg'), $('langSegPill'), s.language === 'fa' ? 0 : 1);
+        positionSeg($('settingsEngineSeg'), $('settingsEnginePill'), s.vpnEngine === 'firefox' ? 1 : 0);
         positionSeg($('scanMethodSeg'), $('scanMethodPill'), s.scanMethod === 'tcp' ? 1 : 0);
         positionSeg($('scanModeSeg'), $('scanModePill'), s.scanMode === 'cold' ? 1 : 0);
       }
@@ -4711,10 +5914,13 @@
         if ($('modalNodes').classList.contains('open')) {
           renderNodesDrawer();
         }
+        if ($('modalFirefox').classList.contains('open')) {
+          renderFirefoxModal();
+        }
       }
 
       // ======================================================================
-      // 9. NAVIGATION, WIDE OVERLAYS, MODALS & INTERACTIONS
+      // 10. NAVIGATION, WIDE OVERLAYS, MODALS & INTERACTIONS
       // ======================================================================
       function closeAllModals() {
         document.querySelectorAll('.modal-overlay.open').forEach((m) => m.classList.remove('open'));
@@ -4801,11 +6007,32 @@
         $(id).classList.remove('open');
       }
 
+      function setAddModalTab(tab) {
+        activeAddTab = ['smart', 'sub', 'file'].includes(tab) ? tab : 'smart';
+        const idx = ['smart', 'sub', 'file'].indexOf(activeAddTab);
+        positionSeg($('addModeSeg'), $('addModePill'), idx);
+        $('addPaneSmart').style.display = activeAddTab === 'smart' ? 'block' : 'none';
+        $('addPaneSub').style.display = activeAddTab === 'sub' ? 'block' : 'none';
+        $('addPaneFile').style.display = activeAddTab === 'file' ? 'block' : 'none';
+      }
+
       function openRenameModal(src) {
         renameTargetSourceId = src.id;
         $('inpRenameSource').value = src.name;
         openModal('modalRename');
         setTimeout(() => $('inpRenameSource').focus(), 100);
+      }
+
+      async function switchVpnEngine(engine) {
+        const next = engine === 'firefox' ? 'firefox' : 'xray';
+        if (state.settings.vpnEngine === next) return;
+        const res = await window.armin.updateSettings({ vpnEngine: next });
+        if (res && res.ok) {
+          showToast(next === 'firefox' ? t('engineSwitchedFx') : t('engineSwitchedXray'), 2200);
+          await refreshAppAndNetInfo();
+        } else if (res && res.error) {
+          showToast(res.error, 3500);
+        }
       }
 
       async function refreshOneSource(sourceId, btnEl) {
@@ -4849,6 +6076,17 @@
         document.addEventListener('visibilitychange', syncHeroAnimation);
         window.addEventListener('online', refreshAppAndNetInfo);
         window.addEventListener('offline', refreshAppAndNetInfo);
+
+        // Global Ctrl+V smart paste anywhere outside editable inputs
+        window.addEventListener('paste', async (e) => {
+          if (isEditableElement(e.target) || isEditableElement(document.activeElement)) {
+            return;
+          }
+          const clipText = e.clipboardData ? e.clipboardData.getData('text') : '';
+          if (!clipText || !clipText.trim()) return;
+          e.preventDefault();
+          await executeSmartImport(clipText);
+        });
 
         // Frameless titlebar drag & double-click maximize (Tauri 2)
         $('appTitlebar').addEventListener('mousedown', async (e) => {
@@ -4898,6 +6136,23 @@
           }
         });
 
+        // Home & Settings Xray/Firefox Engine Selectors
+        $('homeEngineSeg').addEventListener('click', (e) => {
+          const btn = e.target.closest('.capsule-seg-btn');
+          if (btn && btn.dataset.engine) switchVpnEngine(btn.dataset.engine);
+        });
+        $('settingsEngineSeg').addEventListener('click', (e) => {
+          const btn = e.target.closest('.capsule-seg-btn');
+          if (btn && btn.dataset.engine) switchVpnEngine(btn.dataset.engine);
+        });
+
+        $('btnHomeFirefoxSetup').addEventListener('click', () => {
+          const hasAcc = Boolean(state.firefox && state.firefox.hasAccount);
+          openFirefoxModal(hasAcc ? 'servers' : 'accounts');
+        });
+        $('btnOpenFirefoxManager').addEventListener('click', () => openFirefoxModal('servers'));
+        $('btnOpenFirefoxFromAbout').addEventListener('click', () => openFirefoxModal('servers'));
+
         // Hero power button
         $('heroBtn').addEventListener('click', async () => {
           const rip = $('heroRipple');
@@ -4907,11 +6162,16 @@
 
           if (state.vpnStatus.state === 'connected' || state.vpnStatus.state === 'connecting') {
             await window.armin.disconnect();
-          } else {
-            const res = await window.armin.connect(state.selectedConfigId);
-            if (res && !res.ok && !res.canceled && res.error) {
-              showToast(res.error, 3800);
+            return;
+          }
+
+          const targetId = state.settings.vpnEngine === 'firefox' ? null : state.selectedConfigId;
+          const res = await window.armin.connect(targetId);
+          if (res && !res.ok && !res.canceled) {
+            if (res.needsAccount) {
+              openFirefoxModal('accounts');
             }
+            if (res.error) showToast(res.error, 3800);
           }
         });
 
@@ -4925,6 +6185,11 @@
         $('btnErrorLogs').addEventListener('click', () => switchNav(2));
 
         $('homeServerCard').addEventListener('click', () => {
+          if (state.settings.vpnEngine === 'firefox') {
+            const hasAcc = Boolean(state.firefox && state.firefox.hasAccount);
+            openFirefoxModal(hasAcc ? 'servers' : 'accounts');
+            return;
+          }
           if (isWideMode()) {
             const cfg = getCurrentDisplayConfig();
             if (cfg) {
@@ -4934,6 +6199,7 @@
                 title: localizedCountryName(cfg.countryCode, cfg.countryName),
               });
             } else {
+              setAddModalTab('smart');
               openModal('modalAdd');
             }
           } else {
@@ -4966,6 +6232,23 @@
           );
         });
 
+        // Smart Paste button (auto-reads clipboard & auto-detects link/subscription/clash)
+        $('btnSmartPaste').addEventListener('click', async () => {
+          try {
+            const clip = await navigator.clipboard.readText();
+            if (!clip || !clip.trim()) {
+              showToast(t('clipboardEmpty'));
+              return;
+            }
+            await executeSmartImport(clip);
+          } catch (_) {
+            showToast(t('clipboardReadFailed'), 3400);
+            setAddModalTab('smart');
+            openModal('modalAdd');
+            setTimeout(() => $('inpPasteRaw').focus(), 120);
+          }
+        });
+
         $('btnScanAll').addEventListener('click', async () => {
           if (state.scanState.running) {
             await window.armin.stopScan();
@@ -4975,7 +6258,19 @@
           }
         });
 
-        $('btnAddOpen').addEventListener('click', () => openModal('modalAdd'));
+        $('btnAddOpen').addEventListener('click', () => {
+          setAddModalTab('smart');
+          updateSmartDetectPreview();
+          openModal('modalAdd');
+        });
+
+        // Filter chips (All / Verified / Pinned)
+        $('cfgFilterChips').addEventListener('click', (e) => {
+          const chip = e.target.closest('.filter-chip');
+          if (!chip) return;
+          activeConfigFilter = chip.dataset.cfilter || 'all';
+          renderConfigs();
+        });
 
         // Main Configs search
         $('cfgSearchInput').addEventListener('input', (e) => {
@@ -5005,16 +6300,42 @@
           renderNodesDrawer();
         });
 
-        // Add modal tabs
+        // Add modal tabs & Smart Paste textarea
         $('addModeSeg').addEventListener('click', (e) => {
           const btn = e.target.closest('.capsule-seg-btn');
-          if (!btn) return;
-          activeAddTab = btn.dataset.addtab;
-          const idx = ['sub', 'paste', 'file'].indexOf(activeAddTab);
-          positionSeg($('addModeSeg'), $('addModePill'), idx);
-          $('addPaneSub').style.display = activeAddTab === 'sub' ? 'block' : 'none';
-          $('addPanePaste').style.display = activeAddTab === 'paste' ? 'block' : 'none';
-          $('addPaneFile').style.display = activeAddTab === 'file' ? 'block' : 'none';
+          if (btn) setAddModalTab(btn.dataset.addtab);
+        });
+
+        $('inpPasteRaw').addEventListener('input', updateSmartDetectPreview);
+
+        $('btnFillFromClipboard').addEventListener('click', async () => {
+          try {
+            const clip = await navigator.clipboard.readText();
+            if (!clip || !clip.trim()) {
+              showToast(t('clipboardEmpty'));
+              return;
+            }
+            $('inpPasteRaw').value = clip;
+            updateSmartDetectPreview();
+          } catch (_) {
+            showToast(t('clipboardReadFailed'), 3200);
+          }
+        });
+
+        $('btnSubmitPaste').addEventListener('click', async () => {
+          const raw = $('inpPasteRaw').value.trim();
+          if (!raw) return showToast(t('pasteAtLeastOne'));
+          const btn = $('btnSubmitPaste');
+          btn.disabled = true;
+          btn.style.opacity = '0.6';
+          const res = await executeSmartImport(raw);
+          btn.disabled = false;
+          btn.style.opacity = '1';
+          if (res && res.ok) {
+            $('inpPasteRaw').value = '';
+            updateSmartDetectPreview();
+            closeModal('modalAdd');
+          }
         });
 
         $('btnSubmitSub').addEventListener('click', async () => {
@@ -5038,19 +6359,6 @@
         });
         wireEnterSubmit($('inpSubName'), $('btnSubmitSub'));
         wireEnterSubmit($('inpSubUrl'), $('btnSubmitSub'));
-
-        $('btnSubmitPaste').addEventListener('click', async () => {
-          const raw = $('inpPasteRaw').value.trim();
-          if (!raw) return showToast(t('pasteAtLeastOne'));
-          const res = await window.armin.addManualConfig(raw);
-          if (res.ok) {
-            $('inpPasteRaw').value = '';
-            closeModal('modalAdd');
-            showToast(t('addedConfigs', { n: res.count }));
-          } else {
-            showToast(res.error || t('invalidConfigLink'), 3500);
-          }
-        });
 
         $('btnChooseFile').addEventListener('click', async () => {
           const res = await window.armin.importFile();
@@ -5076,6 +6384,37 @@
           const res = await window.armin.scanAll(filter);
           if (!res.ok && res.error) showToast(res.error, 3500);
         });
+
+        // Firefox Relay modal controls
+        $('fxTabSeg').addEventListener('click', (e) => {
+          const btn = e.target.closest('.capsule-seg-btn');
+          if (btn && btn.dataset.fxtab) setFirefoxModalTab(btn.dataset.fxtab);
+        });
+
+        $('btnFxPingAll').addEventListener('click', async () => {
+          const res = await window.armin.firefoxPingServers();
+          if (res && res.ok) {
+            showToast(t('fxReachableCount', { r: res.reachable, t: res.total }), 2800);
+          } else if (res && res.error) {
+            showToast(res.error, 3200);
+          }
+        });
+
+        $('btnFxAddAccount').addEventListener('click', async () => {
+          const label = $('inpFxLabel').value.trim();
+          const token = $('inpFxToken').value.trim();
+          if (token.length < 6) return showToast(t('fxEnterToken'));
+          const res = await window.armin.firefoxAddAccount(label, token);
+          if (res && res.ok) {
+            $('inpFxLabel').value = '';
+            $('inpFxToken').value = '';
+            showToast(t('fxAccountAdded'), 2400);
+          } else {
+            showToast((res && res.error) || t('fxEnterToken'), 3400);
+          }
+        });
+        wireEnterSubmit($('inpFxLabel'), $('btnFxAddAccount'));
+        wireEnterSubmit($('inpFxToken'), $('btnFxAddAccount'));
 
         // Rename modal
         $('btnConfirmRename').addEventListener('click', async () => {
@@ -5104,7 +6443,7 @@
           const btn = e.target.closest('.capsule-seg-btn');
           if (!btn) return;
           activeLogFilter = btn.dataset.logFilter;
-          positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray'].indexOf(activeLogFilter));
+          positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray', 'firefox'].indexOf(activeLogFilter));
           renderLogs();
         });
 
@@ -5178,7 +6517,7 @@
 
         $('btnOpenDataDir').addEventListener('click', () => window.armin.openDataDir());
         $('btnOpenRepo').addEventListener('click', () => {
-          window.armin.openExternal('https://github.com/Armin13891219A/ArminNG');
+          window.armin.openExternal('https://github.com/ArminDevA/ArminNG');
         });
 
         $('btnInstallXray').addEventListener('click', async () => {
@@ -5317,7 +6656,7 @@
       }
 
       // ======================================================================
-      // 10. IPC PUSH LISTENERS & BOOTSTRAP
+      // 11. IPC PUSH LISTENERS & BOOTSTRAP
       // ======================================================================
       async function bootstrap() {
         buildAccentSwatches();
@@ -5333,6 +6672,7 @@
           state.vpnStatus = vpn;
           renderHome();
           if ($('modalNodes').classList.contains('open')) renderNodesDrawer();
+          if ($('modalFirefox').classList.contains('open')) renderFirefoxModal();
           if (prev !== vpn.state && (vpn.state === 'connected' || vpn.state === 'disconnected')) {
             refreshAppAndNetInfo();
           }

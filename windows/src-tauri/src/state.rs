@@ -15,13 +15,24 @@ pub fn now_ms() -> u64 {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Settings {
+pub struct LogEntry {
+    pub ts: u64,
+    pub source: String,
+    pub level: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
     #[serde(default = "default_theme")]
     pub theme: String,
     #[serde(default = "default_accent")]
     pub accent: String,
     #[serde(default = "default_language")]
     pub language: String,
+    #[serde(default = "default_vpn_engine")]
+    pub vpn_engine: String,
     #[serde(default = "default_true")]
     pub system_proxy: bool,
     #[serde(default = "default_true")]
@@ -43,10 +54,10 @@ pub struct Settings {
     #[serde(default = "default_scan_mode")]
     pub scan_mode: String,
     #[serde(default = "default_scan_concurrency")]
-    pub scan_concurrency: u32,
-    #[serde(default = "default_scan_timeout")]
+    pub scan_concurrency: u16,
+    #[serde(default = "default_scan_timeout_ms")]
     pub scan_timeout_ms: u64,
-    #[serde(default = "default_scan_url")]
+    #[serde(default = "default_scan_test_url")]
     pub scan_test_url: String,
 }
 
@@ -58,6 +69,9 @@ fn default_accent() -> String {
 }
 fn default_language() -> String {
     "en".into()
+}
+fn default_vpn_engine() -> String {
+    "xray".into()
 }
 fn default_true() -> bool {
     true
@@ -77,40 +91,41 @@ fn default_scan_method() -> String {
 fn default_scan_mode() -> String {
     "warm".into()
 }
-fn default_scan_concurrency() -> u32 {
+fn default_scan_concurrency() -> u16 {
     8
 }
-fn default_scan_timeout() -> u64 {
+fn default_scan_timeout_ms() -> u64 {
     5000
 }
-fn default_scan_url() -> String {
+fn default_scan_test_url() -> String {
     "https://www.gstatic.com/generate_204".into()
 }
 
-impl Default for Settings {
+impl Default for AppSettings {
     fn default() -> Self {
         Self {
             theme: default_theme(),
             accent: default_accent(),
             language: default_language(),
+            vpn_engine: default_vpn_engine(),
             system_proxy: true,
             minimize_to_tray: true,
             autostart: false,
             allow_lan: false,
             bypass_lan: true,
-            socks_port: 10808,
-            http_port: 10809,
+            socks_port: default_socks_port(),
+            http_port: default_http_port(),
             dns_server: default_dns_server(),
             scan_method: default_scan_method(),
             scan_mode: default_scan_mode(),
-            scan_concurrency: 8,
-            scan_timeout_ms: 5000,
-            scan_test_url: default_scan_url(),
+            scan_concurrency: default_scan_concurrency(),
+            scan_timeout_ms: default_scan_timeout_ms(),
+            scan_test_url: default_scan_test_url(),
         }
     }
 }
 
-impl Settings {
+impl AppSettings {
     pub fn sanitize(&mut self) {
         if !matches!(self.theme.as_str(), "obsidian" | "paper" | "system") {
             self.theme = default_theme();
@@ -124,8 +139,15 @@ impl Settings {
         if !matches!(self.language.as_str(), "en" | "fa") {
             self.language = default_language();
         }
-        self.socks_port = self.socks_port.clamp(1024, 65530);
-        self.http_port = self.http_port.clamp(1024, 65530);
+        if !matches!(self.vpn_engine.as_str(), "xray" | "firefox") {
+            self.vpn_engine = default_vpn_engine();
+        }
+        if self.socks_port < 1024 || self.socks_port > 65530 {
+            self.socks_port = default_socks_port();
+        }
+        if self.http_port < 1024 || self.http_port > 65530 {
+            self.http_port = default_http_port();
+        }
         if self.http_port == self.socks_port {
             self.http_port = if self.socks_port < 65530 {
                 self.socks_port + 1
@@ -133,39 +155,36 @@ impl Settings {
                 self.socks_port - 1
             };
         }
-        self.scan_concurrency = self.scan_concurrency.clamp(1, 32);
-        self.scan_timeout_ms = self.scan_timeout_ms.clamp(1500, 15000);
+        let dns = self.dns_server.trim().to_string();
+        self.dns_server = if dns.is_empty() {
+            default_dns_server()
+        } else {
+            dns
+        };
         if !matches!(self.scan_method.as_str(), "https" | "tcp") {
             self.scan_method = default_scan_method();
         }
         if !matches!(self.scan_mode.as_str(), "warm" | "cold") {
             self.scan_mode = default_scan_mode();
         }
-        let dns = self.dns_server.trim();
-        if dns.is_empty()
-            || !dns
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '-'))
-        {
-            self.dns_server = default_dns_server();
+        self.scan_concurrency = self.scan_concurrency.clamp(1, 32);
+        self.scan_timeout_ms = self.scan_timeout_ms.clamp(1500, 15000);
+        let url = self.scan_test_url.trim().to_string();
+        if url.starts_with("https://") || url.starts_with("http://") {
+            self.scan_test_url = url;
         } else {
-            self.dns_server = dns.to_string();
-        }
-        let url = self.scan_test_url.trim();
-        if !url.to_ascii_lowercase().starts_with("https://") {
-            self.scan_test_url = default_scan_url();
-        } else {
-            self.scan_test_url = url.to_string();
+            self.scan_test_url = default_scan_test_url();
         }
     }
 }
 
-#[derive(Debug, Clone, Deserialize, Default)]
+#[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsPatch {
     pub theme: Option<String>,
     pub accent: Option<String>,
     pub language: Option<String>,
+    pub vpn_engine: Option<String>,
     pub system_proxy: Option<bool>,
     pub minimize_to_tray: Option<bool>,
     pub autostart: Option<bool>,
@@ -176,7 +195,7 @@ pub struct SettingsPatch {
     pub dns_server: Option<String>,
     pub scan_method: Option<String>,
     pub scan_mode: Option<String>,
-    pub scan_concurrency: Option<u32>,
+    pub scan_concurrency: Option<u16>,
     pub scan_timeout_ms: Option<u64>,
     pub scan_test_url: Option<String>,
 }
@@ -188,10 +207,13 @@ pub struct SourceItem {
     pub name: String,
     #[serde(rename = "type")]
     pub source_type: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     pub badge: Option<String>,
+    #[serde(default)]
     pub url: String,
+    #[serde(default)]
     pub updated_at: u64,
+    #[serde(default)]
     pub last_error: Option<String>,
 }
 
@@ -200,43 +222,60 @@ pub struct SourceItem {
 pub struct ProxyConfig {
     pub id: String,
     pub source_id: String,
-    pub protocol: String,
     pub name: String,
+    pub protocol: String,
     pub host: String,
     pub port: u16,
+    #[serde(default = "default_transport")]
     pub transport: String,
-    pub tls: String,
+    #[serde(default = "default_security")]
+    pub security: String,
+    #[serde(default = "default_country_code")]
     pub country_code: String,
+    #[serde(default = "default_country_name")]
     pub country_name: String,
-    pub raw: String,
-    pub parsed: Value,
+    #[serde(default)]
+    pub exit_ip: Option<String>,
+    #[serde(default)]
     pub ping_ms: Option<u64>,
+    #[serde(default)]
     pub verified: bool,
+    #[serde(default)]
     pub last_tested_at: Option<u64>,
+    #[serde(default)]
+    pub raw: String,
+    #[serde(default)]
+    pub params: Value,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-pub struct PersistedState {
-    #[serde(default)]
-    pub settings: Settings,
-    #[serde(default)]
-    pub sources: Vec<SourceItem>,
-    #[serde(default)]
-    pub configs: Vec<ProxyConfig>,
-    #[serde(default)]
-    pub pinned_countries: Vec<String>,
-    #[serde(default)]
-    pub selected_config_id: Option<String>,
+fn default_transport() -> String {
+    "tcp".into()
+}
+fn default_security() -> String {
+    "none".into()
+}
+fn default_country_code() -> String {
+    "XX".into()
+}
+fn default_country_name() -> String {
+    "Unknown".into()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VpnStatus {
     pub state: String,
+    #[serde(default = "default_vpn_engine")]
+    pub engine: String,
     pub config_id: Option<String>,
     pub active_config_snapshot: Option<ProxyConfig>,
     pub ping_ms: Option<u64>,
+    #[serde(default)]
+    pub exit_ip: Option<String>,
+    #[serde(default)]
+    pub country_code: Option<String>,
+    #[serde(default)]
+    pub country_name: Option<String>,
     pub error: Option<String>,
     pub system_proxy_active: bool,
     pub connected_at: Option<u64>,
@@ -246,9 +285,13 @@ impl Default for VpnStatus {
     fn default() -> Self {
         Self {
             state: "disconnected".into(),
+            engine: "xray".into(),
             config_id: None,
             active_config_snapshot: None,
             ping_ms: None,
+            exit_ip: None,
+            country_code: None,
+            country_name: None,
             error: None,
             system_proxy_active: false,
             connected_at: None,
@@ -256,77 +299,185 @@ impl Default for VpnStatus {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScanState {
     pub running: bool,
+    #[serde(default = "default_scan_stage")]
+    pub stage: String,
     pub completed: usize,
     pub total: usize,
     pub verified: usize,
+    #[serde(default)]
+    pub tcp_reachable: usize,
     pub current_id: Option<String>,
+}
+
+fn default_scan_stage() -> String {
+    "idle".into()
+}
+
+impl Default for ScanState {
+    fn default() -> Self {
+        Self {
+            running: false,
+            stage: "idle".into(),
+            completed: 0,
+            total: 0,
+            verified: 0,
+            tcp_reachable: 0,
+            current_id: None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct LogEntry {
-    pub ts: u64,
-    pub source: String,
-    pub level: String,
+pub struct XrayDownloadProgress {
+    pub stage: String,
+    pub percent: u8,
     pub message: String,
+    pub tag: Option<String>,
+    pub mb_rec: Option<String>,
+    pub mb_tot: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirefoxAccount {
+    pub id: String,
+    pub label: String,
+    pub token: String,
+    pub added_at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirefoxAccountPublic {
+    pub id: String,
+    pub label: String,
+    pub token_hint: String,
+    pub added_at: u64,
+}
+
+impl FirefoxAccountPublic {
+    pub fn from_account(acc: &FirefoxAccount) -> Self {
+        let chars: Vec<char> = acc.token.chars().collect();
+        let hint = if chars.len() <= 8 {
+            "••••••••".to_string()
+        } else {
+            let head: String = chars.iter().take(4).collect();
+            let tail: String = chars.iter().skip(chars.len() - 4).collect();
+            format!("{head}••••{tail}")
+        };
+        Self {
+            id: acc.id.clone(),
+            label: acc.label.clone(),
+            token_hint: hint,
+            added_at: acc.added_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirefoxServer {
+    pub id: String,
+    pub host: String,
+    pub port: u16,
+    pub city: String,
+    pub country_code: String,
+    pub country_name: String,
+    #[serde(default)]
+    pub ping_ms: Option<u64>,
+    #[serde(default)]
+    pub reachable: bool,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirefoxPersistedState {
+    #[serde(default)]
+    pub accounts: Vec<FirefoxAccount>,
+    #[serde(default)]
+    pub active_account_id: Option<String>,
+    #[serde(default)]
+    pub selected_server_id: Option<String>,
+    #[serde(default)]
+    pub servers: Vec<FirefoxServer>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FirefoxPublicState {
+    pub has_account: bool,
+    pub accounts: Vec<FirefoxAccountPublic>,
+    pub active_account_id: Option<String>,
+    pub selected_server_id: Option<String>,
+    pub servers: Vec<FirefoxServer>,
+    pub pinging: bool,
+    pub core_installed: bool,
+    pub core_status: String,
+    pub last_error: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PersistedState {
+    #[serde(default)]
+    pub settings: AppSettings,
+    #[serde(default)]
+    pub sources: Vec<SourceItem>,
+    #[serde(default)]
+    pub configs: Vec<ProxyConfig>,
+    #[serde(default)]
+    pub pinned_countries: Vec<String>,
+    #[serde(default)]
+    pub selected_config_id: Option<String>,
+    #[serde(default)]
+    pub firefox: FirefoxPersistedState,
+    #[serde(default)]
+    pub default_sub_seeded: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PublicState {
-    pub settings: Settings,
+    pub settings: AppSettings,
     pub sources: Vec<SourceItem>,
     pub configs: Vec<ProxyConfig>,
     pub pinned_countries: Vec<String>,
     pub selected_config_id: Option<String>,
     pub vpn_status: VpnStatus,
     pub scan_state: ScanState,
+    pub firefox: FirefoxPublicState,
     pub has_proxy_backup: bool,
     pub system_dark: bool,
     pub is_maximized: bool,
-}
-
-#[derive(Debug, Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct XrayDownloadProgress {
-    pub stage: String,
-    pub percent: u8,
-    pub message: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tag: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mb_rec: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mb_tot: Option<String>,
 }
 
 pub fn load_state(path: &Path) -> Result<PersistedState, String> {
     if !path.exists() {
         return Ok(PersistedState::default());
     }
-    let raw = fs::read_to_string(path).map_err(|e| format!("Failed to read state.json: {e}"))?;
+    let raw = fs::read_to_string(path).map_err(|e| format!("Read state failed: {e}"))?;
     let mut parsed: PersistedState =
-        serde_json::from_str(&raw).map_err(|e| format!("Failed to parse state.json: {e}"))?;
+        serde_json::from_str(&raw).map_err(|e| format!("Parse state failed: {e}"))?;
     parsed.settings.sanitize();
     Ok(parsed)
 }
 
 pub fn save_state(path: &Path, state: &PersistedState) -> Result<(), String> {
     if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("Failed to create app data dir: {e}"))?;
+        fs::create_dir_all(parent).map_err(|e| format!("Create state dir failed: {e}"))?;
     }
+    let json =
+        serde_json::to_string_pretty(state).map_err(|e| format!("Serialize state failed: {e}"))?;
     let tmp = path.with_extension("json.tmp");
-    let json = serde_json::to_string_pretty(state)
-        .map_err(|e| format!("Failed to serialize state: {e}"))?;
-    fs::write(&tmp, json).map_err(|e| format!("Failed to write temporary state: {e}"))?;
-    // On Windows fs::rename fails if destination exists on older filesystems; replace safely
-    if path.exists() {
+    fs::write(&tmp, json).map_err(|e| format!("Write temp state failed: {e}"))?;
+    if let Err(e) = fs::rename(&tmp, path) {
         let _ = fs::remove_file(path);
+        fs::rename(&tmp, path).map_err(|_| format!("Commit state failed: {e}"))?;
     }
-    fs::rename(&tmp, path).map_err(|e| format!("Failed to commit state.json: {e}"))?;
     Ok(())
 }

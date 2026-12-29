@@ -1,19 +1,23 @@
 mod configs;
+mod firefox;
 mod proxy;
 mod scanner;
 mod state;
 mod xray;
 
 use configs::{
-    fetch_subscription, infer_source_name, make_id, parse_subscription_content,
-    validate_subscription_url, MAX_SUB_BYTES,
+    detect_smart_import, fetch_subscription, infer_source_name, make_id,
+    parse_subscription_content, validate_subscription_url, SmartImportKind, DEFAULT_SUB_NAME,
+    DEFAULT_SUB_URL, MAX_SUB_BYTES,
 };
-use scanner::{probe_through_socks5, scan_configs, ScanOptions};
-use serde::{Deserialize, Serialize};
+use firefox::FirefoxManager;
+use scanner::{probe_geo_through_socks5, probe_through_socks5, scan_configs, ScanOptions};
+use serde::Deserialize;
 use serde_json::{json, Value};
 use state::{
-    load_state, now_ms, save_state, LogEntry, PersistedState, ProxyConfig, PublicState, ScanState,
-    SettingsPatch, SourceItem, VpnStatus, XrayDownloadProgress, MAX_LOG_ENTRIES,
+    load_state, now_ms, save_state, FirefoxAccount, FirefoxAccountPublic, FirefoxPublicState,
+    LogEntry, PersistedState, ProxyConfig, PublicState, ScanState, SettingsPatch, SourceItem,
+    VpnStatus, XrayDownloadProgress, MAX_LOG_ENTRIES,
 };
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -32,7 +36,7 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
 use xray::{build_xray_config, XrayConfigOptions, XrayManager};
 
-const GITHUB_OWNER: &str = "Armin13891219A";
+const GITHUB_OWNER: &str = "ArminDevA";
 const GITHUB_REPO: &str = "ArminNG";
 const TRAY_ID: &str = "main-tray";
 
@@ -43,11 +47,14 @@ struct AppRuntime {
     persisted: StdMutex<PersistedState>,
     vpn_status: StdMutex<VpnStatus>,
     scan_state: StdMutex<ScanState>,
+    firefox_pinging: AtomicBool,
+    firefox_last_error: StdMutex<Option<String>>,
     logs: StdMutex<Vec<LogEntry>>,
     scan_cancel: StdMutex<Option<watch::Sender<bool>>>,
     is_quitting: AtomicBool,
     connect_gen: AtomicU64,
     xray: Arc<XrayManager>,
+    firefox: Arc<FirefoxManager>,
 }
 
 impl AppRuntime {
@@ -72,6 +79,32 @@ impl AppRuntime {
         let _ = app.emit("event:log", &entry);
     }
 
+    fn firefox_public_state(&self, persisted: &PersistedState) -> FirefoxPublicState {
+        let accounts: Vec<FirefoxAccountPublic> = persisted
+            .firefox
+            .accounts
+            .iter()
+            .map(FirefoxAccountPublic::from_account)
+            .collect();
+        let last_error = self
+            .firefox_last_error
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+
+        FirefoxPublicState {
+            has_account: !persisted.firefox.accounts.is_empty(),
+            accounts,
+            active_account_id: persisted.firefox.active_account_id.clone(),
+            selected_server_id: persisted.firefox.selected_server_id.clone(),
+            servers: persisted.firefox.servers.clone(),
+            pinging: self.firefox_pinging.load(Ordering::SeqCst),
+            core_installed: true,
+            core_status: self.firefox.core_status_label(),
+            last_error,
+        }
+    }
+
     fn public_state(&self, app: &AppHandle) -> PublicState {
         let persisted = self
             .persisted
@@ -88,6 +121,7 @@ impl AppRuntime {
             .lock()
             .map(|g| g.clone())
             .unwrap_or_default();
+        let firefox = self.firefox_public_state(&persisted);
 
         let (system_dark, is_maximized) = app
             .get_webview_window("main")
@@ -109,6 +143,7 @@ impl AppRuntime {
             selected_config_id: persisted.selected_config_id,
             vpn_status,
             scan_state,
+            firefox,
             has_proxy_backup: self.proxy_backup_path.exists(),
             system_dark,
             is_maximized,
@@ -162,22 +197,25 @@ impl AppRuntime {
 }
 
 // ============================================================================
-// PROGRAMMATIC ARMINNG ICON (RGBA — black rounded square, white ring+dot, 4 yellow ticks)
+// PROGRAMMATIC ROUNDED-CORNER ARMINNG ICON (RGBA — taskbar, window & tray)
+// Anti-aliased superellipse-like rounded square: black canvas, subtle bevel,
+// white reticle ring + center dot, 4 amber ticks.
 // ============================================================================
-fn create_armin_icon_rgba(size: u32) -> Image<'static> {
+pub fn create_armin_icon_rgba(size: u32) -> Image<'static> {
     let s = size as usize;
     let mut buf = vec![0u8; s * s * 4];
     let sf = size as f64;
     let cx = (sf - 1.0) / 2.0;
     let cy = (sf - 1.0) / 2.0;
-    let r_corner = sf * 0.22;
-    let ring_r = sf * 0.215;
-    let ring_half = (sf * 0.036).max(1.5);
-    let dot_r = sf * 0.084;
-    let tick_thick = (sf * 0.042).max(1.6);
+    let pad = (sf * 0.03).max(0.5);
+    let half = sf / 2.0 - pad;
+    let r_corner = sf * 0.24;
+    let ring_r = sf * 0.21;
+    let ring_half = (sf * 0.035).max(1.3);
+    let dot_r = sf * 0.082;
+    let tick_thick = (sf * 0.038).max(1.4);
     let tick_inner = sf * 0.255;
-    let tick_outer = sf * 0.415;
-    let half = sf / 2.0;
+    let tick_outer = sf * 0.405;
 
     for y in 0..s {
         for x in 0..s {
@@ -189,53 +227,63 @@ fn create_armin_icon_rgba(size: u32) -> Image<'static> {
 
             let qx = dx - (half - r_corner);
             let qy = dy - (half - r_corner);
-            let dist_rect =
-                qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r_corner;
+            let dist_rect = qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r_corner;
 
-            if dist_rect > 0.75 {
+            if dist_rect > 0.85 {
                 continue;
             }
 
-            let mut r: u8 = 11;
-            let mut g: u8 = 12;
-            let mut b: u8 = 14;
-            let a: u8 = if dist_rect > -0.75 {
-                ((0.5 - dist_rect).clamp(0.0, 1.0) * 255.0).round() as u8
-            } else {
-                255
-            };
+            let alpha_f = (0.65 - dist_rect).clamp(0.0, 1.0);
+            let a: u8 = (alpha_f * 255.0).round() as u8;
 
+            // Subtle dark radial vignette inside rounded tile
             let dist_center = (xf - cx).hypot(yf - cy);
+            let mut r: f64 = 12.0;
+            let mut g: f64 = 13.0;
+            let mut b: f64 = 18.0;
 
-            if dist_rect > -1.8 {
-                r = 46;
-                g = 48;
-                b = 58;
+            // Crisp hairline border along rounded contour
+            if dist_rect > -1.75 {
+                let border_t = ((dist_rect + 1.75) / 1.75).clamp(0.0, 1.0);
+                r += 34.0 * border_t;
+                g += 36.0 * border_t;
+                b += 46.0 * border_t;
             }
 
-            let in_vert_tick = dx <= tick_thick && dy >= tick_inner && dy <= tick_outer;
-            let in_horiz_tick = dy <= tick_thick && dx >= tick_inner && dx <= tick_outer;
-            if in_vert_tick || in_horiz_tick {
-                r = 245;
-                g = 197;
-                b = 24;
+            // 4 amber compass ticks with soft AA
+            let v_cov = ((tick_thick - dx + 0.5).clamp(0.0, 1.0))
+                * ((dy - tick_inner + 0.5).clamp(0.0, 1.0))
+                * ((tick_outer - dy + 0.5).clamp(0.0, 1.0));
+            let h_cov = ((tick_thick - dy + 0.5).clamp(0.0, 1.0))
+                * ((dx - tick_inner + 0.5).clamp(0.0, 1.0))
+                * ((tick_outer - dx + 0.5).clamp(0.0, 1.0));
+            let tick_cov = v_cov.max(h_cov);
+            if tick_cov > 0.0 {
+                r = r * (1.0 - tick_cov) + 245.0 * tick_cov;
+                g = g * (1.0 - tick_cov) + 197.0 * tick_cov;
+                b = b * (1.0 - tick_cov) + 24.0 * tick_cov;
             }
 
-            if (dist_center - ring_r).abs() <= ring_half {
-                r = 244;
-                g = 241;
-                b = 232;
+            // White reticle ring with soft AA
+            let ring_dist = (dist_center - ring_r).abs();
+            let ring_cov = (ring_half - ring_dist + 0.6).clamp(0.0, 1.0);
+            if ring_cov > 0.0 {
+                r = r * (1.0 - ring_cov) + 244.0 * ring_cov;
+                g = g * (1.0 - ring_cov) + 241.0 * ring_cov;
+                b = b * (1.0 - ring_cov) + 232.0 * ring_cov;
             }
 
-            if dist_center <= dot_r {
-                r = 244;
-                g = 241;
-                b = 232;
+            // White center dot with soft AA
+            let dot_cov = (dot_r - dist_center + 0.6).clamp(0.0, 1.0);
+            if dot_cov > 0.0 {
+                r = r * (1.0 - dot_cov) + 244.0 * dot_cov;
+                g = g * (1.0 - dot_cov) + 241.0 * dot_cov;
+                b = b * (1.0 - dot_cov) + 232.0 * dot_cov;
             }
 
-            buf[idx] = r;
-            buf[idx + 1] = g;
-            buf[idx + 2] = b;
+            buf[idx] = r.round().clamp(0.0, 255.0) as u8;
+            buf[idx + 1] = g.round().clamp(0.0, 255.0) as u8;
+            buf[idx + 2] = b.round().clamp(0.0, 255.0) as u8;
             buf[idx + 3] = a;
         }
     }
@@ -276,16 +324,28 @@ fn build_tray_menu(
                 .find(|c| c.id == cid)
                 .map(|c| c.name.clone())
         })
-        .unwrap_or_else(|| "Active".to_string());
+        .unwrap_or_else(|| {
+            if vpn.engine == "firefox" {
+                "Firefox Relay".to_string()
+            } else {
+                "Active".to_string()
+            }
+        });
+
+    let engine_tag = if vpn.engine == "firefox" {
+        "Firefox"
+    } else {
+        "Xray"
+    };
 
     let status_line = if connected {
         let ping = vpn
             .ping_ms
             .map(|p| p.to_string())
             .unwrap_or_else(|| "--".to_string());
-        format!("Connected: {target_name} ({ping}ms)")
+        format!("Connected [{engine_tag}]: {target_name} ({ping}ms)")
     } else if connecting {
-        "Connecting…".to_string()
+        format!("Connecting [{engine_tag}]...")
     } else {
         "Not connected".to_string()
     };
@@ -326,7 +386,7 @@ fn update_tray_menu(app: &AppHandle, rt: &AppRuntime) {
 
 fn setup_tray(app: &AppHandle, rt: &Arc<AppRuntime>) -> Result<(), tauri::Error> {
     let (menu, status_line) = build_tray_menu(app, rt)?;
-    let icon = create_armin_icon_rgba(32);
+    let icon = create_armin_icon_rgba(64);
 
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
@@ -380,7 +440,7 @@ fn setup_tray(app: &AppHandle, rt: &Arc<AppRuntime>) -> Result<(), tauri::Error>
 }
 
 // ============================================================================
-// CORE VPN CONNECT / DISCONNECT (HONEST IN-TUNNEL VERIFICATION)
+// CORE VPN CONNECT / DISCONNECT (XRAY 26 + FIREFOX ENGINE, HONEST VERIFICATION)
 // ============================================================================
 async fn connect_vpn_impl(
     app: &AppHandle,
@@ -396,15 +456,37 @@ async fn connect_vpn_impl(
         return json!({ "ok": false, "error": "Connection attempt already in progress." });
     }
 
+    let settings = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.clone())
+        .unwrap_or_default();
+
+    if settings.vpn_engine == "firefox" && requested_config_id.is_none() {
+        return connect_firefox_impl(app, rt).await;
+    }
+
+    // If user explicitly picked a config from Configs list while on Firefox engine, switch to Xray cleanly
+    if settings.vpn_engine == "firefox" && requested_config_id.is_some() {
+        if let Ok(mut p) = rt.persisted.lock() {
+            p.settings.vpn_engine = "xray".into();
+        }
+        rt.save_and_emit_state(app);
+    }
+
     let Some(target) = rt.pick_target_config(requested_config_id.as_deref()) else {
         let msg = "No server configs available. Add a subscription or paste a config link first.";
         rt.set_vpn_status(
             app,
             VpnStatus {
                 state: "error".into(),
+                engine: "xray".into(),
                 config_id: None,
                 active_config_snapshot: None,
                 ping_ms: None,
+                exit_ip: None,
+                country_code: None,
+                country_name: None,
                 error: Some(msg.into()),
                 system_proxy_active: false,
                 connected_at: None,
@@ -414,13 +496,12 @@ async fn connect_vpn_impl(
         return json!({ "ok": false, "error": msg });
     };
 
-    // Persist selected config
     if let Ok(mut p) = rt.persisted.lock() {
         p.selected_config_id = Some(target.id.clone());
     }
     rt.save_and_emit_state(app);
 
-    if rt.xray.is_running() {
+    if rt.xray.is_running() || rt.firefox.is_running() {
         disconnect_vpn_impl(app, rt, true).await;
     }
 
@@ -430,9 +511,13 @@ async fn connect_vpn_impl(
         app,
         VpnStatus {
             state: "connecting".into(),
+            engine: "xray".into(),
             config_id: Some(target.id.clone()),
             active_config_snapshot: Some(target.clone()),
             ping_ms: None,
+            exit_ip: target.exit_ip.clone(),
+            country_code: Some(target.country_code.clone()),
+            country_name: Some(target.country_name.clone()),
             error: None,
             system_proxy_active: false,
             connected_at: None,
@@ -443,7 +528,7 @@ async fn connect_vpn_impl(
         "app",
         "info",
         &format!(
-            "Connecting to {} ({} · {}:{})...",
+            "Connecting via Xray to {} ({} · {}:{})...",
             target.name,
             target.protocol.to_ascii_uppercase(),
             target.host,
@@ -457,177 +542,209 @@ async fn connect_vpn_impl(
         .map(|p| p.settings.clone())
         .unwrap_or_default();
 
-    let result: Result<(u64, String), String> = async {
-        // 1. Ensure Xray binary exists (with SHA-256 verification)
-        let app_dl = app.clone();
-        let xray_path = rt
-            .xray
-            .ensure_binary(
-                move |prog| {
-                    let _ = app_dl.emit("event:xrayDownload", &prog);
+    let result: Result<(u64, String, Option<String>, Option<String>, Option<String>), String> =
+        async {
+            let app_dl = app.clone();
+            let xray_path = rt
+                .xray
+                .ensure_binary(
+                    move |prog| {
+                        let _ = app_dl.emit("event:xrayDownload", &prog);
+                    },
+                    false,
+                )
+                .await?;
+
+            let _ = app.emit(
+                "event:xrayDownload",
+                &XrayDownloadProgress {
+                    stage: "ready".into(),
+                    percent: 100,
+                    message: String::new(),
+                    tag: None,
+                    mb_rec: None,
+                    mb_tot: None,
                 },
-                false,
-            )
-            .await?;
+            );
 
-        let _ = app.emit(
-            "event:xrayDownload",
-            &XrayDownloadProgress {
-                stage: "ready".into(),
-                percent: 100,
-                message: String::new(),
-                tag: None,
-                mb_rec: None,
-                mb_tot: None,
-            },
-        );
+            if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+                return Err("__CANCELED__".into());
+            }
 
-        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
-            return Err("__CANCELED__".into());
-        }
+            let cfg_obj = build_xray_config(
+                &target,
+                &XrayConfigOptions {
+                    socks_port: settings.socks_port,
+                    http_port: settings.http_port,
+                    allow_lan: settings.allow_lan,
+                    bypass_lan: settings.bypass_lan,
+                    dns_server: &settings.dns_server,
+                },
+            )?;
 
-        // 2. Build Xray config & launch child process
-        let cfg_obj = build_xray_config(
-            &target,
-            &XrayConfigOptions {
-                socks_port: settings.socks_port,
-                http_port: settings.http_port,
-                allow_lan: settings.allow_lan,
-                bypass_lan: settings.bypass_lan,
-                dns_server: &settings.dns_server,
-            },
-        )?;
+            rt.xray.start(&cfg_obj, settings.socks_port).await?;
 
-        rt.xray.start(&cfg_obj, settings.socks_port).await?;
+            if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+                return Err("__CANCELED__".into());
+            }
 
-        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
-            return Err("__CANCELED__".into());
-        }
+            let probe_url = if settings.scan_test_url.is_empty() {
+                "https://www.gstatic.com/generate_204".to_string()
+            } else {
+                settings.scan_test_url.clone()
+            };
+            rt.add_log(
+                app,
+                "app",
+                "info",
+                &format!(
+                    "Verifying live tunnel via SOCKS5 127.0.0.1:{} -> {}",
+                    settings.socks_port, probe_url
+                ),
+            );
 
-        // 3. Honest in-tunnel HTTPS probe through SOCKS5 before claiming Connected
-        let probe_url = if settings.scan_test_url.is_empty() {
-            "https://www.gstatic.com/generate_204".to_string()
-        } else {
-            settings.scan_test_url.clone()
-        };
-        rt.add_log(
-            app,
-            "app",
-            "info",
-            &format!(
-                "Verifying live tunnel via SOCKS5 127.0.0.1:{} -> {}",
-                settings.socks_port, probe_url
-            ),
-        );
+            let probe_timeout = settings.scan_timeout_ms.max(8000);
+            let probe =
+                probe_through_socks5("127.0.0.1", settings.socks_port, &probe_url, probe_timeout)
+                    .await;
 
-        let probe_timeout = settings.scan_timeout_ms.max(7000);
-        let probe =
-            probe_through_socks5("127.0.0.1", settings.socks_port, &probe_url, probe_timeout)
-                .await;
+            if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+                return Err("__CANCELED__".into());
+            }
 
-        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
-            return Err("__CANCELED__".into());
-        }
+            if !probe.ok {
+                let reason = probe.error.unwrap_or_else(|| "Unknown probe failure".into());
+                return Err(format!("Tunnel verification failed: {reason}"));
+            }
 
-        if !probe.ok {
-            let reason = probe.error.unwrap_or_else(|| "Unknown probe failure".into());
-            return Err(format!("Tunnel verification failed: {reason}"));
-        }
+            if !rt.xray.is_running() {
+                return Err("Xray process exited right after startup.".into());
+            }
 
-        if !rt.xray.is_running() {
-            return Err("Xray process exited right after startup.".into());
-        }
+            // Enrich exit IP and country via real in-tunnel GeoIP lookup (best-effort, never fails a working tunnel)
+            let geo = probe_geo_through_socks5("127.0.0.1", settings.socks_port, 4500).await;
+            let (exit_ip, geo_cc, geo_cn) = match geo {
+                Some((ip, cc, cn, _geo_ms)) => (Some(ip), Some(cc), Some(cn)),
+                None => (None, None, None),
+            };
 
-        let latency_ms = probe.latency_ms.unwrap_or(1);
-        let status_code = probe.status_code.unwrap_or(204);
+            let latency_ms = probe.latency_ms.unwrap_or(1);
+            let status_code = probe.status_code.unwrap_or(204);
 
-        // 4. Enable Windows System Proxy if configured
-        let proxy_active = if settings.system_proxy {
-            match proxy::enable_windows_system_proxy(&rt.proxy_backup_path, settings.http_port) {
-                Ok(true) => {
-                    rt.add_log(
-                        app,
-                        "app",
-                        "info",
-                        &format!(
-                            "Windows system proxy enabled -> 127.0.0.1:{}",
-                            settings.http_port
-                        ),
-                    );
-                    true
+            let proxy_active = if settings.system_proxy {
+                match proxy::enable_windows_system_proxy(&rt.proxy_backup_path, settings.http_port)
+                {
+                    Ok(true) => {
+                        rt.add_log(
+                            app,
+                            "app",
+                            "info",
+                            &format!(
+                                "Windows system proxy enabled -> 127.0.0.1:{}",
+                                settings.http_port
+                            ),
+                        );
+                        true
+                    }
+                    Ok(false) => {
+                        rt.add_log(
+                            app,
+                            "app",
+                            "info",
+                            &format!(
+                                "Non-Windows platform: system proxy skipped (HTTP 127.0.0.1:{} ready)",
+                                settings.http_port
+                            ),
+                        );
+                        false
+                    }
+                    Err(e) => {
+                        rt.add_log(
+                            app,
+                            "app",
+                            "warn",
+                            &format!("Could not enable Windows system proxy: {e}"),
+                        );
+                        false
+                    }
                 }
-                Ok(false) => {
-                    rt.add_log(
-                        app,
-                        "app",
-                        "info",
-                        &format!(
-                            "Non-Windows platform: system proxy skipped (HTTP 127.0.0.1:{} ready)",
-                            settings.http_port
-                        ),
-                    );
-                    false
-                }
-                Err(e) => {
-                    rt.add_log(
-                        app,
-                        "app",
-                        "warn",
-                        &format!("Could not enable Windows system proxy: {e}"),
-                    );
-                    false
+            } else {
+                false
+            };
+
+            let mut updated_snapshot = target.clone();
+            updated_snapshot.ping_ms = Some(latency_ms);
+            updated_snapshot.verified = true;
+            updated_snapshot.last_tested_at = Some(now_ms());
+            if let Some(ref ip) = exit_ip {
+                updated_snapshot.exit_ip = Some(ip.clone());
+            }
+            if let Some(ref cc) = geo_cc {
+                if cc != "XX" {
+                    updated_snapshot.country_code = cc.clone();
+                    if let Some(ref cn) = geo_cn {
+                        updated_snapshot.country_name = cn.clone();
+                    }
                 }
             }
-        } else {
-            false
-        };
 
-        // 5. Update verified ping and emit honest Connected status
-        let mut updated_snapshot = target.clone();
-        updated_snapshot.ping_ms = Some(latency_ms);
-        updated_snapshot.verified = true;
-        updated_snapshot.last_tested_at = Some(now_ms());
-
-        if let Ok(mut p) = rt.persisted.lock() {
-            if let Some(c) = p.configs.iter_mut().find(|c| c.id == target.id) {
-                c.ping_ms = Some(latency_ms);
-                c.verified = true;
-                c.last_tested_at = updated_snapshot.last_tested_at;
+            if let Ok(mut p) = rt.persisted.lock() {
+                if let Some(c) = p.configs.iter_mut().find(|c| c.id == target.id) {
+                    c.ping_ms = Some(latency_ms);
+                    c.verified = true;
+                    c.last_tested_at = updated_snapshot.last_tested_at;
+                    c.exit_ip = updated_snapshot.exit_ip.clone();
+                    c.country_code = updated_snapshot.country_code.clone();
+                    c.country_name = updated_snapshot.country_name.clone();
+                }
             }
+            rt.save_and_emit_state(app);
+
+            rt.set_vpn_status(
+                app,
+                VpnStatus {
+                    state: "connected".into(),
+                    engine: "xray".into(),
+                    config_id: Some(target.id.clone()),
+                    active_config_snapshot: Some(updated_snapshot.clone()),
+                    ping_ms: Some(latency_ms),
+                    exit_ip: updated_snapshot.exit_ip.clone(),
+                    country_code: Some(updated_snapshot.country_code.clone()),
+                    country_name: Some(updated_snapshot.country_name.clone()),
+                    error: None,
+                    system_proxy_active: proxy_active,
+                    connected_at: Some(now_ms()),
+                },
+            );
+            rt.add_log(
+                app,
+                "app",
+                "info",
+                &format!(
+                    "Connected honestly! In-tunnel HTTPS probe succeeded in {latency_ms}ms (HTTP {status_code})."
+                ),
+            );
+
+            Ok((
+                latency_ms,
+                xray_path.to_string_lossy().into_owned(),
+                updated_snapshot.exit_ip,
+                Some(updated_snapshot.country_code),
+                Some(updated_snapshot.country_name),
+            ))
         }
-        rt.save_and_emit_state(app);
-
-        rt.set_vpn_status(
-            app,
-            VpnStatus {
-                state: "connected".into(),
-                config_id: Some(target.id.clone()),
-                active_config_snapshot: Some(updated_snapshot),
-                ping_ms: Some(latency_ms),
-                error: None,
-                system_proxy_active: proxy_active,
-                connected_at: Some(now_ms()),
-            },
-        );
-        rt.add_log(
-            app,
-            "app",
-            "info",
-            &format!(
-                "Connected honestly! In-tunnel HTTPS probe succeeded in {latency_ms}ms (HTTP {status_code})."
-            ),
-        );
-
-        Ok((latency_ms, xray_path.to_string_lossy().into_owned()))
-    }
-    .await;
+        .await;
 
     match result {
-        Ok((ping_ms, xray_path)) => json!({
+        Ok((ping_ms, xray_path, exit_ip, cc, cn)) => json!({
             "ok": true,
+            "engine": "xray",
             "configId": target.id,
             "pingMs": ping_ms,
-            "xrayPath": xray_path
+            "xrayPath": xray_path,
+            "exitIp": exit_ip,
+            "countryCode": cc,
+            "countryName": cn,
         }),
         Err(err) if err == "__CANCELED__" => {
             rt.xray.stop().await;
@@ -649,9 +766,13 @@ async fn connect_vpn_impl(
                 app,
                 VpnStatus {
                     state: "error".into(),
+                    engine: "xray".into(),
                     config_id: Some(target.id.clone()),
                     active_config_snapshot: Some(target),
                     ping_ms: None,
+                    exit_ip: None,
+                    country_code: None,
+                    country_name: None,
                     error: Some(message.clone()),
                     system_proxy_active: false,
                     connected_at: None,
@@ -662,9 +783,275 @@ async fn connect_vpn_impl(
     }
 }
 
+async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
+    let (settings, account_opt, server_opt) = {
+        let Ok(p) = rt.persisted.lock() else {
+            return json!({ "ok": false, "error": "State lock failed." });
+        };
+        let acc = p
+            .firefox
+            .active_account_id
+            .as_deref()
+            .and_then(|id| p.firefox.accounts.iter().find(|a| a.id == id))
+            .or_else(|| p.firefox.accounts.first())
+            .cloned();
+        let srv = p
+            .firefox
+            .selected_server_id
+            .as_deref()
+            .and_then(|id| p.firefox.servers.iter().find(|s| s.id == id))
+            .or_else(|| {
+                p.firefox
+                    .servers
+                    .iter()
+                    .filter(|s| s.reachable && s.ping_ms.is_some())
+                    .min_by_key(|s| s.ping_ms.unwrap_or(u64::MAX))
+            })
+            .or_else(|| p.firefox.servers.first())
+            .cloned();
+        (p.settings.clone(), acc, srv)
+    };
+
+    let Some(account) = account_opt else {
+        let msg = "No Firefox proxy account configured. Open Firefox settings to add your Mozilla/Firefox proxy credentials first.";
+        if let Ok(mut err) = rt.firefox_last_error.lock() {
+            *err = Some(msg.into());
+        }
+        rt.set_vpn_status(
+            app,
+            VpnStatus {
+                state: "error".into(),
+                engine: "firefox".into(),
+                config_id: None,
+                active_config_snapshot: None,
+                ping_ms: None,
+                exit_ip: None,
+                country_code: None,
+                country_name: None,
+                error: Some(msg.into()),
+                system_proxy_active: false,
+                connected_at: None,
+            },
+        );
+        rt.add_log(app, "firefox", "warn", msg);
+        return json!({ "ok": false, "needsAccount": true, "error": msg });
+    };
+
+    let Some(server) = server_opt else {
+        let msg = "No Firefox relay server available.";
+        rt.add_log(app, "firefox", "error", msg);
+        return json!({ "ok": false, "error": msg });
+    };
+
+    if rt.xray.is_running() || rt.firefox.is_running() {
+        disconnect_vpn_impl(app, rt, true).await;
+    }
+
+    let my_gen = rt.connect_gen.fetch_add(1, Ordering::SeqCst) + 1;
+
+    let snap = ProxyConfig {
+        id: format!("fx:{}", server.id),
+        source_id: "firefox".into(),
+        name: format!("Firefox · {} ({})", server.city, server.country_code),
+        protocol: "firefox".into(),
+        host: server.host.clone(),
+        port: server.port,
+        transport: "tls-connect".into(),
+        security: "tls".into(),
+        country_code: server.country_code.clone(),
+        country_name: server.country_name.clone(),
+        exit_ip: None,
+        ping_ms: server.ping_ms,
+        verified: server.reachable,
+        last_tested_at: None,
+        raw: String::new(),
+        params: Value::Null,
+    };
+
+    rt.set_vpn_status(
+        app,
+        VpnStatus {
+            state: "connecting".into(),
+            engine: "firefox".into(),
+            config_id: Some(snap.id.clone()),
+            active_config_snapshot: Some(snap.clone()),
+            ping_ms: None,
+            exit_ip: None,
+            country_code: Some(server.country_code.clone()),
+            country_name: Some(server.country_name.clone()),
+            error: None,
+            system_proxy_active: false,
+            connected_at: None,
+        },
+    );
+    rt.add_log(
+        app,
+        "firefox",
+        "info",
+        &format!(
+            "Connecting Firefox Relay via {}:{} ({}, {})...",
+            server.host, server.port, server.city, server.country_code
+        ),
+    );
+
+    let result: Result<(u64, Option<String>, String, String), String> = async {
+        rt.firefox
+            .start(
+                &server,
+                &account,
+                settings.socks_port,
+                settings.http_port,
+                settings.allow_lan,
+            )
+            .await?;
+
+        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+            return Err("__CANCELED__".into());
+        }
+
+        let probe_url = if settings.scan_test_url.is_empty() {
+            "https://www.gstatic.com/generate_204".to_string()
+        } else {
+            settings.scan_test_url.clone()
+        };
+
+        let probe = probe_through_socks5(
+            "127.0.0.1",
+            settings.socks_port,
+            &probe_url,
+            settings.scan_timeout_ms.max(8000),
+        )
+        .await;
+
+        if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
+            return Err("__CANCELED__".into());
+        }
+
+        if !probe.ok {
+            let reason = probe
+                .error
+                .unwrap_or_else(|| "Firefox relay probe failed".into());
+            return Err(format!(
+                "Firefox relay verification failed (check token/account or server reachability): {reason}"
+            ));
+        }
+
+        let latency_ms = probe.latency_ms.unwrap_or(1);
+        let geo = probe_geo_through_socks5("127.0.0.1", settings.socks_port, 4500).await;
+        let (exit_ip, cc, cn) = match geo {
+            Some((ip, cc, cn, _)) => (Some(ip), cc, cn),
+            None => (None, server.country_code.clone(), server.country_name.clone()),
+        };
+
+        let proxy_active = if settings.system_proxy {
+            match proxy::enable_windows_system_proxy(&rt.proxy_backup_path, settings.http_port) {
+                Ok(ok) => ok,
+                Err(e) => {
+                    rt.add_log(
+                        app,
+                        "firefox",
+                        "warn",
+                        &format!("Could not enable Windows system proxy: {e}"),
+                    );
+                    false
+                }
+            }
+        } else {
+            false
+        };
+
+        let mut connected_snap = snap.clone();
+        connected_snap.ping_ms = Some(latency_ms);
+        connected_snap.verified = true;
+        connected_snap.exit_ip = exit_ip.clone();
+        connected_snap.country_code = cc.clone();
+        connected_snap.country_name = cn.clone();
+
+        if let Ok(mut err) = rt.firefox_last_error.lock() {
+            *err = None;
+        }
+        if let Ok(mut p) = rt.persisted.lock() {
+            if let Some(s) = p.firefox.servers.iter_mut().find(|s| s.id == server.id) {
+                s.ping_ms = Some(latency_ms);
+                s.reachable = true;
+            }
+        }
+        rt.save_and_emit_state(app);
+
+        rt.set_vpn_status(
+            app,
+            VpnStatus {
+                state: "connected".into(),
+                engine: "firefox".into(),
+                config_id: Some(connected_snap.id.clone()),
+                active_config_snapshot: Some(connected_snap),
+                ping_ms: Some(latency_ms),
+                exit_ip: exit_ip.clone(),
+                country_code: Some(cc.clone()),
+                country_name: Some(cn.clone()),
+                error: None,
+                system_proxy_active: proxy_active,
+                connected_at: Some(now_ms()),
+            },
+        );
+        rt.add_log(
+            app,
+            "firefox",
+            "info",
+            &format!("Firefox Relay connected honestly! Probe latency: {latency_ms}ms."),
+        );
+
+        Ok((latency_ms, exit_ip, cc, cn))
+    }
+    .await;
+
+    match result {
+        Ok((ping_ms, exit_ip, cc, cn)) => json!({
+            "ok": true,
+            "engine": "firefox",
+            "pingMs": ping_ms,
+            "exitIp": exit_ip,
+            "countryCode": cc,
+            "countryName": cn,
+        }),
+        Err(err) if err == "__CANCELED__" => {
+            rt.firefox.stop().await;
+            let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            json!({ "ok": false, "canceled": true })
+        }
+        Err(message) => {
+            rt.add_log(app, "firefox", "error", &message);
+            rt.firefox.stop().await;
+            let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+            if let Ok(mut err) = rt.firefox_last_error.lock() {
+                *err = Some(message.clone());
+            }
+            rt.set_vpn_status(
+                app,
+                VpnStatus {
+                    state: "error".into(),
+                    engine: "firefox".into(),
+                    config_id: Some(snap.id),
+                    active_config_snapshot: Some(snap),
+                    ping_ms: None,
+                    exit_ip: None,
+                    country_code: Some(server.country_code),
+                    country_name: Some(server.country_name),
+                    error: Some(message.clone()),
+                    system_proxy_active: false,
+                    connected_at: None,
+                },
+            );
+            rt.emit_state_only(app);
+            json!({ "ok": false, "error": message })
+        }
+    }
+}
+
 async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool) -> Value {
     rt.connect_gen.fetch_add(1, Ordering::SeqCst);
     rt.xray.stop().await;
+    rt.firefox.stop().await;
 
     match proxy::restore_windows_system_proxy(&rt.proxy_backup_path) {
         Ok(true) => {
@@ -686,7 +1073,19 @@ async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool
         }
     }
 
-    rt.set_vpn_status(app, VpnStatus::default());
+    let current_engine = rt
+        .persisted
+        .lock()
+        .map(|p| p.settings.vpn_engine.clone())
+        .unwrap_or_else(|_| "xray".into());
+
+    rt.set_vpn_status(
+        app,
+        VpnStatus {
+            engine: current_engine,
+            ..VpnStatus::default()
+        },
+    );
     if !silent {
         rt.add_log(app, "app", "info", "Disconnected.");
     }
@@ -800,7 +1199,6 @@ async fn check_github_updates_impl(installed_version: &str) -> Value {
         }
     };
 
-    // Match official Windows releases tagged `windows-v*` (preferring highest semver)
     let best = list
         .into_iter()
         .filter(|r| !r.draft.unwrap_or(false) && !r.prerelease.unwrap_or(false))
@@ -848,12 +1246,7 @@ async fn check_github_updates_impl(installed_version: &str) -> Value {
         })
         .and_then(|a| a.browser_download_url);
 
-    let notes: String = rel
-        .body
-        .unwrap_or_default()
-        .chars()
-        .take(600)
-        .collect();
+    let notes: String = rel.body.unwrap_or_default().chars().take(600).collect();
 
     json!({
         "ok": true,
@@ -869,7 +1262,7 @@ async fn check_github_updates_impl(installed_version: &str) -> Value {
 }
 
 // ============================================================================
-// SUBSCRIPTION REFRESH HELPER
+// SUBSCRIPTION REFRESH & ADD HELPERS
 // ============================================================================
 async fn refresh_single_source_impl(
     app: &AppHandle,
@@ -923,11 +1316,22 @@ async fn refresh_single_source_impl(
                         node.ping_ms = prev.ping_ms;
                         node.verified = prev.verified;
                         node.last_tested_at = prev.last_tested_at;
+                        if prev.exit_ip.is_some() {
+                            node.exit_ip = prev.exit_ip.clone();
+                        }
+                        if prev.country_code != "XX" && node.country_code == "XX" {
+                            node.country_code = prev.country_code.clone();
+                            node.country_name = prev.country_name.clone();
+                        }
                     }
                 }
 
+                let first_id = new_nodes.first().map(|c| c.id.clone());
                 p.configs.retain(|c| c.source_id != src.id);
                 p.configs.extend(new_nodes);
+                if p.selected_config_id.is_none() {
+                    p.selected_config_id = first_id;
+                }
                 if let Some(s) = p.sources.iter_mut().find(|s| s.id == source_id) {
                     s.updated_at = now_ms();
                     s.last_error = None;
@@ -958,6 +1362,101 @@ async fn refresh_single_source_impl(
             json!({ "ok": false, "error": msg })
         }
     }
+}
+
+async fn add_subscription_impl(
+    app: &AppHandle,
+    rt: &Arc<AppRuntime>,
+    name: Option<String>,
+    url: String,
+) -> Value {
+    let clean_url = match validate_subscription_url(&url) {
+        Ok(u) => u.to_string(),
+        Err(e) => {
+            rt.add_log(
+                app,
+                "app",
+                "error",
+                &format!("Add subscription failed: {e}"),
+            );
+            return json!({ "ok": false, "error": e });
+        }
+    };
+
+    // If subscription URL already exists, refresh it instead of creating a duplicate
+    let existing_id = rt.persisted.lock().ok().and_then(|p| {
+        p.sources
+            .iter()
+            .find(|s| s.source_type == "sub" && s.url.eq_ignore_ascii_case(&clean_url))
+            .map(|s| s.id.clone())
+    });
+    if let Some(eid) = existing_id {
+        return refresh_single_source_impl(app, rt, &eid).await;
+    }
+
+    let source_name = name
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(60).collect::<String>())
+        .unwrap_or_else(|| infer_source_name(&clean_url));
+
+    rt.add_log(
+        app,
+        "app",
+        "info",
+        &format!("Fetching subscription \"{source_name}\" from {clean_url}..."),
+    );
+
+    let body = match fetch_subscription(&clean_url).await {
+        Ok(b) => b,
+        Err(e) => {
+            rt.add_log(
+                app,
+                "app",
+                "error",
+                &format!("Add subscription failed: {e}"),
+            );
+            return json!({ "ok": false, "error": e });
+        }
+    };
+
+    let source_id = make_id("src");
+    let parsed_nodes = parse_subscription_content(&body, &source_id);
+    if parsed_nodes.is_empty() {
+        return json!({
+            "ok": false,
+            "error": "Subscription downloaded, but no supported vmess/vless/trojan/ss/hysteria2 configs were found."
+        });
+    }
+
+    let count = parsed_nodes.len();
+    let source = SourceItem {
+        id: source_id,
+        name: source_name.clone(),
+        source_type: "sub".into(),
+        badge: None,
+        url: clean_url,
+        updated_at: now_ms(),
+        last_error: None,
+    };
+
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.sources.insert(0, source.clone());
+        let first_id = parsed_nodes.first().map(|c| c.id.clone());
+        p.configs.extend(parsed_nodes);
+        if p.selected_config_id.is_none() {
+            p.selected_config_id = first_id;
+        }
+    }
+    rt.save_and_emit_state(app);
+    rt.add_log(
+        app,
+        "app",
+        "info",
+        &format!("Added subscription \"{source_name}\" with {count} configs."),
+    );
+    json!({ "ok": true, "source": source, "count": count })
 }
 
 // ============================================================================
@@ -1042,6 +1541,7 @@ fn get_network_info(app: AppHandle) -> Value {
         "dns": settings.dns_server,
         "socksPort": settings.socks_port,
         "httpPort": settings.http_port,
+        "vpnEngine": settings.vpn_engine,
     })
 }
 
@@ -1057,6 +1557,7 @@ fn get_app_info(app: AppHandle) -> Value {
         "arch": std::env::consts::ARCH,
         "xrayInstalled": rt.xray.has_binary(),
         "xrayPath": rt.xray.get_binary_path().to_string_lossy(),
+        "firefoxCoreStatus": rt.firefox.core_status_label(),
         "userData": rt.data_dir.to_string_lossy(),
     })
 }
@@ -1065,7 +1566,7 @@ fn get_app_info(app: AppHandle) -> Value {
 async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
     let rt = app.state::<Arc<AppRuntime>>().inner().clone();
 
-    let (prev, next, xray_relevant_changed) = {
+    let (prev, next, xray_relevant_changed, engine_changed) = {
         let Ok(mut guard) = rt.persisted.lock() else {
             return json!({ "ok": false, "error": "State lock failed." });
         };
@@ -1088,6 +1589,11 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
         if let Some(v) = patch.language {
             if matches!(v.as_str(), "en" | "fa") {
                 s.language = v;
+            }
+        }
+        if let Some(v) = patch.vpn_engine {
+            if matches!(v.as_str(), "xray" | "firefox") {
+                s.vpn_engine = v;
             }
         }
         if let Some(v) = patch.system_proxy {
@@ -1136,16 +1642,16 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
 
         s.sanitize();
 
+        let engine_diff = prev.vpn_engine != s.vpn_engine;
         let xray_changed = prev.socks_port != s.socks_port
             || prev.http_port != s.http_port
             || prev.allow_lan != s.allow_lan
             || prev.bypass_lan != s.bypass_lan
             || prev.dns_server != s.dns_server;
 
-        (prev, s.clone(), xray_changed)
+        (prev, s.clone(), xray_changed, engine_diff)
     };
 
-    // Sync Windows autostart if changed
     if prev.autostart != next.autostart {
         let auto = app.autolaunch();
         let res = if next.autostart {
@@ -1169,16 +1675,30 @@ async fn update_settings(app: AppHandle, patch: SettingsPatch) -> Value {
     let is_connected = rt
         .vpn_status
         .lock()
-        .map(|v| v.state == "connected")
+        .map(|v| v.state == "connected" || v.state == "connecting")
         .unwrap_or(false);
     let active_config_id = rt.vpn_status.lock().ok().and_then(|v| v.config_id.clone());
 
     let mut reconnected = false;
     let mut live_error: Option<String> = None;
 
-    if is_connected && xray_relevant_changed {
+    if engine_changed {
+        if is_connected {
+            disconnect_vpn_impl(&app, &rt, false).await;
+        } else if let Ok(mut v) = rt.vpn_status.lock() {
+            v.engine = next.vpn_engine.clone();
+            let snap = v.clone();
+            drop(v);
+            rt.set_vpn_status(&app, snap);
+        }
         rt.save_and_emit_state(&app);
-        let conn_res = connect_vpn_impl(&app, &rt, active_config_id).await;
+    } else if is_connected && xray_relevant_changed {
+        rt.save_and_emit_state(&app);
+        let conn_res = if next.vpn_engine == "firefox" {
+            connect_firefox_impl(&app, &rt).await
+        } else {
+            connect_vpn_impl(&app, &rt, active_config_id).await
+        };
         reconnected = conn_res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false);
         if !reconnected {
             live_error = conn_res
@@ -1344,72 +1864,142 @@ async fn xray_ensure(app: AppHandle, force_redownload: Option<bool>) -> Value {
 #[tauri::command]
 async fn source_add_sub(app: AppHandle, name: Option<String>, url: String) -> Value {
     let rt = app.state::<Arc<AppRuntime>>().inner().clone();
-    let clean_url = match validate_subscription_url(&url) {
-        Ok(u) => u.to_string(),
-        Err(e) => {
-            rt.add_log(&app, "app", "error", &format!("Add subscription failed: {e}"));
-            return json!({ "ok": false, "error": e });
-        }
-    };
+    add_subscription_impl(&app, &rt, name, url).await
+}
 
-    let source_name = name
-        .as_deref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(60).collect::<String>())
-        .unwrap_or_else(|| infer_source_name(&clean_url));
+#[tauri::command]
+async fn source_smart_import(app: AppHandle, raw_text: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let text = raw_text.trim();
+    if text.is_empty() {
+        return json!({ "ok": false, "kind": "unknown", "error": "Clipboard is empty." });
+    }
 
-    rt.add_log(
-        &app,
-        "app",
-        "info",
-        &format!("Fetching subscription \"{source_name}\" from {clean_url}..."),
-    );
-
-    let body = match fetch_subscription(&clean_url).await {
-        Ok(b) => b,
-        Err(e) => {
-            rt.add_log(&app, "app", "error", &format!("Add subscription failed: {e}"));
-            return json!({ "ok": false, "error": e });
-        }
-    };
-
-    let source_id = make_id("src");
-    let parsed_nodes = parse_subscription_content(&body, &source_id);
-    if parsed_nodes.is_empty() {
+    let det = detect_smart_import(text);
+    if let Some(reason) = det.unsupported_reason {
         return json!({
             "ok": false,
-            "error": "Subscription downloaded, but no supported vmess/vless/trojan/ss/hysteria2 configs were found."
+            "kind": det.kind_label,
+            "error": reason,
         });
     }
 
-    let count = parsed_nodes.len();
-    let source = SourceItem {
-        id: source_id,
-        name: source_name.clone(),
-        source_type: "sub".into(),
-        badge: None,
-        url: clean_url,
-        updated_at: now_ms(),
-        last_error: None,
-    };
+    let mut total_configs_added = 0usize;
+    let mut subs_added = 0usize;
+    let mut sub_errors: Vec<String> = Vec::new();
+    let mut first_added_id: Option<String> = None;
 
-    if let Ok(mut p) = rt.persisted.lock() {
-        p.sources.insert(0, source.clone());
-        let first_id = parsed_nodes.first().map(|c| c.id.clone());
-        p.configs.extend(parsed_nodes);
-        if p.selected_config_id.is_none() {
-            p.selected_config_id = first_id;
+    // 1. Direct / Base64 / Clash / JSON / SIP008 configs
+    if !det.config_lines.is_empty() {
+        let (src_name, src_badge) = match det.kind {
+            SmartImportKind::ClashYaml => ("Clash YAML", "YAML"),
+            SmartImportKind::JsonConfig => ("JSON Config", "JSON"),
+            SmartImportKind::Sip008 => ("SIP008", "SS"),
+            SmartImportKind::Base64Bundle => ("Pasted Bundle", "B64"),
+            _ => ("Pasted Configs", "URI"),
+        };
+
+        let source_id = {
+            let Ok(mut p) = rt.persisted.lock() else {
+                return json!({ "ok": false, "error": "State lock failed." });
+            };
+            if let Some(existing) = p
+                .sources
+                .iter()
+                .find(|s| s.source_type == "manual" && s.name == src_name)
+            {
+                existing.id.clone()
+            } else {
+                let new_src = SourceItem {
+                    id: make_id("src"),
+                    name: src_name.into(),
+                    source_type: "manual".into(),
+                    badge: Some(src_badge.into()),
+                    url: String::new(),
+                    updated_at: now_ms(),
+                    last_error: None,
+                };
+                let id = new_src.id.clone();
+                p.sources.insert(0, new_src);
+                id
+            }
+        };
+
+        let joined = det.config_lines.join("\n");
+        let parsed = parse_subscription_content(&joined, &source_id);
+        if !parsed.is_empty() {
+            if let Ok(mut p) = rt.persisted.lock() {
+                let existing_raws: HashSet<String> = p
+                    .configs
+                    .iter()
+                    .filter(|c| c.source_id == source_id)
+                    .map(|c| c.raw.clone())
+                    .collect();
+                let mut fresh: Vec<ProxyConfig> = parsed
+                    .into_iter()
+                    .filter(|c| !existing_raws.contains(&c.raw))
+                    .collect();
+                total_configs_added += fresh.len();
+                if first_added_id.is_none() {
+                    first_added_id = fresh.first().map(|c| c.id.clone());
+                }
+                if let Some(s) = p.sources.iter_mut().find(|s| s.id == source_id) {
+                    s.updated_at = now_ms();
+                    s.last_error = None;
+                }
+                fresh.append(&mut p.configs);
+                p.configs = fresh;
+                if p.selected_config_id.is_none() {
+                    p.selected_config_id = first_added_id.clone();
+                }
+            }
+            rt.save_and_emit_state(&app);
+            rt.add_log(
+                &app,
+                "app",
+                "info",
+                &format!(
+                    "Smart-imported {total_configs_added} config(s) ({}).",
+                    det.kind_label
+                ),
+            );
         }
     }
-    rt.save_and_emit_state(&app);
-    rt.add_log(
-        &app,
-        "app",
-        "info",
-        &format!("Added subscription \"{source_name}\" with {count} configs."),
-    );
-    json!({ "ok": true, "source": source, "count": count })
+
+    // 2. Subscription URLs (fetched cleanly)
+    for sub_url in det.subscription_urls {
+        let res = add_subscription_impl(&app, &rt, None, sub_url).await;
+        if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
+            subs_added += 1;
+            total_configs_added += res
+                .get("count")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as usize;
+        } else if let Some(err) = res.get("error").and_then(|v| v.as_str()) {
+            sub_errors.push(err.to_string());
+        }
+    }
+
+    if total_configs_added == 0 && subs_added == 0 {
+        let err = sub_errors.into_iter().next().unwrap_or_else(|| {
+            "No valid vmess/vless/trojan/ss/hy2 config, Clash YAML, or subscription URL detected."
+                .into()
+        });
+        return json!({
+            "ok": false,
+            "kind": det.kind_label,
+            "error": err,
+        });
+    }
+
+    json!({
+        "ok": true,
+        "kind": det.kind_label,
+        "addedConfigs": total_configs_added,
+        "addedSubs": subs_added,
+        "firstId": first_added_id,
+        "errors": sub_errors,
+    })
 }
 
 #[tauri::command]
@@ -1452,6 +2042,11 @@ async fn source_import_file(app: AppHandle) -> Value {
         Ok(c) => c,
         Err(e) => return json!({ "ok": false, "error": format!("Failed to read file: {e}") }),
     };
+
+    let det = detect_smart_import(&content);
+    if let Some(reason) = det.unsupported_reason {
+        return json!({ "ok": false, "error": reason });
+    }
 
     let source_id = make_id("src");
     let parsed_nodes = parse_subscription_content(&content, &source_id);
@@ -1505,64 +2100,8 @@ async fn source_import_file(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-fn source_add_manual(app: AppHandle, raw_text: String) -> Value {
-    let rt = app.state::<Arc<AppRuntime>>();
-    let text = raw_text.trim();
-    if text.is_empty() {
-        return json!({ "ok": false, "error": "Paste at least one config link." });
-    }
-
-    let manual_source_id = {
-        let Ok(mut p) = rt.persisted.lock() else {
-            return json!({ "ok": false, "error": "State lock failed." });
-        };
-        if let Some(existing) = p.sources.iter().find(|s| s.source_type == "manual") {
-            existing.id.clone()
-        } else {
-            let new_src = SourceItem {
-                id: make_id("src"),
-                name: "Manual".into(),
-                source_type: "manual".into(),
-                badge: Some("URI".into()),
-                url: String::new(),
-                updated_at: now_ms(),
-                last_error: None,
-            };
-            let id = new_src.id.clone();
-            p.sources.insert(0, new_src);
-            id
-        }
-    };
-
-    let parsed_nodes = parse_subscription_content(text, &manual_source_id);
-    if parsed_nodes.is_empty() {
-        return json!({
-            "ok": false,
-            "error": "Could not parse any valid vmess://, vless://, trojan://, ss://, or hy2:// link."
-        });
-    }
-
-    let count = parsed_nodes.len();
-    let first_id = parsed_nodes[0].id.clone();
-    if let Ok(mut p) = rt.persisted.lock() {
-        if let Some(s) = p.sources.iter_mut().find(|s| s.id == manual_source_id) {
-            s.updated_at = now_ms();
-        }
-        let mut combined = parsed_nodes;
-        combined.append(&mut p.configs);
-        p.configs = combined;
-        if p.selected_config_id.is_none() {
-            p.selected_config_id = Some(first_id.clone());
-        }
-    }
-    rt.save_and_emit_state(&app);
-    rt.add_log(
-        &app,
-        "app",
-        "info",
-        &format!("Added {count} manual config(s)."),
-    );
-    json!({ "ok": true, "count": count, "firstId": first_id })
+async fn source_add_manual(app: AppHandle, raw_text: String) -> Value {
+    source_smart_import(app, raw_text).await
 }
 
 #[tauri::command]
@@ -1731,6 +2270,149 @@ fn country_toggle_pin(app: AppHandle, country_code: String) -> Value {
     json!({ "ok": true, "pinnedCountries": pinned })
 }
 
+// ============================================================================
+// FIREFOX ENGINE COMMANDS
+// ============================================================================
+#[tauri::command]
+fn firefox_add_account(app: AppHandle, label: Option<String>, token: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    let clean_token = token.trim();
+    if clean_token.len() < 6 {
+        return json!({
+            "ok": false,
+            "error": "Enter a valid Firefox/Mozilla proxy token or user:pass credential."
+        });
+    }
+
+    let clean_label = label
+        .as_deref()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| s.chars().take(48).collect::<String>())
+        .unwrap_or_else(|| "Firefox Account".to_string());
+
+    let acc = FirefoxAccount {
+        id: make_id("fxacc"),
+        label: clean_label.clone(),
+        token: clean_token.to_string(),
+        added_at: now_ms(),
+    };
+
+    if let Ok(mut p) = rt.persisted.lock() {
+        let id = acc.id.clone();
+        p.firefox.accounts.insert(0, acc);
+        p.firefox.active_account_id = Some(id);
+    }
+    if let Ok(mut err) = rt.firefox_last_error.lock() {
+        *err = None;
+    }
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "firefox",
+        "info",
+        &format!("Added Firefox account \"{clean_label}\"."),
+    );
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn firefox_remove_account(app: AppHandle, account_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let should_disconnect = rt
+        .vpn_status
+        .lock()
+        .map(|v| v.engine == "firefox" && v.state != "disconnected")
+        .unwrap_or(false);
+
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.firefox.accounts.retain(|a| a.id != account_id);
+        if p.firefox.active_account_id.as_deref() == Some(account_id.as_str()) {
+            p.firefox.active_account_id = p.firefox.accounts.first().map(|a| a.id.clone());
+        }
+    }
+
+    if should_disconnect {
+        disconnect_vpn_impl(&app, &rt, false).await;
+    }
+
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn firefox_select_account(app: AppHandle, account_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    if let Ok(mut p) = rt.persisted.lock() {
+        if p.firefox.accounts.iter().any(|a| a.id == account_id) {
+            p.firefox.active_account_id = Some(account_id);
+        }
+    }
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+fn firefox_select_server(app: AppHandle, server_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>();
+    if let Ok(mut p) = rt.persisted.lock() {
+        if p.firefox.servers.iter().any(|s| s.id == server_id) {
+            p.firefox.selected_server_id = Some(server_id);
+        }
+    }
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn firefox_ping_servers(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if rt.firefox_pinging.swap(true, Ordering::SeqCst) {
+        return json!({ "ok": false, "error": "Firefox server ping already in progress." });
+    }
+    rt.emit_state_only(&app);
+
+    let servers = rt
+        .persisted
+        .lock()
+        .map(|p| p.firefox.servers.clone())
+        .unwrap_or_default();
+
+    let results = rt.firefox.ping_all_servers(&servers, 3500).await;
+    let mut reachable_count = 0usize;
+
+    if let Ok(mut p) = rt.persisted.lock() {
+        for (id, ping_ms, ok) in results {
+            if ok {
+                reachable_count += 1;
+            }
+            if let Some(srv) = p.firefox.servers.iter_mut().find(|s| s.id == id) {
+                srv.ping_ms = ping_ms;
+                srv.reachable = ok;
+            }
+        }
+        p.firefox.servers.sort_by(|a, b| match (a.ping_ms, b.ping_ms) {
+            (Some(pa), Some(pb)) => pa.cmp(&pb),
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => a.country_name.cmp(&b.country_name),
+        });
+    }
+
+    rt.firefox_pinging.store(false, Ordering::SeqCst);
+    rt.save_and_emit_state(&app);
+    rt.add_log(
+        &app,
+        "firefox",
+        "info",
+        &format!("Firefox relay ping done: {reachable_count}/{} reachable.", servers.len()),
+    );
+    json!({ "ok": true, "reachable": reachable_count, "total": servers.len() })
+}
+
+// ============================================================================
+// SCANNER COMMANDS
+// ============================================================================
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ScanFilter {
@@ -1808,11 +2490,18 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
         *slot = Some(cancel_tx);
     }
 
+    let initial_stage = if settings.scan_method == "https" {
+        "xray"
+    } else {
+        "tcp"
+    };
     let initial_scan = ScanState {
         running: true,
+        stage: initial_stage.into(),
         completed: 0,
         total,
         verified: 0,
+        tcp_reachable: 0,
         current_id: None,
     };
     if let Ok(mut s) = rt.scan_state.lock() {
@@ -1852,16 +2541,30 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
                     cfg.verified = res.ok;
                     cfg.ping_ms = if res.ok { res.latency_ms } else { None };
                     cfg.last_tested_at = Some(now_ms());
+                    if let Some(ref ip) = res.exit_ip {
+                        cfg.exit_ip = Some(ip.clone());
+                    }
+                    if let Some(ref cc) = res.country_code {
+                        if cc != "XX" {
+                            cfg.country_code = cc.clone();
+                            if let Some(ref cn) = res.country_name {
+                                cfg.country_name = cn.clone();
+                            }
+                        }
+                    }
                 }
             }
             let (prog_snapshot, should_emit_state) = {
                 if let Ok(mut s) = rt_cb.scan_state.lock() {
                     s.completed += 1;
+                    if res.tcp_ok {
+                        s.tcp_reachable += 1;
+                    }
                     if res.ok {
                         s.verified += 1;
                     }
                     s.current_id = Some(res.config_id.clone());
-                    let emit = s.completed % 6 == 0 || s.completed == s.total;
+                    let emit = s.completed % 3 == 0 || s.completed == s.total;
                     (s.clone(), emit)
                 } else {
                     (ScanState::default(), false)
@@ -1876,11 +2579,16 @@ async fn scan_start(app: AppHandle, filter: Option<ScanFilter>) -> Value {
     .await;
 
     let (verified, final_total) = {
-        if let Ok(mut slot) = rt.scan_cancel.lock() {
-            *slot = None;
-        }
+        let was_stopped = rt
+            .scan_cancel
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take().map(|tx| *tx.borrow()))
+            .unwrap_or(false);
+
         if let Ok(mut s) = rt.scan_state.lock() {
             s.running = false;
+            s.stage = if was_stopped { "stopped" } else { "done" }.into();
             s.current_id = None;
             let snap = s.clone();
             drop(s);
@@ -1973,6 +2681,17 @@ async fn scan_single(app: AppHandle, config_id: String) -> Value {
                     c.verified = res.ok;
                     c.ping_ms = if res.ok { res.latency_ms } else { None };
                     c.last_tested_at = Some(now_ms());
+                    if let Some(ref ip) = res.exit_ip {
+                        c.exit_ip = Some(ip.clone());
+                    }
+                    if let Some(ref cc) = res.country_code {
+                        if cc != "XX" {
+                            c.country_code = cc.clone();
+                            if let Some(ref cn) = res.country_name {
+                                c.country_name = cn.clone();
+                            }
+                        }
+                    }
                 }
             }
             if let Ok(mut g) = cap_cb.lock() {
@@ -2077,6 +2796,11 @@ pub fn run() {
 
             let mut startup_logs: Vec<(&'static str, String)> = Vec::new();
 
+            // Apply rounded-corner app icon to main window & Windows taskbar
+            if let Some(win) = app.get_webview_window("main") {
+                let _ = win.set_icon(create_armin_icon_rgba(128));
+            }
+
             // Crash recovery: restore previous Windows system proxy if left behind by an unclean exit
             if proxy_backup_path.exists() {
                 startup_logs.push((
@@ -2107,10 +2831,46 @@ pub fn run() {
                 }
             };
 
+            // Seed default Firefox servers if missing
+            if persisted.firefox.servers.is_empty() {
+                persisted.firefox.servers = firefox::default_servers();
+                if persisted.firefox.selected_server_id.is_none() {
+                    persisted.firefox.selected_server_id =
+                        persisted.firefox.servers.first().map(|s| s.id.clone());
+                }
+            }
+
+            // Seed Android's exact single default subscription on first run
+            let mut default_sub_to_fetch: Option<String> = None;
+            if !persisted.default_sub_seeded && persisted.sources.is_empty() {
+                let sub_id = make_id("src");
+                persisted.sources.push(SourceItem {
+                    id: sub_id.clone(),
+                    name: DEFAULT_SUB_NAME.to_string(),
+                    source_type: "sub".to_string(),
+                    badge: Some("SUB".to_string()),
+                    url: DEFAULT_SUB_URL.to_string(),
+                    updated_at: now_ms(),
+                    last_error: None,
+                });
+                persisted.default_sub_seeded = true;
+                let _ = save_state(&state_path, &persisted);
+                default_sub_to_fetch = Some(sub_id);
+                startup_logs.push((
+                    "info",
+                    format!("Seeded default subscription \"{DEFAULT_SUB_NAME}\" on first run."),
+                ));
+            } else if !persisted.default_sub_seeded {
+                persisted.default_sub_seeded = true;
+                let _ = save_state(&state_path, &persisted);
+            }
+
             // Sync autostart toggle state with actual OS status
             if let Ok(enabled) = app.autolaunch().is_enabled() {
                 persisted.settings.autostart = enabled;
             }
+
+            let initial_engine = persisted.settings.vpn_engine.clone();
 
             let log_handle = app_handle.clone();
             let on_xray_log: xray::LogCallback = Arc::new(move |level, line| {
@@ -2127,7 +2887,10 @@ pub fn run() {
                         let active = rt
                             .vpn_status
                             .lock()
-                            .map(|v| v.state == "connected" || v.state == "connecting")
+                            .map(|v| {
+                                v.engine == "xray"
+                                    && (v.state == "connected" || v.state == "connecting")
+                            })
                             .unwrap_or(false);
                         if active {
                             let code_str = code
@@ -2151,9 +2914,13 @@ pub fn run() {
                                 &h,
                                 VpnStatus {
                                     state: "error".into(),
+                                    engine: "xray".into(),
                                     config_id: prev_cfg_id,
                                     active_config_snapshot: prev_snap,
                                     ping_ms: None,
+                                    exit_ip: None,
+                                    country_code: None,
+                                    country_name: None,
                                     error: Some(format!(
                                         "Xray core exited unexpectedly (code {code_str})"
                                     )),
@@ -2166,19 +2933,33 @@ pub fn run() {
                 });
             });
 
+            let fx_log_handle = app_handle.clone();
+            let on_fx_log: firefox::FirefoxLogCallback = Arc::new(move |level, line| {
+                if let Some(rt) = fx_log_handle.try_state::<Arc<AppRuntime>>() {
+                    rt.add_log(&fx_log_handle, "firefox", level, line);
+                }
+            });
+
             let xray_mgr = Arc::new(XrayManager::new(xray_dir, on_xray_log, on_xray_exit));
+            let fx_mgr = Arc::new(FirefoxManager::new(on_fx_log));
             let runtime = Arc::new(AppRuntime {
                 data_dir,
                 state_path,
                 proxy_backup_path,
                 persisted: StdMutex::new(persisted),
-                vpn_status: StdMutex::new(VpnStatus::default()),
+                vpn_status: StdMutex::new(VpnStatus {
+                    engine: initial_engine,
+                    ..VpnStatus::default()
+                }),
                 scan_state: StdMutex::new(ScanState::default()),
+                firefox_pinging: AtomicBool::new(false),
+                firefox_last_error: StdMutex::new(None),
                 logs: StdMutex::new(Vec::new()),
                 scan_cancel: StdMutex::new(None),
                 is_quitting: AtomicBool::new(false),
                 connect_gen: AtomicU64::new(0),
                 xray: xray_mgr,
+                firefox: fx_mgr,
             });
 
             app.manage(runtime.clone());
@@ -2199,6 +2980,15 @@ pub fn run() {
                     std::env::consts::ARCH
                 ),
             );
+
+            // Auto-fetch seeded default subscription on first run in background
+            if let Some(sub_id) = default_sub_to_fetch {
+                let app_bg = app_handle.clone();
+                let rt_bg = runtime.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = refresh_single_source_impl(&app_bg, &rt_bg, &sub_id).await;
+                });
+            }
 
             Ok(())
         })
@@ -2248,6 +3038,7 @@ pub fn run() {
             proxy_restore,
             xray_ensure,
             source_add_sub,
+            source_smart_import,
             source_import_file,
             source_add_manual,
             source_rename,
@@ -2256,6 +3047,11 @@ pub fn run() {
             source_delete,
             config_delete,
             country_toggle_pin,
+            firefox_add_account,
+            firefox_remove_account,
+            firefox_select_account,
+            firefox_select_server,
+            firefox_ping_servers,
             scan_start,
             scan_single,
             scan_stop,
@@ -2277,6 +3073,7 @@ pub fn run() {
                     }
                 }
                 rt.xray.stop_sync();
+                rt.firefox.stop_sync();
                 let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
             }
         }
