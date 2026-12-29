@@ -3,6 +3,7 @@ mod firefox;
 mod proxy;
 mod scanner;
 mod state;
+mod updater;
 mod xray;
 
 use configs::{
@@ -36,8 +37,6 @@ use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
 use xray::{build_xray_config, XrayConfigOptions, XrayManager};
 
-const GITHUB_OWNER: &str = "ArminDevA";
-const GITHUB_REPO: &str = "ArminNG";
 const TRAY_ID: &str = "main-tray";
 
 struct AppRuntime {
@@ -92,15 +91,30 @@ impl AppRuntime {
             .ok()
             .and_then(|g| g.clone());
 
+        // Legacy builds stored invented "proxy token" accounts and a
+        // fake mozaws relay catalog. Neither can ever connect, so do
+        // not present them as real accounts/servers; real state is
+        // mirrored from the Firefox core daemon (see sync below).
+        let accounts: Vec<FirefoxAccountPublic> = accounts
+            .into_iter()
+            .filter(|a| !a.id.starts_with("fxacc"))
+            .collect();
+        let servers: Vec<_> = persisted
+            .firefox
+            .servers
+            .iter()
+            .filter(|srv| !srv.host.ends_with("mozaws.net"))
+            .cloned()
+            .collect();
         FirefoxPublicState {
-            has_account: !persisted.firefox.accounts.is_empty(),
+            has_account: !accounts.is_empty(),
             accounts,
             active_account_id: persisted.firefox.active_account_id.clone(),
             selected_server_id: persisted.firefox.selected_server_id.clone(),
-            servers: persisted.firefox.servers.clone(),
+            servers,
             pinging: self.firefox_pinging.load(Ordering::SeqCst),
-            core_installed: true,
-            core_status: self.firefox.core_status_label(),
+            core_installed: self.firefox.core_installed(&self.data_dir),
+            core_status: self.firefox.core_status_label(&self.data_dir),
             last_error,
         }
     }
@@ -783,39 +797,85 @@ async fn connect_vpn_impl(
     }
 }
 
-async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
-    let (settings, account_opt, server_opt) = {
-        let Ok(p) = rt.persisted.lock() else {
-            return json!({ "ok": false, "error": "State lock failed." });
-        };
-        let acc = p
-            .firefox
-            .active_account_id
-            .as_deref()
-            .and_then(|id| p.firefox.accounts.iter().find(|a| a.id == id))
-            .or_else(|| p.firefox.accounts.first())
-            .cloned();
-        let srv = p
-            .firefox
-            .selected_server_id
-            .as_deref()
-            .and_then(|id| p.firefox.servers.iter().find(|s| s.id == id))
-            .or_else(|| {
-                p.firefox
-                    .servers
-                    .iter()
-                    .filter(|s| s.reachable && s.ping_ms.is_some())
-                    .min_by_key(|s| s.ping_ms.unwrap_or(u64::MAX))
+/// Mirror the daemon's accounts/locations into persisted state so the
+/// existing public-state shape (and renderer) shows real Firefox data.
+/// Passwords/session tokens are never stored here; the daemon owns the
+/// session. Returns (accounts, locations).
+async fn sync_firefox_from_daemon(
+    rt: &Arc<AppRuntime>,
+) -> Result<(Vec<firefox::FxAccount>, Vec<firefox::FxLocation>), String> {
+    let accounts = rt.firefox.accounts().await?;
+    let locations = rt.firefox.locations().await.unwrap_or_default();
+    let status = rt.firefox.status().await.unwrap_or(Value::Null);
+    let selection = status
+        .get("selection")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
+    if let Ok(mut p) = rt.persisted.lock() {
+        p.firefox.accounts = accounts
+            .iter()
+            .map(|a| FirefoxAccount {
+                id: a.id.clone(),
+                label: if a.email.is_empty() { a.name.clone() } else { a.email.clone() },
+                token: String::new(),
+                added_at: now_ms(),
             })
-            .or_else(|| p.firefox.servers.first())
-            .cloned();
-        (p.settings.clone(), acc, srv)
+            .collect();
+        p.firefox.active_account_id = accounts
+            .iter()
+            .find(|a| a.active)
+            .or_else(|| accounts.iter().find(|a| a.enabled))
+            .or_else(|| accounts.first())
+            .map(|a| a.id.clone());
+        if !locations.is_empty() {
+            let prev_pings: std::collections::HashMap<String, (Option<u64>, bool)> = p
+                .firefox
+                .servers
+                .iter()
+                .map(|srv| (srv.id.clone(), (srv.ping_ms, srv.reachable)))
+                .collect();
+            p.firefox.servers = locations
+                .iter()
+                .map(|l| {
+                    let (ping_ms, reachable) =
+                        prev_pings.get(&l.code).copied().unwrap_or((l.ping_ms, l.ping_ms.is_some()));
+                    state::FirefoxServer {
+                        id: l.code.clone(),
+                        host: "Firefox VPN".to_string(),
+                        port: 443,
+                        city: l.city.clone(),
+                        country_code: l.code.clone(),
+                        country_name: if l.name.is_empty() { l.code.clone() } else { l.name.clone() },
+                        ping_ms: l.ping_ms.or(ping_ms),
+                        reachable,
+                    }
+                })
+                .collect();
+        }
+        if !selection.is_empty()
+            && p.firefox.servers.iter().any(|srv| srv.id.eq_ignore_ascii_case(&selection))
+        {
+            p.firefox.selected_server_id = Some(selection);
+        }
+    }
+    Ok((accounts, locations))
+}
+
+async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
+    let settings = match rt.persisted.lock() {
+        Ok(p) => p.settings.clone(),
+        Err(_) => return json!({ "ok": false, "error": "State lock failed." }),
     };
 
-    let Some(account) = account_opt else {
-        let msg = "No Firefox proxy account configured. Open Firefox settings to add your Mozilla/Firefox proxy credentials first.";
+    if rt.xray.is_running() || rt.firefox.is_running() {
+        disconnect_vpn_impl(app, rt, true).await;
+    }
+    let my_gen = rt.connect_gen.fetch_add(1, Ordering::SeqCst) + 1;
+
+    let fail = |rt: &Arc<AppRuntime>, app: &AppHandle, message: String, needs_account: bool| {
         if let Ok(mut err) = rt.firefox_last_error.lock() {
-            *err = Some(msg.into());
+            *err = Some(message.clone());
         }
         rt.set_vpn_status(
             app,
@@ -828,46 +888,68 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
                 exit_ip: None,
                 country_code: None,
                 country_name: None,
-                error: Some(msg.into()),
+                error: Some(message.clone()),
                 system_proxy_active: false,
                 connected_at: None,
             },
         );
-        rt.add_log(app, "firefox", "warn", msg);
-        return json!({ "ok": false, "needsAccount": true, "error": msg });
+        rt.add_log(app, "firefox", "error", &message);
+        rt.emit_state_only(app);
+        json!({ "ok": false, "needsAccount": needs_account, "error": message })
     };
 
-    let Some(server) = server_opt else {
-        let msg = "No Firefox relay server available.";
-        rt.add_log(app, "firefox", "error", msg);
-        return json!({ "ok": false, "error": msg });
-    };
-
-    if rt.xray.is_running() || rt.firefox.is_running() {
-        disconnect_vpn_impl(app, rt, true).await;
+    // 1) Core daemon up (adopt or spawn), exactly like Android.
+    if let Err(e) = rt.firefox.ensure_running(&rt.data_dir).await {
+        return fail(rt, app, e, false);
     }
+    // 2) Real account required — from the daemon, not a pasted token.
+    let (accounts, _locations) = match sync_firefox_from_daemon(rt).await {
+        Ok(v) => v,
+        Err(e) => return fail(rt, app, e, false),
+    };
+    if accounts.is_empty() {
+        return fail(
+            rt,
+            app,
+            "No Firefox account signed in. Open Firefox settings and sign in with your Firefox account first.".into(),
+            true,
+        );
+    }
+    rt.save_and_emit_state(app);
 
-    let my_gen = rt.connect_gen.fetch_add(1, Ordering::SeqCst) + 1;
+    let server = rt.persisted.lock().ok().and_then(|p| {
+        p.firefox
+            .selected_server_id
+            .as_deref()
+            .and_then(|id| p.firefox.servers.iter().find(|srv| srv.id == id))
+            .or_else(|| p.firefox.servers.first())
+            .cloned()
+    });
 
     let snap = ProxyConfig {
-        id: format!("fx:{}", server.id),
+        id: format!(
+            "fx:{}",
+            server.as_ref().map(|srv| srv.id.clone()).unwrap_or_else(|| "fastest".into())
+        ),
         source_id: "firefox".into(),
-        name: format!("Firefox · {} ({})", server.city, server.country_code),
+        name: match &server {
+            Some(srv) => format!("Firefox · {} ({})", srv.city, srv.country_code),
+            None => "Firefox VPN".into(),
+        },
         protocol: "firefox".into(),
-        host: server.host.clone(),
-        port: server.port,
-        transport: "tls-connect".into(),
+        host: "Firefox VPN".into(),
+        port: 443,
+        transport: "masque".into(),
         security: "tls".into(),
-        country_code: server.country_code.clone(),
-        country_name: server.country_name.clone(),
+        country_code: server.as_ref().map(|srv| srv.country_code.clone()).unwrap_or_default(),
+        country_name: server.as_ref().map(|srv| srv.country_name.clone()).unwrap_or_default(),
         exit_ip: None,
-        ping_ms: server.ping_ms,
-        verified: server.reachable,
+        ping_ms: server.as_ref().and_then(|srv| srv.ping_ms),
+        verified: false,
         last_tested_at: None,
         raw: String::new(),
         params: Value::Null,
     };
-
     rt.set_vpn_status(
         app,
         VpnStatus {
@@ -877,44 +959,40 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             active_config_snapshot: Some(snap.clone()),
             ping_ms: None,
             exit_ip: None,
-            country_code: Some(server.country_code.clone()),
-            country_name: Some(server.country_name.clone()),
+            country_code: Some(snap.country_code.clone()),
+            country_name: Some(snap.country_name.clone()),
             error: None,
             system_proxy_active: false,
             connected_at: None,
         },
     );
-    rt.add_log(
-        app,
-        "firefox",
-        "info",
-        &format!(
-            "Connecting Firefox Relay via {}:{} ({}, {})...",
-            server.host, server.port, server.city, server.country_code
-        ),
-    );
+    rt.add_log(app, "firefox", "info", &format!("Connecting Firefox VPN ({})...", snap.name));
 
     let result: Result<(u64, Option<String>, String, String), String> = async {
-        rt.firefox
-            .start(
-                &server,
-                &account,
-                settings.socks_port,
-                settings.http_port,
-                settings.allow_lan,
-            )
-            .await?;
-
+        if let Some(srv) = &server {
+            rt.firefox.set_location(&srv.id).await?;
+        }
+        rt.firefox.set_power(true).await?;
+        let (proxy_host, proxy_port) = rt
+            .firefox
+            .wait_for_proxy(Duration::from_secs(22))
+            .await
+            .ok_or_else(|| {
+                "Firefox core did not reach running state (check account/quota in Firefox settings)"
+                    .to_string()
+            })?;
         if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
             return Err("__CANCELED__".into());
         }
+        rt.firefox
+            .start_bridge(&proxy_host, proxy_port, settings.socks_port, settings.http_port, settings.allow_lan)
+            .await?;
 
         let probe_url = if settings.scan_test_url.is_empty() {
             "https://www.gstatic.com/generate_204".to_string()
         } else {
             settings.scan_test_url.clone()
         };
-
         let probe = probe_through_socks5(
             "127.0.0.1",
             settings.socks_port,
@@ -922,62 +1000,39 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             settings.scan_timeout_ms.max(8000),
         )
         .await;
-
         if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
             return Err("__CANCELED__".into());
         }
-
         if !probe.ok {
-            let reason = probe
-                .error
-                .unwrap_or_else(|| "Firefox relay probe failed".into());
-            return Err(format!(
-                "Firefox relay verification failed (check token/account or server reachability): {reason}"
-            ));
+            let reason = probe.error.unwrap_or_else(|| "Firefox probe failed".into());
+            return Err(format!("Firefox connection verification failed: {reason}"));
         }
-
         let latency_ms = probe.latency_ms.unwrap_or(1);
         let geo = probe_geo_through_socks5("127.0.0.1", settings.socks_port, 4500).await;
         let (exit_ip, cc, cn) = match geo {
             Some((ip, cc, cn, _)) => (Some(ip), cc, cn),
-            None => (None, server.country_code.clone(), server.country_name.clone()),
+            None => (None, snap.country_code.clone(), snap.country_name.clone()),
         };
-
         let proxy_active = if settings.system_proxy {
             match proxy::enable_windows_system_proxy(&rt.proxy_backup_path, settings.http_port) {
                 Ok(ok) => ok,
                 Err(e) => {
-                    rt.add_log(
-                        app,
-                        "firefox",
-                        "warn",
-                        &format!("Could not enable Windows system proxy: {e}"),
-                    );
+                    rt.add_log(app, "firefox", "warn", &format!("Could not enable Windows system proxy: {e}"));
                     false
                 }
             }
         } else {
             false
         };
-
         let mut connected_snap = snap.clone();
         connected_snap.ping_ms = Some(latency_ms);
         connected_snap.verified = true;
         connected_snap.exit_ip = exit_ip.clone();
         connected_snap.country_code = cc.clone();
         connected_snap.country_name = cn.clone();
-
         if let Ok(mut err) = rt.firefox_last_error.lock() {
             *err = None;
         }
-        if let Ok(mut p) = rt.persisted.lock() {
-            if let Some(s) = p.firefox.servers.iter_mut().find(|s| s.id == server.id) {
-                s.ping_ms = Some(latency_ms);
-                s.reachable = true;
-            }
-        }
-        rt.save_and_emit_state(app);
-
         rt.set_vpn_status(
             app,
             VpnStatus {
@@ -998,9 +1053,8 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             app,
             "firefox",
             "info",
-            &format!("Firefox Relay connected honestly! Probe latency: {latency_ms}ms."),
+            &format!("Firefox VPN connected. Probe latency: {latency_ms}ms."),
         );
-
         Ok((latency_ms, exit_ip, cc, cn))
     }
     .await;
@@ -1020,30 +1074,9 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             json!({ "ok": false, "canceled": true })
         }
         Err(message) => {
-            rt.add_log(app, "firefox", "error", &message);
             rt.firefox.stop().await;
             let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
-            if let Ok(mut err) = rt.firefox_last_error.lock() {
-                *err = Some(message.clone());
-            }
-            rt.set_vpn_status(
-                app,
-                VpnStatus {
-                    state: "error".into(),
-                    engine: "firefox".into(),
-                    config_id: Some(snap.id.clone()),
-                    active_config_snapshot: Some(snap),
-                    ping_ms: None,
-                    exit_ip: None,
-                    country_code: Some(server.country_code),
-                    country_name: Some(server.country_name),
-                    error: Some(message.clone()),
-                    system_proxy_active: false,
-                    connected_at: None,
-                },
-            );
-            rt.emit_state_only(app);
-            json!({ "ok": false, "error": message })
+            fail(rt, app, message, false)
         }
     }
 }
@@ -1094,7 +1127,7 @@ async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool
 }
 
 // ============================================================================
-// NETWORK INFO & GITHUB RELEASES UPDATE CHECKER (windows-v* RELEASES)
+// NETWORK INFO & UPDATE CHECKER (GitHub-primary + Drive fallback, signed manifest)
 // ============================================================================
 fn detect_local_ipv4() -> String {
     UdpSocket::bind("0.0.0.0:0")
@@ -1106,159 +1139,10 @@ fn detect_local_ipv4() -> String {
         .unwrap_or_else(|_| "127.0.0.1".to_string())
 }
 
-fn parse_semver(tag: &str) -> (u64, u64, u64) {
-    let cleaned = tag
-        .trim()
-        .strip_prefix("windows-v")
-        .or_else(|| tag.trim().strip_prefix("WINDOWS-V"))
-        .or_else(|| tag.trim().strip_prefix('v'))
-        .or_else(|| tag.trim().strip_prefix('V'))
-        .unwrap_or(tag.trim());
-    let base = cleaned.split('-').next().unwrap_or(cleaned);
-    let mut parts = base.split('.').map(|p| p.parse::<u64>().unwrap_or(0));
-    (
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-        parts.next().unwrap_or(0),
-    )
-}
-
-#[derive(Deserialize)]
-struct GhReleaseListItem {
-    tag_name: Option<String>,
-    draft: Option<bool>,
-    prerelease: Option<bool>,
-    html_url: Option<String>,
-    published_at: Option<String>,
-    body: Option<String>,
-    assets: Option<Vec<GhReleaseAsset>>,
-}
-
-#[derive(Deserialize)]
-struct GhReleaseAsset {
-    name: Option<String>,
-    browser_download_url: Option<String>,
-}
-
 async fn check_github_updates_impl(installed_version: &str) -> Value {
-    let releases_url = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases");
-    let api_url =
-        format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=30");
-
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .user_agent(format!("ArminNg-Windows/{installed_version}"))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "installedVersion": installed_version,
-                "error": format!("HTTP client error: {e}"),
-                "releasesUrl": releases_url,
-            });
-        }
-    };
-
-    let resp = match client
-        .get(&api_url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "installedVersion": installed_version,
-                "error": if e.is_timeout() { "Update check timed out".into() } else { e.to_string() },
-                "releasesUrl": releases_url,
-            });
-        }
-    };
-
-    if !resp.status().is_success() {
-        return json!({
-            "ok": false,
-            "installedVersion": installed_version,
-            "error": format!("GitHub API returned HTTP {}", resp.status().as_u16()),
-            "releasesUrl": releases_url,
-        });
-    }
-
-    let list: Vec<GhReleaseListItem> = match resp.json().await {
-        Ok(v) => v,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "installedVersion": installed_version,
-                "error": format!("Failed to parse release metadata: {e}"),
-                "releasesUrl": releases_url,
-            });
-        }
-    };
-
-    let best = list
-        .into_iter()
-        .filter(|r| !r.draft.unwrap_or(false) && !r.prerelease.unwrap_or(false))
-        .filter(|r| {
-            r.tag_name
-                .as_deref()
-                .map(|t| t.to_ascii_lowercase().starts_with("windows-v"))
-                .unwrap_or(false)
-        })
-        .max_by_key(|r| parse_semver(r.tag_name.as_deref().unwrap_or("0.0.0")));
-
-    let Some(rel) = best else {
-        return json!({
-            "ok": true,
-            "installedVersion": installed_version,
-            "latestVersion": installed_version,
-            "latestTag": format!("windows-v{installed_version}"),
-            "hasUpdate": false,
-            "releaseUrl": releases_url,
-            "downloadUrl": releases_url,
-            "publishedAt": Value::Null,
-            "notes": "",
-        });
-    };
-
-    let latest_tag = rel.tag_name.unwrap_or_default();
-    let latest_ver = latest_tag
-        .strip_prefix("windows-v")
-        .or_else(|| latest_tag.strip_prefix("WINDOWS-V"))
-        .or_else(|| latest_tag.strip_prefix('v'))
-        .unwrap_or(&latest_tag)
-        .to_string();
-    let has_update = parse_semver(&latest_ver) > parse_semver(installed_version);
-
-    let html_url = rel.html_url.unwrap_or_else(|| releases_url.clone());
-    let win_asset_url = rel
-        .assets
-        .unwrap_or_default()
-        .into_iter()
-        .find(|a| {
-            a.name
-                .as_deref()
-                .map(|n| n.to_ascii_lowercase().ends_with(".exe"))
-                .unwrap_or(false)
-        })
-        .and_then(|a| a.browser_download_url);
-
-    let notes: String = rel.body.unwrap_or_default().chars().take(600).collect();
-
-    json!({
-        "ok": true,
-        "installedVersion": installed_version,
-        "latestVersion": if latest_ver.is_empty() { installed_version.to_string() } else { latest_ver },
-        "latestTag": if latest_tag.is_empty() { format!("windows-v{installed_version}") } else { latest_tag },
-        "hasUpdate": has_update,
-        "releaseUrl": html_url,
-        "downloadUrl": win_asset_url.unwrap_or(html_url),
-        "publishedAt": rel.published_at,
-        "notes": notes,
-    })
+    // GitHub-primary + Drive fallback with Ed25519-signed manifest,
+    // mirroring Android AppUpdater. See updater.rs.
+    updater::check_updates(installed_version).await
 }
 
 // ============================================================================
@@ -1557,7 +1441,7 @@ fn get_app_info(app: AppHandle) -> Value {
         "arch": std::env::consts::ARCH,
         "xrayInstalled": rt.xray.has_binary(),
         "xrayPath": rt.xray.get_binary_path().to_string_lossy(),
-        "firefoxCoreStatus": rt.firefox.core_status_label(),
+        "firefoxCoreStatus": rt.firefox.core_status_label(&rt.data_dir),
         "userData": rt.data_dir.to_string_lossy(),
     })
 }
@@ -2272,47 +2156,116 @@ fn country_toggle_pin(app: AppHandle, country_code: String) -> Value {
 
 // ============================================================================
 // FIREFOX ENGINE COMMANDS
+// Accounts/locations live in the Firefox core daemon (same API Android
+// uses); these commands are thin wrappers + a persisted mirror for UI.
 // ============================================================================
-#[tauri::command]
-fn firefox_add_account(app: AppHandle, label: Option<String>, token: String) -> Value {
-    let rt = app.state::<Arc<AppRuntime>>();
-    let clean_token = token.trim();
-    if clean_token.len() < 6 {
-        return json!({
-            "ok": false,
-            "error": "Enter a valid Firefox/Mozilla proxy token or user:pass credential."
-        });
+
+fn fx_err(rt: &Arc<AppRuntime>, app: &AppHandle, message: String) -> Value {
+    if let Ok(mut err) = rt.firefox_last_error.lock() {
+        *err = Some(message.clone());
     }
+    rt.add_log(app, "firefox", "error", &message);
+    rt.emit_state_only(app);
+    json!({ "ok": false, "error": message })
+}
 
-    let clean_label = label
-        .as_deref()
-        .map(|s| s.trim())
-        .filter(|s| !s.is_empty())
-        .map(|s| s.chars().take(48).collect::<String>())
-        .unwrap_or_else(|| "Firefox Account".to_string());
-
-    let acc = FirefoxAccount {
-        id: make_id("fxacc"),
-        label: clean_label.clone(),
-        token: clean_token.to_string(),
-        added_at: now_ms(),
-    };
-
-    if let Ok(mut p) = rt.persisted.lock() {
-        let id = acc.id.clone();
-        p.firefox.accounts.insert(0, acc);
-        p.firefox.active_account_id = Some(id);
-    }
+async fn fx_sync_and_emit(app: &AppHandle, rt: &Arc<AppRuntime>) -> Result<(), String> {
+    sync_firefox_from_daemon(rt).await?;
     if let Ok(mut err) = rt.firefox_last_error.lock() {
         *err = None;
     }
-    rt.save_and_emit_state(&app);
-    rt.add_log(
-        &app,
-        "firefox",
-        "info",
-        &format!("Added Firefox account \"{clean_label}\"."),
-    );
+    rt.save_and_emit_state(app);
+    Ok(())
+}
+
+/// Refresh accounts/locations from the core (spawning it if needed).
+#[tauri::command]
+async fn firefox_refresh(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if let Err(e) = rt.firefox.ensure_running(&rt.data_dir).await {
+        return fx_err(&rt, &app, e);
+    }
+    match fx_sync_and_emit(&app, &rt).await {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fx_err(&rt, &app, e),
+    }
+}
+
+/// Start adding a Firefox account. With a session token this is the
+/// browser sign-in path; otherwise email+password direct sign-in.
+/// Follow with firefox_signin_poll / firefox_signin_answer for
+/// email-code, TOTP or captcha steps.
+#[tauri::command]
+async fn firefox_signin_start(
+    app: AppHandle,
+    email: String,
+    password: Option<String>,
+    session_token: Option<String>,
+) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let email = email.trim().to_string();
+    if !email.contains('@') {
+        return json!({ "ok": false, "error": "Enter your Firefox account email." });
+    }
+    if let Err(e) = rt.firefox.ensure_running(&rt.data_dir).await {
+        return fx_err(&rt, &app, e);
+    }
+    let token = session_token.unwrap_or_default();
+    let result = if !token.trim().is_empty() {
+        rt.firefox.signin_browser(&email, &token).await
+    } else {
+        let password = password.unwrap_or_default();
+        if password.is_empty() {
+            return json!({
+                "ok": false,
+                "error": "Enter your Firefox password, or paste a session token instead."
+            });
+        }
+        rt.firefox.signin_direct(&email, &password).await
+    };
+    match result {
+        Ok(state) => {
+            rt.add_log(&app, "firefox", "info", &format!("Firefox sign-in started for {email} (step: {})", state.step));
+            json!({ "ok": true, "signin": state.to_json() })
+        }
+        Err(e) => fx_err(&rt, &app, e),
+    }
+}
+
+#[tauri::command]
+async fn firefox_signin_poll(app: AppHandle, signin_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    match rt.firefox.signin_poll(&signin_id).await {
+        Ok(state) => {
+            if state.step == "done" {
+                let _ = fx_sync_and_emit(&app, &rt).await;
+                rt.add_log(&app, "firefox", "info", "Firefox account added.");
+            }
+            json!({ "ok": true, "signin": state.to_json() })
+        }
+        Err(e) => fx_err(&rt, &app, e),
+    }
+}
+
+#[tauri::command]
+async fn firefox_signin_answer(app: AppHandle, signin_id: String, value: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    match rt.firefox.signin_answer(&signin_id, value.trim()).await {
+        Ok(state) => {
+            if state.step == "done" {
+                let _ = fx_sync_and_emit(&app, &rt).await;
+                rt.add_log(&app, "firefox", "info", "Firefox account added.");
+            }
+            json!({ "ok": true, "signin": state.to_json() })
+        }
+        Err(e) => fx_err(&rt, &app, e),
+    }
+}
+
+#[tauri::command]
+async fn firefox_signin_cancel(app: AppHandle, signin_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    rt.firefox.signin_cancel(&signin_id).await;
     json!({ "ok": true })
 }
 
@@ -2324,43 +2277,51 @@ async fn firefox_remove_account(app: AppHandle, account_id: String) -> Value {
         .lock()
         .map(|v| v.engine == "firefox" && v.state != "disconnected")
         .unwrap_or(false);
-
-    if let Ok(mut p) = rt.persisted.lock() {
-        p.firefox.accounts.retain(|a| a.id != account_id);
-        if p.firefox.active_account_id.as_deref() == Some(account_id.as_str()) {
-            p.firefox.active_account_id = p.firefox.accounts.first().map(|a| a.id.clone());
-        }
+    if let Err(e) = rt.firefox.ensure_running(&rt.data_dir).await {
+        return fx_err(&rt, &app, e);
     }
-
+    if let Err(e) = rt.firefox.remove_account(&account_id).await {
+        return fx_err(&rt, &app, e);
+    }
     if should_disconnect {
         disconnect_vpn_impl(&app, &rt, false).await;
     }
-
-    rt.save_and_emit_state(&app);
-    json!({ "ok": true })
+    match fx_sync_and_emit(&app, &rt).await {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fx_err(&rt, &app, e),
+    }
 }
 
 #[tauri::command]
-fn firefox_select_account(app: AppHandle, account_id: String) -> Value {
-    let rt = app.state::<Arc<AppRuntime>>();
-    if let Ok(mut p) = rt.persisted.lock() {
-        if p.firefox.accounts.iter().any(|a| a.id == account_id) {
-            p.firefox.active_account_id = Some(account_id);
-        }
+async fn firefox_select_account(app: AppHandle, account_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if let Err(e) = rt.firefox.ensure_running(&rt.data_dir).await {
+        return fx_err(&rt, &app, e);
     }
-    rt.save_and_emit_state(&app);
-    json!({ "ok": true })
+    if let Err(e) = rt.firefox.activate_account(&account_id).await {
+        return fx_err(&rt, &app, e);
+    }
+    match fx_sync_and_emit(&app, &rt).await {
+        Ok(()) => json!({ "ok": true }),
+        Err(e) => fx_err(&rt, &app, e),
+    }
 }
 
 #[tauri::command]
-fn firefox_select_server(app: AppHandle, server_id: String) -> Value {
-    let rt = app.state::<Arc<AppRuntime>>();
+async fn firefox_select_server(app: AppHandle, server_id: String) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
     if let Ok(mut p) = rt.persisted.lock() {
-        if p.firefox.servers.iter().any(|s| s.id == server_id) {
-            p.firefox.selected_server_id = Some(server_id);
-        }
+        p.firefox.selected_server_id = Some(server_id.clone());
     }
-    rt.save_and_emit_state(&app);
+    // Apply immediately when the core is up; connect also applies it.
+    if rt.firefox.ensure_running(&rt.data_dir).await.is_ok() {
+        if let Err(e) = rt.firefox.set_location(&server_id).await {
+            return fx_err(&rt, &app, e);
+        }
+        let _ = fx_sync_and_emit(&app, &rt).await;
+    } else {
+        rt.save_and_emit_state(&app);
+    }
     json!({ "ok": true })
 }
 
@@ -2368,46 +2329,49 @@ fn firefox_select_server(app: AppHandle, server_id: String) -> Value {
 async fn firefox_ping_servers(app: AppHandle) -> Value {
     let rt = app.state::<Arc<AppRuntime>>().inner().clone();
     if rt.firefox_pinging.swap(true, Ordering::SeqCst) {
-        return json!({ "ok": false, "error": "Firefox server ping already in progress." });
+        return json!({ "ok": false, "error": "Firefox location ping already in progress." });
     }
     rt.emit_state_only(&app);
-
-    let servers = rt
-        .persisted
-        .lock()
-        .map(|p| p.firefox.servers.clone())
-        .unwrap_or_default();
-
-    let results = rt.firefox.ping_all_servers(&servers, 3500).await;
-    let mut reachable_count = 0usize;
-
-    if let Ok(mut p) = rt.persisted.lock() {
-        for (id, ping_ms, ok) in results {
-            if ok {
-                reachable_count += 1;
-            }
-            if let Some(srv) = p.firefox.servers.iter_mut().find(|s| s.id == id) {
-                srv.ping_ms = ping_ms;
-                srv.reachable = ok;
-            }
+    let result: Result<(usize, usize), String> = async {
+        rt.firefox.ensure_running(&rt.data_dir).await?;
+        let (_, locations) = sync_firefox_from_daemon(&rt).await?;
+        let codes: Vec<String> = locations.iter().map(|l| l.code.clone()).collect();
+        if codes.is_empty() {
+            return Err("No Firefox locations available to test (sign in first).".to_string());
         }
-        p.firefox.servers.sort_by(|a, b| match (a.ping_ms, b.ping_ms) {
-            (Some(pa), Some(pb)) => pa.cmp(&pb),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            (None, None) => a.country_name.cmp(&b.country_name),
-        });
+        let pinged = rt.firefox.ping_locations(&codes).await?;
+        let reachable = pinged.iter().filter(|l| l.ping_ms.is_some()).count();
+        if let Ok(mut p) = rt.persisted.lock() {
+            for l in &pinged {
+                if let Some(srv) = p.firefox.servers.iter_mut().find(|srv| srv.id == l.code) {
+                    srv.ping_ms = l.ping_ms;
+                    srv.reachable = l.ping_ms.is_some();
+                }
+            }
+            p.firefox.servers.sort_by(|a, b| match (a.ping_ms, b.ping_ms) {
+                (Some(pa), Some(pb)) => pa.cmp(&pb),
+                (Some(_), None) => std::cmp::Ordering::Less,
+                (None, Some(_)) => std::cmp::Ordering::Greater,
+                (None, None) => a.country_name.cmp(&b.country_name),
+            });
+        }
+        Ok((reachable, codes.len()))
     }
-
+    .await;
     rt.firefox_pinging.store(false, Ordering::SeqCst);
-    rt.save_and_emit_state(&app);
-    rt.add_log(
-        &app,
-        "firefox",
-        "info",
-        &format!("Firefox relay ping done: {reachable_count}/{} reachable.", servers.len()),
-    );
-    json!({ "ok": true, "reachable": reachable_count, "total": servers.len() })
+    match result {
+        Ok((reachable, total)) => {
+            rt.save_and_emit_state(&app);
+            rt.add_log(
+                &app,
+                "firefox",
+                "info",
+                &format!("Firefox location ping done: {reachable}/{total} answered."),
+            );
+            json!({ "ok": true, "reachable": reachable, "total": total })
+        }
+        Err(e) => fx_err(&rt, &app, e),
+    }
 }
 
 // ============================================================================
@@ -2794,6 +2758,10 @@ pub fn run() {
             let state_path = data_dir.join("state.json");
             let proxy_backup_path = data_dir.join("proxy-backup.json");
             let xray_dir = data_dir.join("xray");
+            // Installer-bundled Xray resources (tauri.conf.json
+            // bundle.resources). Without resolving resource_dir the
+            // bundled xray.exe was never found at runtime.
+            let bundled_xray_dir = app.path().resource_dir().ok();
 
             let mut startup_logs: Vec<(&'static str, String)> = Vec::new();
 
@@ -2832,14 +2800,16 @@ pub fn run() {
                 }
             };
 
-            // Seed default Firefox servers if missing
-            if persisted.firefox.servers.is_empty() {
-                persisted.firefox.servers = firefox::default_servers();
-                if persisted.firefox.selected_server_id.is_none() {
-                    persisted.firefox.selected_server_id =
-                        persisted.firefox.servers.first().map(|s| s.id.clone());
-                }
-            }
+            // Firefox servers/accounts are mirrored from the core
+            // daemon; drop the legacy invented relay catalog.
+            persisted
+                .firefox
+                .servers
+                .retain(|srv| !srv.host.ends_with("mozaws.net"));
+            persisted
+                .firefox
+                .accounts
+                .retain(|a| !a.id.starts_with("fxacc"));
 
             // Seed Android's exact single default subscription on first run
             let mut default_sub_to_fetch: Option<String> = None;
@@ -2941,8 +2911,15 @@ pub fn run() {
                 }
             });
 
-            let xray_mgr = Arc::new(XrayManager::new(xray_dir, on_xray_log, on_xray_exit));
+            let xray_mgr = Arc::new(XrayManager::new(
+                xray_dir,
+                bundled_xray_dir,
+                on_xray_log,
+                on_xray_exit,
+            ));
+            xray_mgr.seed_bundled_resources();
             let fx_mgr = Arc::new(FirefoxManager::new(on_fx_log));
+            fx_mgr.set_resource_dir(app.path().resource_dir().ok());
             let runtime = Arc::new(AppRuntime {
                 data_dir,
                 state_path,
@@ -3048,7 +3025,11 @@ pub fn run() {
             source_delete,
             config_delete,
             country_toggle_pin,
-            firefox_add_account,
+            firefox_refresh,
+            firefox_signin_start,
+            firefox_signin_poll,
+            firefox_signin_answer,
+            firefox_signin_cancel,
             firefox_remove_account,
             firefox_select_account,
             firefox_select_server,

@@ -51,7 +51,9 @@
     "resources": {
       "resources/xray.exe": "xray.exe",
       "resources/geoip.dat": "geoip.dat",
-      "resources/geosite.dat": "geosite.dat"
+      "resources/geosite.dat": "geosite.dat",
+      "resources/armancore.exe": "armancore.exe",
+      "resources/aether.exe": "aether.exe"
     }
   }
 }

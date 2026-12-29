@@ -3377,7 +3377,7 @@
                 <div class="setting-row" style="padding-bottom:0">
                   <div>
                     <div class="setting-row-title" data-i18n="firefoxCore">Firefox Relay engine</div>
-                    <div class="setting-row-desc" id="firefoxCoreStatusText">Built-in Rust TLS Relay</div>
+                    <div class="setting-row-desc" id="firefoxCoreStatusText">Firefox core</div>
                   </div>
                   <button class="tonal-btn" id="btnOpenFirefoxFromAbout" style="height:34px;padding:0 12px;font-size:12px" data-i18n="manage">Manage</button>
                 </div>
@@ -3398,7 +3398,7 @@
                 <div class="capsule-seg" id="settingsEngineSeg" style="margin-bottom:14px">
                   <div class="capsule-seg-pill" id="settingsEnginePill" style="width: calc(50% - 4px);"></div>
                   <button class="capsule-seg-btn" data-engine="xray">Xray-core</button>
-                  <button class="capsule-seg-btn" data-engine="firefox">Firefox Relay</button>
+                  <button class="capsule-seg-btn" data-engine="firefox">Firefox VPN</button>
                 </div>
                 <div class="setting-row" style="padding-bottom:0">
                   <div>
@@ -3679,7 +3679,7 @@
             </div>
             <div style="min-width:0">
               <div class="sheet-title" data-i18n="firefoxManagerTitle">Firefox Relay Engine</div>
-              <div style="font-size:11.5px;color:var(--ink-secondary)" id="fxModalSubtitle">Built-in Rust TLS Relay</div>
+              <div style="font-size:11.5px;color:var(--ink-secondary)" id="fxModalSubtitle">Firefox core</div>
             </div>
           </div>
           <div style="display:flex;align-items:center;gap:6px;flex-shrink:0">
@@ -3711,14 +3711,29 @@
           <div id="fxPaneAccounts" style="display:none">
             <div class="m3-card" style="padding:14px;border-radius:20px;margin-bottom:12px">
               <div class="input-group" style="margin-top:0">
-                <label for="inpFxLabel" data-i18n="fxAccountLabel">Account label (optional)</label>
-                <input class="m3-input" id="inpFxLabel" type="text" placeholder="My Firefox Relay" maxlength="48" />
+                <label for="inpFxEmail" data-i18n="fxAccountEmail">Firefox account email</label>
+                <input class="m3-input" id="inpFxEmail" type="email" placeholder="you@example.com" autocomplete="username" />
               </div>
               <div class="input-group">
-                <label for="inpFxToken" data-i18n="fxAccountToken">Proxy token or user:pass</label>
-                <input class="m3-input mono" id="inpFxToken" type="password" placeholder="token or username:password" />
+                <label for="inpFxPassword" data-i18n="fxAccountPassword">Password</label>
+                <input class="m3-input" id="inpFxPassword" type="password" placeholder="••••••••" autocomplete="current-password" />
               </div>
-              <button class="accent-pill-btn" id="btnFxAddAccount" style="width:100%;height:38px;margin-top:12px" data-i18n="fxAddAccountBtn">Add Account</button>
+              <div class="input-group">
+                <label for="inpFxToken" data-i18n="fxAccountToken">…or session token (64 hex, optional)</label>
+                <input class="m3-input mono" id="inpFxToken" type="password" placeholder="session token" />
+              </div>
+              <button class="accent-pill-btn" id="btnFxAddAccount" style="width:100%;height:38px;margin-top:12px" data-i18n="fxAddAccountBtn">Sign in</button>
+              <div id="fxSigninBox" style="display:none;margin-top:12px">
+                <div style="font-size:12px;color:var(--ink-secondary)" id="fxSigninMsg"></div>
+                <div class="input-group" id="fxSigninAnswerWrap" style="display:none">
+                  <label for="inpFxAnswer" data-i18n="fxSigninAnswer">Verification code</label>
+                  <input class="m3-input mono" id="inpFxAnswer" type="text" autocomplete="one-time-code" />
+                </div>
+                <div style="display:flex;gap:8px;margin-top:10px">
+                  <button class="accent-pill-btn" id="btnFxAnswer" style="flex:1;height:36px;display:none" data-i18n="fxSigninSubmit">Submit</button>
+                  <button class="accent-pill-btn" id="btnFxCancelSignin" style="flex:1;height:36px" data-i18n="fxSigninCancel">Cancel sign-in</button>
+                </div>
+              </div>
             </div>
             <div class="fx-account-list" id="fxAccountList"></div>
           </div>
@@ -3824,7 +3839,11 @@
         togglePinCountry: (countryCode) => tauriInvoke('country_toggle_pin', { countryCode }),
 
         // Firefox Relay Engine
-        firefoxAddAccount: (label, token) => tauriInvoke('firefox_add_account', { label: label || null, token }),
+        firefoxRefresh: () => tauriInvoke('firefox_refresh'),
+        firefoxSigninStart: (email, password, sessionToken) => tauriInvoke('firefox_signin_start', { email, password: password || null, sessionToken: sessionToken || null }),
+        firefoxSigninPoll: (signinId) => tauriInvoke('firefox_signin_poll', { signinId }),
+        firefoxSigninAnswer: (signinId, value) => tauriInvoke('firefox_signin_answer', { signinId, value }),
+        firefoxSigninCancel: (signinId) => tauriInvoke('firefox_signin_cancel', { signinId }),
         firefoxRemoveAccount: (accountId) => tauriInvoke('firefox_remove_account', { accountId }),
         firefoxSelectAccount: (accountId) => tauriInvoke('firefox_select_account', { accountId }),
         firefoxSelectServer: (serverId) => tauriInvoke('firefox_select_server', { serverId }),
@@ -4031,17 +4050,17 @@
           connectFailed: 'Connection failed',
           connect: 'Connect',
           tapToConnect: 'Tap to tunnel through fastest verified node',
-          tapToConnectFx: 'Tap to connect via Firefox TLS Relay',
+          tapToConnectFx: 'Tap to connect via Firefox VPN',
           connectingSub: 'Starting Xray & verifying live tunnel...',
           connectingSubFx: 'Connecting Firefox Relay & verifying live tunnel...',
           connectedSub: 'Verified Xray encrypted tunnel',
-          connectedSubFx: 'Verified Firefox TLS Relay tunnel',
+          connectedSubFx: 'Verified Firefox VPN tunnel',
           serverLocation: 'SERVER LOCATION',
-          firefoxRelayLocation: 'FIREFOX RELAY SERVER',
+          firefoxRelayLocation: 'FIREFOX VPN LOCATION',
           noServer: 'No server selected',
           addFirstSub: 'Add a subscription or press Ctrl+V to smart paste',
-          fxNoAccountSub: 'No account configured — tap to add Firefox token',
-          fxReadySub: '{host}:{port} · {accounts} account(s)',
+          fxNoAccountSub: 'No account signed in — tap to sign in',
+          fxReadySub: '{accounts} account(s) signed in',
           verifiedCount: '{v} verified · {c} countries',
           sysProxyActive: 'System Proxy: Active',
           sysProxyAuto: 'System Proxy: Auto',
@@ -4106,7 +4125,7 @@
           downloadUpdate: 'Download new version',
           about: 'About',
           xrayCore: 'Xray-core binary',
-          firefoxCore: 'Firefox Relay engine',
+          firefoxCore: 'Firefox VPN engine',
           manage: 'Manage',
           installUpdate: 'Update',
           xrayInstalled: 'Installed & ready',
@@ -4114,22 +4133,30 @@
           vpnEngineSection: 'VPN Engine',
           activeEngine: 'Active engine',
           firefoxAccountsAndServers: 'Firefox accounts & servers',
-          firefoxManagerTitle: 'Firefox Relay Engine',
-          fxServers: 'Relay Servers',
+          firefoxManagerTitle: 'Firefox VPN Engine',
+          fxServers: 'Locations',
           fxAccounts: 'Accounts',
           pingServers: 'Ping',
           pingingServers: 'Pinging...',
-          fxAccountLabel: 'Account label (optional)',
-          fxAccountToken: 'Proxy token or user:pass',
-          fxAddAccountBtn: 'Add Account',
-          fxNoAccounts: 'No Firefox accounts added yet. Add a Mozilla/Firefox proxy token above.',
-          fxStatusReady: 'Ready · {n} account(s) configured',
+          fxAccountEmail: 'Firefox account email',
+          fxAccountPassword: 'Password',
+          fxAccountToken: '…or session token (64 hex, optional)',
+          fxAddAccountBtn: 'Sign in',
+          fxNoAccounts: 'No Firefox account signed in yet. Sign in above.',
+          fxStatusReady: 'Ready · {n} account(s) signed in',
           fxStatusMissing: 'Account required to connect',
-          fxStatusMissingDesc: 'Add your Mozilla/Firefox proxy credentials in the Accounts tab.',
-          fxReachableCount: '{r}/{t} Firefox servers reachable',
+          fxStatusMissingDesc: 'Sign in with your Firefox account in the Accounts tab.',
+          fxReachableCount: '{r}/{t} Firefox locations answered',
           fxAccountAdded: 'Firefox account added',
           fxAccountRemoved: 'Firefox account removed',
-          fxEnterToken: 'Enter a valid Firefox proxy token',
+          fxEnterToken: 'Enter a valid session token',
+          fxEnterEmail: 'Enter your Firefox account email',
+          fxEnterPassword: 'Enter your password or a session token',
+          fxSigninAnswer: 'Verification code',
+          fxSigninSubmit: 'Submit',
+          fxSigninCancel: 'Cancel sign-in',
+          fxSigninFailed: 'Firefox sign-in failed',
+          fxAccountReady: 'Signed in',
           windowsSystemProxy: 'Windows System Proxy',
           enableSystemProxy: 'Set Windows system proxy',
           enableSystemProxyDesc: 'Routes Windows apps via local HTTP proxy on connect and restores on exit',
@@ -4241,11 +4268,11 @@
           connectedSub: 'تونل رمزنگاری‌شده Xray برقرار است',
           connectedSubFx: 'تونل رمزنگاری‌شده رله فایرفاکس برقرار است',
           serverLocation: 'موقعیت سرور',
-          firefoxRelayLocation: 'سرور رله فایرفاکس',
+          firefoxRelayLocation: 'موقعیت Firefox VPN',
           noServer: 'سروری انتخاب نشده',
           addFirstSub: 'اشتراک اضافه کنید یا کلید Ctrl+V را بزنید',
-          fxNoAccountSub: 'حساب تنظیم نشده — برای افزودن توکن کلیک کنید',
-          fxReadySub: '{host}:{port} · {accounts} حساب',
+          fxNoAccountSub: 'حسابی وارد نشده — برای ورود کلیک کنید',
+          fxReadySub: '{accounts} حساب وارد شده',
           verifiedCount: '{v} تأییدشده · {c} کشور',
           sysProxyActive: 'پراکسی ویندوز: فعال',
           sysProxyAuto: 'پراکسی ویندوز: خودکار',
@@ -4310,7 +4337,7 @@
           downloadUpdate: 'دانلود نسخه جدید',
           about: 'درباره برنامه',
           xrayCore: 'هسته Xray-core',
-          firefoxCore: 'موتور رله فایرفاکس',
+          firefoxCore: 'موتور Firefox VPN',
           manage: 'مدیریت',
           installUpdate: 'به‌روزرسانی',
           xrayInstalled: 'نصب و آماده اجرا',
@@ -4318,15 +4345,16 @@
           vpnEngineSection: 'موتور وی‌پی‌ان',
           activeEngine: 'موتور فعال',
           firefoxAccountsAndServers: 'حساب‌ها و سرورهای فایرفاکس',
-          firefoxManagerTitle: 'موتور رله فایرفاکس',
-          fxServers: 'سرورهای رله',
+          firefoxManagerTitle: 'موتور Firefox VPN',
+          fxServers: 'موقعیت‌ها',
           fxAccounts: 'حساب‌ها',
           pingServers: 'تست پینگ',
           pingingServers: 'در حال تست...',
-          fxAccountLabel: 'نام حساب (اختیاری)',
-          fxAccountToken: 'توکن پراکسی یا user:pass',
-          fxAddAccountBtn: 'افزودن حساب',
-          fxNoAccounts: 'هنوز حساب فایرفاکس ثبت نشده است. توکن پراکسی خود را در بالا وارد کنید.',
+          fxAccountEmail: 'ایمیل حساب فایرفاکس',
+          fxAccountPassword: 'رمز عبور',
+          fxAccountToken: '…یا توکن نشست (۶۴ هگز، اختیاری)',
+          fxAddAccountBtn: 'ورود',
+          fxNoAccounts: 'هنوز حساب فایرفاکسی وارد نشده است. در بالا وارد شوید.',
           fxStatusReady: 'آماده · {n} حساب ثبت‌شده',
           fxStatusMissing: 'برای اتصال نیاز به حساب است',
           fxStatusMissingDesc: 'اطلاعات حساب پراکسی موزیلا/فایرفاکس را در تب حساب‌ها وارد کنید.',
@@ -4334,6 +4362,13 @@
           fxAccountAdded: 'حساب فایرفاکس اضافه شد',
           fxAccountRemoved: 'حساب فایرفاکس حذف شد',
           fxEnterToken: 'توکن معتبر فایرفاکس وارد کنید',
+          fxEnterEmail: 'ایمیل حساب فایرفاکس را وارد کنید',
+          fxEnterPassword: 'رمز عبور یا توکن نشست را وارد کنید',
+          fxSigninAnswer: 'کد تأیید',
+          fxSigninSubmit: 'ارسال',
+          fxSigninCancel: 'لغو ورود',
+          fxSigninFailed: 'ورود فایرفاکس ناموفق بود',
+          fxAccountReady: 'وارد شده',
           windowsSystemProxy: 'پراکسی سیستم ویندوز',
           enableSystemProxy: 'تنظیم خودکار پراکسی ویندوز',
           enableSystemProxyDesc: 'هدایت برنامه‌های ویندوز از پراکسی محلی هنگام اتصال و بازگردانی هنگام خروج',
@@ -4541,7 +4576,7 @@
           servers: [],
           pinging: false,
           coreInstalled: true,
-          coreStatus: 'Built-in Rust TLS Relay',
+          coreStatus: 'Firefox core',
           lastError: null,
         },
         hasProxyBackup: false,
@@ -5196,7 +5231,7 @@
             $('homeServerCountry').textContent = `${localizedCountryName(fxSrv.countryCode, fxSrv.countryName)} · ${fxSrv.city}`;
             if (hasAcc) {
               $('homeServerSub').innerHTML = `
-                <span>TLS RELAY</span>
+                <span>FIREFOX VPN</span>
                 <span class="fx-dot"></span>
                 <span class="mono" style="overflow:hidden;text-overflow:ellipsis">${escapeHtml(t('fxReadySub', { host: fxSrv.host, port: fxSrv.port, accounts: accCount }))}</span>
               `;
@@ -5711,6 +5746,10 @@
         setFirefoxModalTab(tab);
         renderFirefoxModal();
         openModal('modalFirefox');
+        // Accounts/locations live in the core daemon; refresh the mirror.
+        window.armin.firefoxRefresh().then((res) => {
+          if (res && !res.ok && res.error) showToast(res.error, 3600);
+        }).catch(() => {});
       }
 
       function renderFirefoxModal() {
@@ -5721,11 +5760,11 @@
           selectedServerId: null,
           servers: [],
           pinging: false,
-          coreStatus: 'Built-in Rust TLS Relay',
+          coreStatus: 'Firefox core',
           lastError: null,
         };
 
-        $('fxModalSubtitle').textContent = fx.coreStatus || 'Built-in Rust TLS Relay';
+        $('fxModalSubtitle').textContent = fx.coreStatus || 'Firefox core';
 
         const pingBtn = $('btnFxPingAll');
         pingBtn.disabled = Boolean(fx.pinging);
@@ -5754,7 +5793,7 @@
             <div class="flag-circle" style="width:36px;height:36px">${flagSvg(srv.countryCode)}</div>
             <div class="node-info">
               <div class="node-name">${escapeHtml(localizedCountryName(srv.countryCode, srv.countryName))} · ${escapeHtml(srv.city)}</div>
-              <div class="node-meta mono">${escapeHtml(srv.host)}:${srv.port}</div>
+              <div class="node-meta mono">${escapeHtml(srv.countryCode || srv.id)}</div>
             </div>
             <div class="ping-wrap">
               ${srv.pingMs ? `<div class="ping-bars ${pm.bars}"><span></span><span></span><span></span><span></span></div>` : ''}
@@ -5777,7 +5816,7 @@
         } else {
           for (const acc of accounts) {
             const isActive = fx.activeAccountId === acc.id;
-            const preview = acc.tokenPreview || acc.maskedToken || '••••••••';
+            const preview = acc.tokenHint && !acc.tokenHint.includes('•') ? acc.tokenHint : t('fxAccountReady');
             const row = document.createElement('div');
             row.className = `fx-account-row${isActive ? ' active' : ''}`;
             row.innerHTML = `
@@ -6400,21 +6439,73 @@
           }
         });
 
-        $('btnFxAddAccount').addEventListener('click', async () => {
-          const label = $('inpFxLabel').value.trim();
-          const token = $('inpFxToken').value.trim();
-          if (token.length < 6) return showToast(t('fxEnterToken'));
-          const res = await window.armin.firefoxAddAccount(label, token);
-          if (res && res.ok) {
-            $('inpFxLabel').value = '';
-            $('inpFxToken').value = '';
+        let fxSigninId = null;
+        let fxSigninTimer = null;
+        function fxShowSignin(signin) {
+          const box = $('fxSigninBox');
+          if (!signin) { box.style.display = 'none'; return; }
+          box.style.display = 'block';
+          $('fxSigninMsg').textContent = signin.error || signin.message || signin.step || '';
+          const needs = Boolean(signin.needsInput);
+          $('fxSigninAnswerWrap').style.display = needs ? 'block' : 'none';
+          $('btnFxAnswer').style.display = needs ? 'block' : 'none';
+          if (needs) $('inpFxAnswer').focus();
+        }
+        function fxStopPolling() {
+          if (fxSigninTimer) { clearInterval(fxSigninTimer); fxSigninTimer = null; }
+        }
+        async function fxHandleSigninState(signin) {
+          fxShowSignin(signin);
+          if (!signin) return;
+          if (signin.step === 'done') {
+            fxStopPolling(); fxSigninId = null; fxShowSignin(null);
+            $('inpFxPassword').value = ''; $('inpFxToken').value = '';
             showToast(t('fxAccountAdded'), 2400);
+          } else if (signin.step === 'failed' || signin.step === 'cancelled') {
+            fxStopPolling(); fxSigninId = null;
+            showToast(signin.error || signin.message || t('fxSigninFailed'), 3600);
+          }
+        }
+        function fxStartPolling() {
+          fxStopPolling();
+          fxSigninTimer = setInterval(async () => {
+            if (!fxSigninId) { fxStopPolling(); return; }
+            const res = await window.armin.firefoxSigninPoll(fxSigninId);
+            if (res && res.ok) fxHandleSigninState(res.signin);
+          }, 2000);
+        }
+        $('btnFxAddAccount').addEventListener('click', async () => {
+          const email = $('inpFxEmail').value.trim();
+          const password = $('inpFxPassword').value;
+          const token = $('inpFxToken').value.trim();
+          if (!email.includes('@')) return showToast(t('fxEnterEmail'));
+          if (!password && !token) return showToast(t('fxEnterPassword'));
+          const res = await window.armin.firefoxSigninStart(email, password, token);
+          if (res && res.ok && res.signin) {
+            fxSigninId = res.signin.id;
+            fxHandleSigninState(res.signin);
+            if (!res.signin.finished) fxStartPolling();
           } else {
-            showToast((res && res.error) || t('fxEnterToken'), 3400);
+            showToast((res && res.error) || t('fxSigninFailed'), 3600);
           }
         });
-        wireEnterSubmit($('inpFxLabel'), $('btnFxAddAccount'));
+        $('btnFxAnswer').addEventListener('click', async () => {
+          if (!fxSigninId) return;
+          const value = $('inpFxAnswer').value.trim();
+          if (!value) return;
+          const res = await window.armin.firefoxSigninAnswer(fxSigninId, value);
+          $('inpFxAnswer').value = '';
+          if (res && res.ok) fxHandleSigninState(res.signin);
+          else showToast((res && res.error) || t('fxSigninFailed'), 3600);
+        });
+        $('btnFxCancelSignin').addEventListener('click', async () => {
+          if (fxSigninId) await window.armin.firefoxSigninCancel(fxSigninId);
+          fxStopPolling(); fxSigninId = null; fxShowSignin(null);
+        });
+        wireEnterSubmit($('inpFxEmail'), $('btnFxAddAccount'));
+        wireEnterSubmit($('inpFxPassword'), $('btnFxAddAccount'));
         wireEnterSubmit($('inpFxToken'), $('btnFxAddAccount'));
+        wireEnterSubmit($('inpFxAnswer'), $('btnFxAnswer'));
 
         // Rename modal
         $('btnConfirmRename').addEventListener('click', async () => {

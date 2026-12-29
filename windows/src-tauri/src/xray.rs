@@ -664,6 +664,7 @@ pub fn build_xray_scan_config(config: &ProxyConfig, socks_port: u16) -> Result<V
 // ============================================================================
 pub struct XrayManager {
     xray_dir: PathBuf,
+    bundled_dir: Option<PathBuf>,
     on_log: LogCallback,
     on_unexpected_exit: UnexpectedExitCallback,
     child: Arc<Mutex<Option<Child>>>,
@@ -687,12 +688,14 @@ struct XrayGhAsset {
 impl XrayManager {
     pub fn new(
         xray_dir: PathBuf,
+        bundled_dir: Option<PathBuf>,
         on_log: LogCallback,
         on_unexpected_exit: UnexpectedExitCallback,
     ) -> Self {
         let _ = fs::create_dir_all(&xray_dir);
         Self {
             xray_dir,
+            bundled_dir,
             on_log,
             on_unexpected_exit,
             child: Arc::new(Mutex::new(None)),
@@ -705,6 +708,47 @@ impl XrayManager {
     pub fn get_binary_path(&self) -> PathBuf {
         let bin_name = if cfg!(windows) { "xray.exe" } else { "xray" };
         self.xray_dir.join(bin_name)
+    }
+
+    /// Seed xray.exe + geoip/geosite from the installer-bundled Tauri
+    /// resources into the runtime xray_dir. Copies only when the target is
+    /// missing or differs (size or SHA-256), so a user-downloaded newer
+    /// core is refreshed to the bundled one exactly when they differ.
+    /// Returns the names copied. Empty when no bundle is present, in
+    /// which case ensure_binary falls back to the existing downloader.
+    pub fn seed_bundled_resources(&self) -> Vec<String> {
+        let Some(bundled) = &self.bundled_dir else {
+            return Vec::new();
+        };
+        let _ = fs::create_dir_all(&self.xray_dir);
+        let mut copied = Vec::new();
+        for name in bundled_resource_names() {
+            let src = bundled.join(name);
+            let dst = self.xray_dir.join(name);
+            if !src.is_file() {
+                continue;
+            }
+            if should_seed(&src, &dst) {
+                // Copy via temp + rename so a crash never leaves a
+                // truncated xray.exe in the runtime dir.
+                let tmp = self.xray_dir.join(format!("{name}.seed-tmp"));
+                if fs::copy(&src, &tmp).is_ok() && fs::rename(&tmp, &dst).is_ok() {
+                    copied.push(name.to_string());
+                } else {
+                    let _ = fs::remove_file(&tmp);
+                }
+            }
+        }
+        if !copied.is_empty() {
+            (self.on_log)(
+                "app",
+                &format!(
+                    "Seeded bundled Xray resources into runtime dir: {}",
+                    copied.join(", ")
+                ),
+            );
+        }
+        copied
     }
 
     pub fn has_binary(&self) -> bool {
@@ -738,8 +782,13 @@ impl XrayManager {
     {
         let _guard = self.download_lock.lock().await;
         let bin_path = self.get_binary_path();
-        if !force_redownload && self.has_binary() {
-            return Ok(bin_path);
+        if !force_redownload {
+            // Bundled installer resources first; download is only a
+            // fallback when the bundle is absent.
+            self.seed_bundled_resources();
+            if self.has_binary() {
+                return Ok(bin_path);
+            }
         }
 
         fs::create_dir_all(&self.xray_dir)
@@ -1155,4 +1204,69 @@ fn extract_xray_zip(zip_path: &Path, dest_dir: &Path) -> Result<(), String> {
     }
 
     Ok(())
+}
+/// Files the NSIS installer bundles via tauri.conf.json `bundle.resources`.
+pub fn bundled_resource_names() -> [&'static str; 3] {
+    if cfg!(windows) {
+        ["xray.exe", "geoip.dat", "geosite.dat"]
+    } else {
+        ["xray", "geoip.dat", "geosite.dat"]
+    }
+}
+
+fn file_sha256(path: &Path) -> Option<String> {
+    let mut file = File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        let n = file.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    Some(format!("{:x}", hasher.finalize()))
+}
+
+/// Pure seeding decision: copy when target is missing, empty, a different
+/// size, or a different SHA-256 than the bundled source.
+pub fn should_seed(src: &Path, dst: &Path) -> bool {
+    let Ok(src_meta) = fs::metadata(src) else {
+        return false;
+    };
+    if !src_meta.is_file() || src_meta.len() == 0 {
+        return false;
+    }
+    let Ok(dst_meta) = fs::metadata(dst) else {
+        return true;
+    };
+    if !dst_meta.is_file() || dst_meta.len() != src_meta.len() {
+        return true;
+    }
+    match (file_sha256(src), file_sha256(dst)) {
+        (Some(a), Some(b)) => a != b,
+        _ => true,
+    }
+}
+
+#[cfg(test)]
+mod seed_tests {
+    use super::*;
+
+    #[test]
+    fn seed_decision_missing_same_and_stale() {
+        let dir = std::env::temp_dir().join(format!("arminng-seed-test-{}", std::process::id()));
+        let _ = fs::create_dir_all(&dir);
+        let src = dir.join("xray.exe");
+        let dst = dir.join("dst-xray.exe");
+        fs::write(&src, b"bundled-core").unwrap();
+        assert!(should_seed(&src, &dst), "missing target must seed");
+        fs::write(&dst, b"bundled-core").unwrap();
+        assert!(!should_seed(&src, &dst), "identical target must not seed");
+        fs::write(&dst, b"stale-core!!").unwrap();
+        assert!(should_seed(&src, &dst), "same-size different hash must seed");
+        fs::write(&dst, b"short").unwrap();
+        assert!(should_seed(&src, &dst), "different size must seed");
+        let _ = fs::remove_dir_all(&dir);
+    }
 }
