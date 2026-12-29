@@ -1,0 +1,48 @@
+name: Build ArminNg Windows (Tauri 2)
+on:
+  push:
+    branches: [main]
+    paths: ['windows/**', '.github/workflows/windows-tauri.yml']
+    tags: ['windows-v*']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: {node-version: '22'}
+      - uses: dtolnay/rust-toolchain@stable
+        with: {targets: x86_64-pc-windows-msvc}
+      - uses: swatinem/rust-cache@v2
+        with: {workspaces: 'windows/src-tauri -> target'}
+      - name: Font, icons, Xray bundle
+        shell: pwsh
+        working-directory: windows
+        run: |
+          New-Item -ItemType Directory -Force renderer, src-tauri/icons, src-tauri/resources | Out-Null
+          Invoke-WebRequest 'https://raw.githubusercontent.com/dastyar-io/dastkhat-font/main/Webfonts/fonts/DastkhatBar-Variable.woff2' -OutFile renderer/DastkhatBar-Variable.woff2
+          python -m pip install --quiet pillow
+          python -c "from PIL import Image; im=Image.open('../app/src/main/res/mipmap-xxhdpi/ic_launcher.png').convert('RGBA'); im.resize((32,32)).save('src-tauri/icons/32x32.png'); im.resize((128,128)).save('src-tauri/icons/128x128.png'); im.resize((256,256)).save('src-tauri/icons/128x128@2x.png'); im.save('src-tauri/icons/icon.ico',sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
+          Invoke-WebRequest 'https://github.com/XTLS/Xray-core/releases/latest/download/Xray-windows-64.zip' -OutFile xray.zip
+          Expand-Archive xray.zip -DestinationPath xray-extract -Force
+          Copy-Item xray-extract/xray.exe, xray-extract/geoip.dat, xray-extract/geosite.dat src-tauri/resources/
+      - working-directory: windows
+        run: npm install
+      - name: Build installer
+        uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: windows
+          args: --target x86_64-pc-windows-msvc --bundles nsis
+          tagName: ${{ startsWith(github.ref, 'refs/tags/windows-v') && github.ref_name || '' }}
+          releaseName: 'ArminNg Windows ${{ github.ref_name }}'
+          releaseBody: 'ArminNg for Windows (Tauri 2 + Rust + Xray-core) x64 installer.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArminNg-Windows-x64-Tauri
+          path: windows/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
