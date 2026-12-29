@@ -4,6 +4,7 @@ mod firefox;
 mod proxy;
 mod scanner;
 mod state;
+mod updater;
 mod xray;
 
 use configs::{
@@ -1224,124 +1225,9 @@ struct GhReleaseAsset {
 }
 
 async fn check_github_updates_impl(installed_version: &str) -> Value {
-    let releases_url = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases");
-    let api_url =
-        format!("https://api.github.com/repos/{GITHUB_OWNER}/{GITHUB_REPO}/releases?per_page=30");
-
-    let client = match reqwest::Client::builder()
-        .timeout(Duration::from_secs(12))
-        .user_agent(format!("ArminNg-Windows/{installed_version}"))
-        .build()
-    {
-        Ok(c) => c,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "installedVersion": installed_version,
-                "error": format!("HTTP client error: {e}"),
-                "releasesUrl": releases_url,
-            });
-        }
-    };
-
-    let resp = match client
-        .get(&api_url)
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .await
-    {
-        Ok(r) => r,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "installedVersion": installed_version,
-                "error": if e.is_timeout() { "Update check timed out".into() } else { e.to_string() },
-                "releasesUrl": releases_url,
-            });
-        }
-    };
-
-    if !resp.status().is_success() {
-        return json!({
-            "ok": false,
-            "installedVersion": installed_version,
-            "error": format!("GitHub API returned HTTP {}", resp.status().as_u16()),
-            "releasesUrl": releases_url,
-        });
-    }
-
-    let list: Vec<GhReleaseListItem> = match resp.json().await {
-        Ok(v) => v,
-        Err(e) => {
-            return json!({
-                "ok": false,
-                "installedVersion": installed_version,
-                "error": format!("Failed to parse release metadata: {e}"),
-                "releasesUrl": releases_url,
-            });
-        }
-    };
-
-    let best = list
-        .into_iter()
-        .filter(|r| !r.draft.unwrap_or(false) && !r.prerelease.unwrap_or(false))
-        .filter(|r| {
-            r.tag_name
-                .as_deref()
-                .map(|t| t.to_ascii_lowercase().starts_with("windows-v"))
-                .unwrap_or(false)
-        })
-        .max_by_key(|r| parse_semver(r.tag_name.as_deref().unwrap_or("0.0.0")));
-
-    let Some(rel) = best else {
-        return json!({
-            "ok": true,
-            "installedVersion": installed_version,
-            "latestVersion": installed_version,
-            "latestTag": format!("windows-v{installed_version}"),
-            "hasUpdate": false,
-            "releaseUrl": releases_url,
-            "downloadUrl": releases_url,
-            "publishedAt": Value::Null,
-            "notes": "",
-        });
-    };
-
-    let latest_tag = rel.tag_name.unwrap_or_default();
-    let latest_ver = latest_tag
-        .strip_prefix("windows-v")
-        .or_else(|| latest_tag.strip_prefix("WINDOWS-V"))
-        .or_else(|| latest_tag.strip_prefix('v'))
-        .unwrap_or(&latest_tag)
-        .to_string();
-    let has_update = parse_semver(&latest_ver) > parse_semver(installed_version);
-
-    let html_url = rel.html_url.unwrap_or_else(|| releases_url.clone());
-    let win_asset_url = rel
-        .assets
-        .unwrap_or_default()
-        .into_iter()
-        .find(|a| {
-            a.name
-                .as_deref()
-                .map(|n| n.to_ascii_lowercase().ends_with(".exe"))
-                .unwrap_or(false)
-        })
-        .and_then(|a| a.browser_download_url);
-
-    let notes: String = rel.body.unwrap_or_default().chars().take(600).collect();
-
-    json!({
-        "ok": true,
-        "installedVersion": installed_version,
-        "latestVersion": if latest_ver.is_empty() { installed_version.to_string() } else { latest_ver },
-        "latestTag": if latest_tag.is_empty() { format!("windows-v{installed_version}") } else { latest_tag },
-        "hasUpdate": has_update,
-        "releaseUrl": html_url,
-        "downloadUrl": win_asset_url.unwrap_or(html_url),
-        "publishedAt": rel.published_at,
-        "notes": notes,
-    })
+    // GitHub-primary + Drive fallback with Ed25519-signed manifest,
+    // mirroring Android AppUpdater. See updater.rs.
+    updater::check_updates(installed_version).await
 }
 
 // ============================================================================
@@ -4004,7 +3890,14 @@ pub fn run() {
                 }
             });
 
-            let xray_mgr = Arc::new(XrayManager::new(xray_dir, on_xray_log, on_xray_exit));
+            let bundled_xray_dir = app.path().resource_dir().ok();
+            let xray_mgr = Arc::new(XrayManager::new(
+                xray_dir,
+                bundled_xray_dir,
+                on_xray_log,
+                on_xray_exit,
+            ));
+            xray_mgr.seed_bundled_resources();
             let fx_mgr = Arc::new(FirefoxManager::new(on_fx_log));
             fx_mgr.set_resource_dir(app.path().resource_dir().ok());
             let runtime = Arc::new(AppRuntime {
