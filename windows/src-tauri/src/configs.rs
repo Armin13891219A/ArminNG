@@ -1096,7 +1096,7 @@ fn parse_clash_yaml(text: &str, source_id: &str) -> Vec<ProxyConfig> {
 
     let mut raw_objects: Vec<Value> = Vec::new();
     let mut in_proxies = false;
-    let mut current: Option> = None;
+    let mut current: Option<Map<String, Value>> = None;
     let mut sub_key: Option<String> = None;
 
     for line in text.lines() {
@@ -1499,14 +1499,18 @@ pub fn parse_subscription_content(raw_text: &str, source_id: &str) -> Vec<ProxyC
     let mut results = Vec::new();
     let mut seen = HashSet::new();
 
-    let mut push_unique = |node: Option<ProxyConfig>| {
+    fn push_unique(
+        results: &mut Vec<ProxyConfig>,
+        seen: &mut HashSet<String>,
+        node: Option<ProxyConfig>,
+    ) {
         if let Some(n) = node {
             let key = format!("{}|{}|{}|{}|{}", n.protocol, n.host, n.port, n.name, n.raw);
             if seen.insert(key) {
                 results.push(n);
             }
         }
-    };
+    }
 
     // 1. JSON array or Clash JSON
     if text.starts_with('[') || text.starts_with('{') {
@@ -1514,12 +1518,12 @@ pub fn parse_subscription_content(raw_text: &str, source_id: &str) -> Vec<ProxyC
             if let Some(arr) = json_val.as_array() {
                 for item in arr {
                     if let Some(s) = item.as_str() {
-                        push_unique(parse_single_uri(s, source_id));
+                        push_unique(&mut results, &mut seen, parse_single_uri(s, source_id));
                     } else if item.is_object() {
                         if let Some(raw) = item.get("raw").and_then(|v| v.as_str()) {
-                            push_unique(parse_single_uri(raw, source_id));
+                            push_unique(&mut results, &mut seen, parse_single_uri(raw, source_id));
                         } else {
-                            push_unique(clash_proxy_to_config(item, source_id));
+                            push_unique(&mut results, &mut seen, clash_proxy_to_config(item, source_id));
                         }
                     }
                 }
@@ -1528,7 +1532,7 @@ pub fn parse_subscription_content(raw_text: &str, source_id: &str) -> Vec<ProxyC
                 }
             } else if let Some(proxies) = json_val.get("proxies").and_then(|v| v.as_array()) {
                 for p in proxies {
-                    push_unique(clash_proxy_to_config(p, source_id));
+                    push_unique(&mut results, &mut seen, clash_proxy_to_config(p, source_id));
                 }
                 if !results.is_empty() {
                     return results;
@@ -1542,7 +1546,7 @@ pub fn parse_subscription_content(raw_text: &str, source_id: &str) -> Vec<ProxyC
         let yaml_nodes = parse_clash_yaml(text, source_id);
         if !yaml_nodes.is_empty() {
             for n in yaml_nodes {
-                push_unique(Some(n));
+                push_unique(&mut results, &mut seen, Some(n));
             }
             return results;
         }
@@ -1550,7 +1554,7 @@ pub fn parse_subscription_content(raw_text: &str, source_id: &str) -> Vec<ProxyC
 
     // 3. Direct URI lines
     for line in text.lines() {
-        push_unique(parse_single_uri(line, source_id));
+        push_unique(&mut results, &mut seen, parse_single_uri(line, source_id));
     }
     if !results.is_empty() {
         return results;
@@ -1572,11 +1576,11 @@ pub fn parse_subscription_content(raw_text: &str, source_id: &str) -> Vec<ProxyC
                 || low.contains("hysteria2://")
             {
                 for line in decoded.lines() {
-                    push_unique(parse_single_uri(line, source_id));
+                    push_unique(&mut results, &mut seen, parse_single_uri(line, source_id));
                 }
             } else if has_proxies_section(&decoded) {
                 for n in parse_clash_yaml(&decoded, source_id) {
-                    push_unique(Some(n));
+                    push_unique(&mut results, &mut seen, Some(n));
                 }
             }
         }
