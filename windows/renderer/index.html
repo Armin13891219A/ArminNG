@@ -3193,6 +3193,27 @@
     }
     @media (min-width: 1320px) { :root { --page-pad-x: 44px; } }
 
+    /* --- Fix: engine + mode selector labels must stay one line (Saadi render) --- */
+    .engine-seg { width: 232px; min-width: 232px; flex: 0 0 auto; }
+    .home-mode-seg { width: 186px; min-width: 186px; flex: 0 0 auto; }
+    .engine-seg .capsule-seg-btn,
+    .home-mode-seg .capsule-seg-btn {
+      white-space: nowrap;
+      overflow-wrap: normal;
+      word-break: keep-all;
+      flex: 1 1 0;
+      min-width: max-content;
+    }
+    .engine-seg .capsule-seg-btn span,
+    .home-mode-seg .capsule-seg-btn { white-space: nowrap; }
+    .engine-seg .capsule-seg-btn svg { flex-shrink: 0; }
+    @media (max-width: 560px) {
+      .engine-seg { width: 216px; min-width: 216px; }
+      .home-mode-seg { width: 172px; min-width: 172px; }
+      .engine-seg .capsule-seg-btn { padding: 4px 8px; font-size: 11.5px; gap: 4px; }
+      .home-mode-seg .capsule-seg-btn { padding: 6px 8px; font-size: 12px; }
+    }
+
   </style>
 </head><body>
   <div class="app-shell">
