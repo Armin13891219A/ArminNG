@@ -217,7 +217,7 @@ async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, Strin
     }
     let resp = client
         .get(url)
-        .header("Accept", "application/vnd.github+json")
+        .header("Accept", "application/vnd.github+json, application/json, text/plain, */*")
         .send()
         .await
         .map_err(|e| {
@@ -234,7 +234,33 @@ async fn fetch_text(client: &reqwest::Client, url: &str) -> Result<String, Strin
     if bytes.len() > MAX_MANIFEST_BYTES * 4 {
         return Err("Update metadata too large".into());
     }
-    String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())
+    let mut text = String::from_utf8(bytes.to_vec()).map_err(|e| e.to_string())?;
+    // Google Drive occasionally returns an HTML interstitial/confirm page even for small files.
+    if is_drive_url(url)
+        && (text.trim_start().starts_with("<!DOCTYPE html")
+            || text.contains("confirm=")
+            || text.contains("download_warning"))
+    {
+        if let Some(id) = url.split("id=").nth(1).map(|s| s.split('&').next().unwrap_or(s)) {
+            let confirm_url = format!(
+                "https://drive.usercontent.google.com/download?id={id}&export=download&confirm=t"
+            );
+            let resp2 = client
+                .get(&confirm_url)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?;
+            if resp2.status().is_success() {
+                let bytes2 = resp2.bytes().await.map_err(|e| e.to_string())?;
+                if bytes2.len() <= MAX_MANIFEST_BYTES * 4 {
+                    if let Ok(t2) = String::from_utf8(bytes2.to_vec()) {
+                        text = t2;
+                    }
+                }
+            }
+        }
+    }
+    Ok(text)
 }
 
 fn manifest_result(
@@ -273,10 +299,26 @@ fn manifest_result(
     })
 }
 
-/// GitHub-primary signed-manifest check with Drive fallback. Falls back to
-/// the legacy unsigned GitHub release listing only when no signed manifest
-/// exists yet, so older releases keep working during the transition.
-pub async fn check_updates(installed_version: &str) -> Value {
+async fn check_drive_signed(client: &reqwest::Client, installed_version: &str) -> Result<Value, String> {
+    if DRIVE_WINDOWS_MANIFEST_FILE_ID.is_empty() {
+        return Err("Google Drive mirror is not configured.".into());
+    }
+    let drive_url = drive_download_url(DRIVE_WINDOWS_MANIFEST_FILE_ID);
+    let text = fetch_text(client, &drive_url).await?;
+    let manifest = parse_and_verify_windows_manifest(&text)
+        .ok_or_else(|| "Google Drive manifest signature verification failed (Ed25519) or file not yet published.".to_string())?;
+    Ok(manifest_result(
+        installed_version,
+        &manifest,
+        "drive",
+        &format!("windows-v{}", manifest.version_name),
+        None,
+    ))
+}
+
+/// GitHub-primary signed-manifest check with automatic Google Drive fallback.
+/// Pass `prefer_source = Some("drive")` to check Google Drive directly first.
+pub async fn check_updates_with_source(installed_version: &str, prefer_source: Option<&str>) -> Value {
     let releases_url = format!("https://github.com/{GITHUB_OWNER}/{GITHUB_REPO}/releases");
     let client = match reqwest::Client::builder()
         .timeout(Duration::from_secs(12))
@@ -294,33 +336,50 @@ pub async fn check_updates(installed_version: &str) -> Value {
         }
     };
 
-    let github = check_github_signed(&client, installed_version).await;
-    match github {
-        Ok(value) => value,
-        Err(github_err) => {
-            // Drive fallback: same signed manifest, identical verification.
-            if !DRIVE_WINDOWS_MANIFEST_FILE_ID.is_empty() {
-                let drive_url = drive_download_url(DRIVE_WINDOWS_MANIFEST_FILE_ID);
-                if let Ok(text) = fetch_text(&client, &drive_url).await {
-                    if let Some(manifest) = parse_and_verify_windows_manifest(&text) {
-                        return manifest_result(
-                            installed_version,
-                            &manifest,
-                            "drive",
-                            &format!("windows-v{}", manifest.version_name),
-                            None,
-                        );
+    if prefer_source == Some("drive") {
+        return match check_drive_signed(&client, installed_version).await {
+            Ok(v) => v,
+            Err(drive_err) => match check_github_signed(&client, installed_version).await {
+                Ok(v) => v,
+                Err(gh_err) => json!({
+                    "ok": false,
+                    "installedVersion": installed_version,
+                    "error": format!("Drive: {drive_err} · GitHub: {gh_err}"),
+                    "releasesUrl": releases_url,
+                }),
+            },
+        };
+    }
+
+    match check_github_signed(&client, installed_version).await {
+        Ok(value) => {
+            // If GitHub only had an unsigned legacy release, prefer a valid signed Drive manifest if newer.
+            let is_legacy = value.get("source").and_then(|v| v.as_str()) == Some("github-unsigned-legacy");
+            if is_legacy {
+                if let Ok(drive_val) = check_drive_signed(&client, installed_version).await {
+                    let gh_ver = value.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("0.0.0");
+                    let dr_ver = drive_val.get("latestVersion").and_then(|v| v.as_str()).unwrap_or("0.0.0");
+                    if parse_semver(dr_ver) >= parse_semver(gh_ver) {
+                        return drive_val;
                     }
                 }
             }
-            json!({
+            value
+        }
+        Err(github_err) => match check_drive_signed(&client, installed_version).await {
+            Ok(v) => v,
+            Err(drive_err) => json!({
                 "ok": false,
                 "installedVersion": installed_version,
-                "error": github_err,
+                "error": format!("{github_err} · Drive mirror: {drive_err}"),
                 "releasesUrl": releases_url,
-            })
-        }
+            }),
+        },
     }
+}
+
+pub async fn check_updates(installed_version: &str) -> Value {
+    check_updates_with_source(installed_version, None).await
 }
 
 async fn check_github_signed(

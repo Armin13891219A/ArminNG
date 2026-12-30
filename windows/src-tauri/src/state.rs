@@ -356,6 +356,13 @@ fn default_country_name() -> String {
     "Unknown".into()
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct TrafficSample {
+    pub download_bps: u64,
+    pub upload_bps: u64,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VpnStatus {
@@ -374,6 +381,16 @@ pub struct VpnStatus {
     pub error: Option<String>,
     pub system_proxy_active: bool,
     pub connected_at: Option<u64>,
+    #[serde(default)]
+    pub download_bps: u64,
+    #[serde(default)]
+    pub upload_bps: u64,
+    #[serde(default)]
+    pub download_bytes: u64,
+    #[serde(default)]
+    pub upload_bytes: u64,
+    #[serde(default)]
+    pub traffic_history: Vec<TrafficSample>,
 }
 
 impl Default for VpnStatus {
@@ -390,6 +407,11 @@ impl Default for VpnStatus {
             error: None,
             system_proxy_active: false,
             connected_at: None,
+            download_bps: 0,
+            upload_bps: 0,
+            download_bytes: 0,
+            upload_bytes: 0,
+            traffic_history: Vec::new(),
         }
     }
 }

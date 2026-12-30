@@ -4,6 +4,7 @@ mod firefox;
 mod proxy;
 mod scanner;
 mod state;
+mod traffic;
 mod updater;
 mod xray;
 
@@ -22,7 +23,7 @@ use serde_json::{json, Value};
 use state::{
     load_state, now_ms, save_state, FirefoxAccount, FirefoxAccountPublic, FirefoxPublicState,
     LogEntry, PersistedState, ProxyConfig, PublicState, ScanState, SettingsPatch, SourceItem,
-    SpeedTestState,
+    SpeedTestState, TrafficSample,
     VpnStatus, XrayDownloadProgress, MAX_LOG_ENTRIES,
 };
 use std::collections::{HashMap, HashSet};
@@ -40,6 +41,7 @@ use tauri_plugin_autostart::{MacosLauncher, ManagerExt as AutostartExt};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::watch;
+use traffic::{pick_free_local_port, TrafficCounters, TrafficRelay};
 use xray::{build_xray_config, XrayConfigOptions, XrayManager};
 
 const GITHUB_OWNER: &str = "ArminDevA";
@@ -63,6 +65,8 @@ struct AppRuntime {
     speed_cancel: AtomicBool,
     failed_nodes: StdMutex<HashSet<String>>,
     last_auto_scan_ms: AtomicU64,
+    traffic: Arc<TrafficCounters>,
+    xray_relay: Arc<TrafficRelay>,
     xray: Arc<XrayManager>,
     firefox: Arc<FirefoxManager>,
 }
@@ -522,15 +526,8 @@ async fn connect_vpn_impl_preempt(
             VpnStatus {
                 state: "error".into(),
                 engine: "xray".into(),
-                config_id: None,
-                active_config_snapshot: None,
-                ping_ms: None,
-                exit_ip: None,
-                country_code: None,
-                country_name: None,
                 error: Some(msg.into()),
-                system_proxy_active: false,
-                connected_at: None,
+                ..VpnStatus::default()
             },
         );
         rt.add_log(app, "app", "warn", msg);
@@ -555,13 +552,10 @@ async fn connect_vpn_impl_preempt(
             engine: "xray".into(),
             config_id: Some(target.id.clone()),
             active_config_snapshot: Some(target.clone()),
-            ping_ms: None,
             exit_ip: target.exit_ip.clone(),
             country_code: Some(target.country_code.clone()),
             country_name: Some(target.country_name.clone()),
-            error: None,
-            system_proxy_active: false,
-            connected_at: None,
+            ..VpnStatus::default()
         },
     );
     rt.add_log(
@@ -612,12 +606,20 @@ async fn connect_vpn_impl_preempt(
                 return Err("__CANCELED__".into());
             }
 
+            let internal_socks = pick_free_local_port(
+                settings.socks_port.saturating_add(100),
+                &[settings.socks_port, settings.http_port],
+            );
+            let internal_http = pick_free_local_port(
+                settings.http_port.saturating_add(100),
+                &[settings.socks_port, settings.http_port, internal_socks],
+            );
             let cfg_obj = build_xray_config(
                 &target,
                 &XrayConfigOptions {
-                    socks_port: settings.socks_port,
-                    http_port: settings.http_port,
-                    allow_lan: settings.allow_lan,
+                    socks_port: internal_socks,
+                    http_port: internal_http,
+                    allow_lan: false,
                     bypass_lan: settings.bypass_lan,
                     dns_server: &settings.dns_server,
                     routing_mode: &settings.routing_mode,
@@ -631,7 +633,19 @@ async fn connect_vpn_impl_preempt(
                 },
             )?;
 
-            rt.xray.start(&cfg_obj, settings.socks_port).await?;
+            rt.traffic.reset();
+            rt.xray.start(&cfg_obj, internal_socks).await?;
+            let bind_ip = if settings.allow_lan { "0.0.0.0" } else { "127.0.0.1" };
+            rt.xray_relay
+                .start(
+                    bind_ip,
+                    settings.socks_port,
+                    settings.http_port,
+                    internal_socks,
+                    internal_http,
+                    rt.traffic.clone(),
+                )
+                .await?;
 
             if rt.connect_gen.load(Ordering::SeqCst) != my_gen {
                 return Err("__CANCELED__".into());
@@ -760,9 +774,9 @@ async fn connect_vpn_impl_preempt(
                     exit_ip: updated_snapshot.exit_ip.clone(),
                     country_code: Some(updated_snapshot.country_code.clone()),
                     country_name: Some(updated_snapshot.country_name.clone()),
-                    error: None,
                     system_proxy_active: proxy_active,
                     connected_at: Some(now_ms()),
+                    ..VpnStatus::default()
                 },
             );
             rt.add_log(
@@ -774,6 +788,7 @@ async fn connect_vpn_impl_preempt(
                 ),
             );
             spawn_connection_monitor(app.clone(), rt.clone(), my_gen);
+            spawn_traffic_emitter(app.clone(), rt.clone(), my_gen);
 
             Ok((
                 latency_ms,
@@ -807,6 +822,8 @@ async fn connect_vpn_impl_preempt(
                 })
                 .unwrap_or(false);
             if !superseded {
+                rt.xray_relay.stop();
+                rt.traffic.reset();
                 rt.xray.stop().await;
                 let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
             }
@@ -814,6 +831,8 @@ async fn connect_vpn_impl_preempt(
         }
         Err(message) => {
             rt.add_log(app, "app", "error", &format!("Connect failed: {message}"));
+            rt.xray_relay.stop();
+            rt.traffic.reset();
             rt.xray.stop().await;
             if let Ok(true) = proxy::restore_windows_system_proxy(&rt.proxy_backup_path) {
                 rt.add_log(
@@ -830,13 +849,8 @@ async fn connect_vpn_impl_preempt(
                     engine: "xray".into(),
                     config_id: Some(target.id.clone()),
                     active_config_snapshot: Some(target),
-                    ping_ms: None,
-                    exit_ip: None,
-                    country_code: None,
-                    country_name: None,
                     error: Some(message.clone()),
-                    system_proxy_active: false,
-                    connected_at: None,
+                    ..VpnStatus::default()
                 },
             );
             json!({ "ok": false, "error": message })
@@ -929,15 +943,8 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             VpnStatus {
                 state: "error".into(),
                 engine: "firefox".into(),
-                config_id: None,
-                active_config_snapshot: None,
-                ping_ms: None,
-                exit_ip: None,
-                country_code: None,
-                country_name: None,
                 error: Some(message.clone()),
-                system_proxy_active: false,
-                connected_at: None,
+                ..VpnStatus::default()
             },
         );
         rt.add_log(app, "firefox", "error", &message);
@@ -997,6 +1004,7 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
         raw: String::new(),
         params: Value::Null,
     };
+    rt.traffic.reset();
     rt.set_vpn_status(
         app,
         VpnStatus {
@@ -1004,13 +1012,9 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             engine: "firefox".into(),
             config_id: Some(snap.id.clone()),
             active_config_snapshot: Some(snap.clone()),
-            ping_ms: None,
-            exit_ip: None,
             country_code: Some(snap.country_code.clone()),
             country_name: Some(snap.country_name.clone()),
-            error: None,
-            system_proxy_active: false,
-            connected_at: None,
+            ..VpnStatus::default()
         },
     );
     rt.add_log(app, "firefox", "info", &format!("Connecting Firefox VPN ({})...", snap.name));
@@ -1091,9 +1095,9 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
                 exit_ip: exit_ip.clone(),
                 country_code: Some(cc.clone()),
                 country_name: Some(cn.clone()),
-                error: None,
                 system_proxy_active: proxy_active,
                 connected_at: Some(now_ms()),
+                ..VpnStatus::default()
             },
         );
         rt.add_log(
@@ -1102,6 +1106,7 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             "info",
             &format!("Firefox VPN connected. Probe latency: {latency_ms}ms."),
         );
+        spawn_traffic_emitter(app.clone(), rt.clone(), my_gen);
         Ok((latency_ms, exit_ip, cc, cn))
     }
     .await;
@@ -1116,11 +1121,13 @@ async fn connect_firefox_impl(app: &AppHandle, rt: &Arc<AppRuntime>) -> Value {
             "countryName": cn,
         }),
         Err(err) if err == "__CANCELED__" => {
+            rt.traffic.reset();
             rt.firefox.stop().await;
             let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
             json!({ "ok": false, "canceled": true })
         }
         Err(message) => {
+            rt.traffic.reset();
             rt.firefox.stop().await;
             let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
             fail(rt, app, message, false)
@@ -1134,6 +1141,8 @@ async fn disconnect_vpn_impl(app: &AppHandle, rt: &Arc<AppRuntime>, silent: bool
     if let Ok(mut f) = rt.failed_nodes.lock() {
         f.clear();
     }
+    rt.xray_relay.stop();
+    rt.traffic.reset();
     rt.xray.stop().await;
     rt.firefox.stop().await;
 
@@ -1435,6 +1444,54 @@ async fn add_subscription_impl(
 /// Auto-failover + idle-disconnect monitor. Spawned on each successful
 /// Xray connect; exits when the connect generation moves on (disconnect,
 /// next node, reload) so stale monitors never act.
+fn spawn_traffic_emitter(app: AppHandle, rt: Arc<AppRuntime>, gen: u64) {
+    tauri::async_runtime::spawn(async move {
+        let mut prev_up = rt.traffic.snapshot().0;
+        let mut prev_down = rt.traffic.snapshot().1;
+        let mut history: Vec<TrafficSample> = Vec::with_capacity(30);
+        let mut last_tick = std::time::Instant::now();
+        loop {
+            tokio::time::sleep(Duration::from_millis(1000)).await;
+            if rt.connect_gen.load(Ordering::SeqCst) != gen || rt.is_quitting.load(Ordering::SeqCst) {
+                return;
+            }
+            let now = std::time::Instant::now();
+            let elapsed = now.duration_since(last_tick).as_secs_f64().max(0.2);
+            last_tick = now;
+            let (cur_up, cur_down) = rt.traffic.snapshot();
+            let up_bps = (cur_up.saturating_sub(prev_up) as f64 / elapsed).round() as u64;
+            let down_bps = (cur_down.saturating_sub(prev_down) as f64 / elapsed).round() as u64;
+            prev_up = cur_up;
+            prev_down = cur_down;
+
+            history.push(TrafficSample {
+                download_bps: down_bps,
+                upload_bps: up_bps,
+            });
+            if history.len() > 30 {
+                history.remove(0);
+            }
+
+            let updated = rt.vpn_status.lock().ok().and_then(|mut v| {
+                if v.state != "connected" {
+                    return None;
+                }
+                v.download_bps = down_bps;
+                v.upload_bps = up_bps;
+                v.download_bytes = cur_down;
+                v.upload_bytes = cur_up;
+                v.traffic_history = history.clone();
+                Some(v.clone())
+            });
+            if let Some(snap) = updated {
+                let _ = app.emit("event:vpnStatus", &snap);
+            } else {
+                return;
+            }
+        }
+    });
+}
+
 fn spawn_connection_monitor(app: AppHandle, rt: Arc<AppRuntime>, gen: u64) {
     tauri::async_runtime::spawn(async move {
         let mut consecutive_failures = 0u32;
@@ -3764,26 +3821,35 @@ fn logs_clear(app: AppHandle) -> Value {
 }
 
 #[tauri::command]
-async fn app_check_updates(app: AppHandle) -> Value {
+async fn app_check_updates(app: AppHandle, source: Option<String>) -> Value {
     let rt = app.state::<Arc<AppRuntime>>().inner().clone();
     let installed = app.package_info().version.to_string();
+    let prefer_drive = source.as_deref() == Some("drive");
     rt.add_log(
         &app,
         "app",
         "info",
-        "Checking GitHub Releases (windows-v*) for updates...",
+        if prefer_drive {
+            "Checking Google Drive mirror for updates..."
+        } else {
+            "Checking GitHub Releases (with Google Drive fallback) for updates..."
+        },
     );
-    let res = check_github_updates_impl(&installed).await;
+    let res = updater::check_updates_with_source(&installed, source.as_deref()).await;
     if res.get("ok").and_then(|v| v.as_bool()).unwrap_or(false) {
         let latest = res
             .get("latestVersion")
             .and_then(|v| v.as_str())
             .unwrap_or(&installed);
+        let src = res
+            .get("source")
+            .and_then(|v| v.as_str())
+            .unwrap_or("github");
         rt.add_log(
             &app,
             "app",
             "info",
-            &format!("Latest Windows release: v{latest} (installed: v{installed})"),
+            &format!("Latest Windows release via {src}: v{latest} (installed: v{installed})"),
         );
     } else {
         let err = res
@@ -3954,8 +4020,7 @@ pub fn run() {
                                     error: Some(format!(
                                         "Xray core exited unexpectedly (code {code_str})"
                                     )),
-                                    system_proxy_active: false,
-                                    connected_at: None,
+                                    ..VpnStatus::default()
                                 },
                             );
                         }
@@ -3978,7 +4043,9 @@ pub fn run() {
                 on_xray_exit,
             ));
             xray_mgr.seed_bundled_resources();
-            let fx_mgr = Arc::new(FirefoxManager::new(on_fx_log));
+            let traffic_counters = TrafficCounters::new();
+            let xray_relay = TrafficRelay::new();
+            let fx_mgr = Arc::new(FirefoxManager::new(on_fx_log, traffic_counters.clone()));
             fx_mgr.set_resource_dir(app.path().resource_dir().ok());
             let runtime = Arc::new(AppRuntime {
                 data_dir,
@@ -4000,6 +4067,8 @@ pub fn run() {
                 speed_cancel: AtomicBool::new(false),
                 failed_nodes: StdMutex::new(HashSet::new()),
                 last_auto_scan_ms: AtomicU64::new(now_ms()),
+                traffic: traffic_counters,
+                xray_relay,
                 xray: xray_mgr,
                 firefox: fx_mgr,
             });
@@ -4160,6 +4229,7 @@ pub fn run() {
                         let _ = tx.send(true);
                     }
                 }
+                rt.xray_relay.stop();
                 rt.xray.stop_sync();
                 rt.firefox.stop_sync();
                 let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);

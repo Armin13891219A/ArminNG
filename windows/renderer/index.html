@@ -3607,6 +3607,399 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
 .fastest-region-card{border-color:var(--status-green-border,rgba(45,212,126,.55))!important}
 @media (prefers-reduced-motion:reduce){.telemetry-btn.busy .android-icon,.scanner-primary.running .run-dot{animation:none!important}}
 </style>
+
+<style id="v207-parity-fixes">
+  /* 1. Fix RTL slide-over clipping on Settings & Logs (specificity beats html[dir=rtl] #screenSettings) */
+  @media (min-width: 900px) {
+    html #screenLogs,
+    html #screenSettings,
+    html[dir="rtl"] #screenLogs,
+    html[dir="rtl"] #screenSettings {
+      position: absolute !important;
+      inset: 0 !important;
+      width: 100% !important;
+      height: 100% !important;
+      background: var(--canvas) !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      padding: 24px 32px 36px !important;
+      box-sizing: border-box !important;
+      z-index: 45 !important;
+    }
+    html #screenLogs.overlay-open,
+    html #screenSettings.overlay-open,
+    html[dir="rtl"] #screenLogs.overlay-open,
+    html[dir="rtl"] #screenSettings.overlay-open {
+      opacity: 1 !important;
+      transform: translate3d(0, 0, 0) !important;
+      pointer-events: auto !important;
+    }
+    html #screenLogs:not(.overlay-open),
+    html #screenSettings:not(.overlay-open) {
+      opacity: 0 !important;
+      pointer-events: none !important;
+      transform: translate3d(-24px, 0, 0) !important;
+    }
+    html[dir="rtl"] #screenLogs:not(.overlay-open),
+    html[dir="rtl"] #screenSettings:not(.overlay-open) {
+      transform: translate3d(24px, 0, 0) !important;
+    }
+  }
+  @media (max-width: 899px) {
+    html #screenLogs,
+    html #screenSettings {
+      padding: 14px 18px 124px !important;
+      overflow-x: hidden !important;
+    }
+  }
+
+  /* 2. Android-parity centered single-column Settings layout */
+  #screenSettings .settings-header,
+  #screenSettings .settings-tabs,
+  #screenSettings .settings-pane {
+    max-width: 680px !important;
+    width: 100% !important;
+    margin-inline: auto !important;
+    box-sizing: border-box !important;
+  }
+  #screenSettings .settings-header {
+    padding: 4px 0 12px !important;
+    margin-bottom: 6px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: space-between !important;
+  }
+  #screenSettings .settings-tabs {
+    margin-bottom: 18px !important;
+    max-width: 680px !important;
+  }
+  #screenSettings .settings-grid {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 16px !important;
+  }
+  #screenSettings .settings-col {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 0 !important;
+    min-width: 0 !important;
+  }
+  #screenSettings .section-title-sm {
+    font-size: 12px !important;
+    font-weight: 700 !important;
+    color: var(--ink-secondary) !important;
+    margin: 18px 4px 8px !important;
+    letter-spacing: 0 !important;
+  }
+  #screenSettings .settings-pane > .section-title-sm:first-child,
+  #screenSettings .settings-col:first-child > .section-title-sm:first-child {
+    margin-top: 0 !important;
+  }
+  #screenSettings .settings-card {
+    border-radius: 22px !important;
+    padding: 18px 20px !important;
+    background: var(--surface) !important;
+    border: 1px solid var(--hairline) !important;
+    box-sizing: border-box !important;
+  }
+  #screenSettings .setting-label-row {
+    margin-top: 16px !important;
+    margin-bottom: 8px !important;
+  }
+  #screenSettings .setting-label-row:first-child {
+    margin-top: 0 !important;
+  }
+  #screenSettings .scanner-wide-grid {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) !important;
+    gap: 12px !important;
+  }
+  /* Balanced 4x2 Material You accent cookie swatch grid (zero orphans) */
+  #screenSettings .accent-row {
+    display: grid !important;
+    grid-template-columns: repeat(4, minmax(0, 1fr)) !important;
+    gap: 10px 6px !important;
+    overflow: visible !important;
+    padding: 4px 0 2px !important;
+    justify-items: center !important;
+  }
+  #screenSettings .accent-swatch {
+    width: 100% !important;
+    min-width: 0 !important;
+    padding: 6px 4px !important;
+    border-radius: 16px !important;
+    transition: background-color 0.16s ease, transform 0.14s ease !important;
+  }
+  #screenSettings .accent-swatch:hover {
+    background: var(--surface-elevated) !important;
+  }
+  #screenSettings .accent-swatch:active {
+    transform: scale(0.95) !important;
+  }
+
+  /* Logs overlay centered balanced layout */
+  #screenLogs .logs-header,
+  #screenLogs .logs-filter-seg,
+  #screenLogs .logs-console {
+    max-width: 920px !important;
+    width: 100% !important;
+    margin-inline: auto !important;
+    box-sizing: border-box !important;
+  }
+  #screenLogs .logs-header {
+    padding: 4px 0 12px !important;
+    margin-bottom: 4px !important;
+  }
+  #screenLogs .logs-filter-seg {
+    max-width: 520px !important;
+    margin-inline: 0 !important;
+  }
+  @media (min-width: 900px) {
+    #screenLogs .logs-filter-seg {
+      margin-inline: auto !important;
+      max-width: 920px !important;
+    }
+  }
+
+  /* Dual update buttons (GitHub + Google Drive) */
+  .update-btn-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+    gap: 10px;
+    margin-top: 2px;
+  }
+  .update-btn-row .tonal-btn {
+    width: 100% !important;
+    height: 40px !important;
+    padding: 0 12px !important;
+    font-size: 12.5px !important;
+    gap: 6px !important;
+    white-space: nowrap !important;
+  }
+  .update-download-row {
+    display: none;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin-top: 12px;
+  }
+  .update-download-row.visible {
+    display: grid;
+  }
+  .update-download-row.dual {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+  .update-download-row .update-install-btn {
+    display: none !important;
+    margin-top: 0 !important;
+    height: 42px !important;
+    font-size: 13px !important;
+  }
+  .update-download-row .update-install-btn.visible {
+    display: flex !important;
+  }
+  .update-drive-btn {
+    display: none;
+    height: 42px;
+    border-radius: var(--radius-pill);
+    background: var(--surface-elevated);
+    border: 1px solid var(--hairline-strong);
+    color: var(--ink-primary);
+    align-items: center;
+    justify-content: center;
+    font-size: 13px;
+    font-weight: 700;
+    padding: 0 14px;
+    cursor: pointer;
+    transition: background-color 0.16s ease, transform 0.14s ease;
+  }
+  .update-drive-btn:hover { background: var(--surface-hover); }
+  .update-drive-btn.visible { display: flex; }
+
+  /* 3. Wide Home vertical rhythm: Hero + Server + Connected Telemetry + Sparkline all fit */
+  @media (min-width: 900px) {
+    #screenHome {
+      padding: 16px 26px 18px !important;
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+    }
+    #screenConfigs {
+      padding: 16px 24px 24px !important;
+    }
+    #screenHome .home-engine-row {
+      margin-top: 8px !important;
+    }
+    #screenHome .home-meta-line {
+      margin-top: 6px !important;
+      font-size: 11px !important;
+    }
+    #screenHome .hero-zone {
+      margin: 4px 0 0 !important;
+      padding: 6px 0 2px !important;
+    }
+    #screenHome .hero-btn,
+    #screenHome .hero-fx-canvas {
+      width: 204px !important;
+      height: 204px !important;
+    }
+    #screenHome .hero-labels {
+      margin-top: 4px !important;
+      margin-bottom: 10px !important;
+      padding-bottom: 0 !important;
+    }
+    #screenHome .hero-title {
+      font-size: 22px !important;
+    }
+    #screenHome .hero-subtitle {
+      font-size: 12.5px !important;
+    }
+    #screenHome .server-card {
+      padding: 11px 14px !important;
+      border-radius: 18px !important;
+    }
+    #screenHome .telemetry-wrap.open {
+      margin-top: 10px !important;
+    }
+    #screenHome .telemetry-card {
+      padding: 12px 14px !important;
+      gap: 9px !important;
+      border-radius: 20px !important;
+    }
+    #screenHome .telemetry-value {
+      font-size: 17px !important;
+    }
+    #screenHome .traffic-spark {
+      height: 58px !important;
+      border-radius: 12px !important;
+    }
+    #screenHome .telemetry-btn {
+      height: 35px !important;
+    }
+    #screenHome .speed-hint {
+      font-size: 10px !important;
+    }
+    #screenHome .scanner-summary-card {
+      margin-top: 10px !important;
+      padding: 10px 14px !important;
+    }
+  }
+  @media (min-width: 900px) and (max-height: 780px) {
+    #screenHome .home-engine-row {
+      margin-top: 6px !important;
+    }
+    #screenHome .hero-zone {
+      margin: 2px 0 0 !important;
+      padding: 2px 0 0 !important;
+    }
+    #screenHome .hero-btn,
+    #screenHome .hero-fx-canvas {
+      width: 162px !important;
+      height: 162px !important;
+    }
+    #screenHome .hero-labels {
+      margin-top: 2px !important;
+      margin-bottom: 6px !important;
+    }
+    #screenHome .hero-title {
+      font-size: 19px !important;
+    }
+    #screenHome .hero-subtitle {
+      font-size: 11.5px !important;
+    }
+    #screenHome .server-card {
+      padding: 9px 12px !important;
+    }
+    #screenHome .telemetry-wrap.open {
+      margin-top: 8px !important;
+    }
+    #screenHome .telemetry-card {
+      padding: 10px 12px !important;
+      gap: 7px !important;
+    }
+    #screenHome .traffic-spark {
+      height: 52px !important;
+    }
+    #screenHome .telemetry-btn {
+      height: 32px !important;
+      font-size: 11px !important;
+    }
+    #screenHome .speed-hint {
+      display: none !important;
+    }
+  }
+
+  /* 3b. Honest LTR formatting for numbers/units/ports inside RTL Persian UI & compact log badges */
+  .telemetry-value,
+  .telemetry-sub,
+  .home-meta-line,
+  .speed-result {
+    direction: ltr !important;
+    unicode-bidi: isolate !important;
+  }
+  .log-src,
+  .log-source,
+  .log-badge {
+    align-self: flex-start !important;
+    flex-shrink: 0 !important;
+    height: auto !important;
+    line-height: 1.4 !important;
+    padding: 2px 7px !important;
+  }
+
+  /* 4. Real JS Damped Spring Capsule Pill (zero competing CSS transform transition) */
+  .capsule-seg {
+    position: relative !important;
+    height: 42px !important;
+    border-radius: 21px !important;
+    padding: 4px !important;
+    overflow: hidden !important;
+  }
+  .engine-seg {
+    height: 36px !important;
+    padding: 3px !important;
+  }
+  .capsule-seg-pill {
+    position: absolute !important;
+    top: 4px !important;
+    bottom: 4px !important;
+    left: 0 !important;
+    right: auto !important;
+    transition: background-color 0.2s ease, box-shadow 0.2s ease !important;
+    transform-origin: center center !important;
+    will-change: transform, width !important;
+    border-radius: 999px !important;
+  }
+  .engine-seg .capsule-seg-pill {
+    top: 3px !important;
+    bottom: 3px !important;
+  }
+  html[dir="rtl"] .capsule-seg-pill {
+    left: 0 !important;
+    right: auto !important;
+  }
+  #navActivePill {
+    left: 0 !important;
+    right: auto !important;
+    transition: background-color 0.2s ease !important;
+    transform-origin: center center !important;
+    will-change: transform, width !important;
+  }
+  html[dir="rtl"] #navActivePill {
+    left: 0 !important;
+    right: auto !important;
+  }
+  .capsule-seg-btn {
+    transition: color 0.18s ease !important;
+  }
+  .capsule-seg-btn:active {
+    transform: scale(0.97);
+  }
+  .traffic-empty {
+    font-size: 11px;
+    color: var(--ink-muted);
+    background: transparent;
+    pointer-events: none;
+  }
+</style>
 </head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
@@ -4017,14 +4410,23 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
             <div class="settings-col">
               <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
               <div class="m3-card settings-card">
-                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.1</div>
-                <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases for new ArminNg Windows builds.</div>
-                <button class="tonal-btn" id="btnCheckUpdates" style="width:100%">
-                  <svg class="android-icon icon-download" data-android-icon="DownloadIcon" width="17" height="17" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 16V62"/><path d="M34 46L50 62L66 46"/><path d="M20 64V78C20 84 24 86 30 86H70C76 86 80 84 80 78V64"/></svg>
-                  <span data-i18n="checkForUpdate">Check for update</span>
-                </button>
+                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.7</div>
+                <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases with automatic Google Drive fallback.</div>
+                <div class="update-btn-row">
+                  <button class="tonal-btn" id="btnCheckUpdates">
+                    <svg class="android-icon icon-download" data-android-icon="DownloadIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 16V62"/><path d="M34 46L50 62L66 46"/><path d="M20 64V78C20 84 24 86 30 86H70C76 86 80 84 80 78V64"/></svg>
+                    <span data-i18n="checkForUpdate">GitHub Check</span>
+                  </button>
+                  <button class="tonal-btn" id="btnCheckUpdatesDrive">
+                    <svg class="android-icon icon-cloud" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M27 72H73C82 72 88 66 88 57C88 49 82 43 74 42C72 28 60 20 46 22C34 24 25 34 25 46C17 48 12 54 12 61C12 67 18 72 27 72Z"/></svg>
+                    <span data-i18n="checkDriveUpdate">Drive Check</span>
+                  </button>
+                </div>
                 <div class="update-status" id="updateStatusText"></div>
-                <button class="update-install-btn" id="btnOpenRelease" data-i18n="downloadUpdate">Download new version</button>
+                <div class="update-download-row" id="updateDownloadRow">
+                  <button class="update-install-btn" id="btnOpenRelease" data-i18n="downloadUpdate">Download new version</button>
+                  <button class="update-drive-btn" id="btnOpenDriveRelease" data-i18n="downloadDriveUpdate">Google Drive</button>
+                </div>
               </div>
 
               <div class="section-title-sm" data-i18n="about">About</div>
@@ -4044,7 +4446,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
                     </div>
                     <div style="min-width:0">
                       <div class="setting-row-title">ArminNg for Windows</div>
-                      <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.0.1 · Tauri 2 · Rust</div>
+                      <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.0.7 · Tauri 2 · Rust</div>
                     </div>
                   </div>
                   <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
@@ -4542,7 +4944,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         // Logs & Updates
         getLogs: () => tauriInvoke('logs_get'),
         clearLogs: () => tauriInvoke('logs_clear'),
-        checkUpdates: () => tauriInvoke('app_check_updates'),
+        checkUpdates: (source) => tauriInvoke('app_check_updates', { source: source || null }),
 
         // Push events
         onVpnStatus: (cb) => tauriSubscribe('event:vpnStatus', cb),
@@ -4866,9 +5268,11 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           open: 'Open',
           appUpdates: 'App updates',
           installedVersion: 'Installed: v{v}',
-          updatesDesc: 'Checks official GitHub Releases for new ArminNg Windows builds.',
-          checkForUpdate: 'Check for update',
-          downloadUpdate: 'Download new version',
+          updatesDesc: 'Checks official GitHub Releases with automatic Google Drive fallback.',
+          checkForUpdate: 'GitHub Check',
+          checkDriveUpdate: 'Drive Check',
+          downloadUpdate: 'Download (GitHub)',
+          downloadDriveUpdate: 'Download (Drive)',
           about: 'About',
           xrayCore: 'Xray-core binary',
           firefoxCore: 'Firefox VPN engine',
@@ -5107,9 +5511,11 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           open: 'باز کردن',
           appUpdates: 'به‌روزرسانی برنامه',
           installedVersion: 'نسخه نصب‌شده: v{v}',
-          updatesDesc: 'بررسی نسخه‌های جدید ویندوز در GitHub Releases.',
-          checkForUpdate: 'بررسی نسخه جدید',
-          downloadUpdate: 'دانلود نسخه جدید',
+          updatesDesc: 'بررسی نسخه‌های جدید در GitHub Releases با جایگزین خودکار گوگل درایو.',
+          checkForUpdate: 'بررسی از گیت‌هاب',
+          checkDriveUpdate: 'بررسی از درایو',
+          downloadUpdate: 'دانلود (گیت‌هاب)',
+          downloadDriveUpdate: 'دانلود (درایو)',
           about: 'درباره برنامه',
           xrayCore: 'هسته Xray-core',
           firefoxCore: 'موتور Firefox VPN',
@@ -5439,6 +5845,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
       const NODES_PAGE_SIZE = 100;
       let renameTargetSourceId = null;
       let latestReleaseDownloadUrl = null;
+      let latestReleaseDriveUrl = null;
       let lastXrayProgress = null;
       let smartPasteBusy = false;
 
@@ -5663,8 +6070,10 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
 
       function applyLanguage() {
         const isFa = state.settings.language === 'fa';
+        const nextDir = isFa ? 'rtl' : 'ltr';
+        const dirChanged = document.documentElement.dir !== nextDir;
         document.documentElement.lang = isFa ? 'fa' : 'en';
-        document.documentElement.dir = isFa ? 'rtl' : 'ltr';
+        document.documentElement.dir = nextDir;
 
         document.querySelectorAll('[data-i18n]').forEach((node) => {
           node.textContent = t(node.getAttribute('data-i18n'));
@@ -5681,37 +6090,175 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         $('btnWideSettings').title = `${t('settings')} (Ctrl+4)`;
         updateMaximizeButton(state.isMaximized);
 
-        positionPill($('navActivePill'), activeNav);
-        positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(state.settings.theme));
-        positionSeg($('langSeg'), $('langSegPill'), isFa ? 0 : 1);
-        positionSeg($('settingsTabs'), $('settingsTabsPill'), ['general', 'vpn', 'scanner'].indexOf(activeSettingsTab));
-        positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray', 'firefox'].indexOf(activeLogFilter));
-        positionSeg($('addModeSeg'), $('addModePill'), ['smart', 'sub', 'file'].indexOf(activeAddTab));
-        positionSeg($('fxTabSeg'), $('fxTabPill'), ['servers', 'accounts'].indexOf(activeFxTab));
-        positionSeg($('scanMethodSeg'), $('scanMethodPill'), state.settings.scanMethod === 'tcp' ? 1 : 0);
-        positionSeg($('scanModeSeg'), $('scanModePill'), state.settings.scanMode === 'cold' ? 1 : 0);
-        positionSeg($('homeModeSeg'), $('homeModePill'), 0);
+        positionPill($('navActivePill'), activeNav, dirChanged);
+        positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(state.settings.theme), dirChanged);
+        positionSeg($('langSeg'), $('langSegPill'), isFa ? 0 : 1, dirChanged);
+        positionSeg($('settingsTabs'), $('settingsTabsPill'), ['general', 'vpn', 'scanner'].indexOf(activeSettingsTab), dirChanged);
+        positionSeg($('logsFilterSeg'), $('logsFilterPill'), ['all', 'app', 'xray', 'firefox'].indexOf(activeLogFilter), dirChanged);
+        positionSeg($('addModeSeg'), $('addModePill'), ['smart', 'sub', 'file'].indexOf(activeAddTab), dirChanged);
+        positionSeg($('fxTabSeg'), $('fxTabPill'), ['servers', 'accounts'].indexOf(activeFxTab), dirChanged);
+        positionSeg($('scanMethodSeg'), $('scanMethodPill'), state.settings.scanMethod === 'tcp' ? 1 : 0, dirChanged);
+        positionSeg($('scanModeSeg'), $('scanModePill'), state.settings.scanMode === 'cold' ? 1 : 0, dirChanged);
+        positionSeg($('homeModeSeg'), $('homeModePill'), 0, dirChanged);
 
         const engIdx = state.settings.vpnEngine === 'firefox' ? 1 : 0;
-        positionSeg($('homeEngineSeg'), $('homeEnginePill'), engIdx);
-        positionSeg($('settingsEngineSeg'), $('settingsEnginePill'), engIdx);
+        positionSeg($('homeEngineSeg'), $('homeEnginePill'), engIdx, dirChanged);
+        positionSeg($('settingsEngineSeg'), $('settingsEnginePill'), engIdx, dirChanged);
 
         renderRuntimeInfo();
         if (lastXrayProgress) renderXrayDownloadProgress(lastXrayProgress);
+        if (dirChanged) requestAnimationFrame(() => snapAllSpringPills(true));
       }
 
-      function positionPill(pillEl, index) {
+      // Real JS damped spring engine for all .capsule-seg pills and #navActivePill
+      // Measures actual button geometry (works identically in LTR/RTL and with variable-width Persian labels).
+      const springStates = new WeakMap();
+      let springRaf = null;
+      const SPRING_STIFFNESS = 380;
+      const SPRING_DAMPING = 24;
+      const SPRING_MASS = 0.9;
+
+      function measurePillTarget(pillEl, index) {
+        const host = pillEl && pillEl.parentElement;
+        if (!host) return null;
+        const btns = Array.from(host.querySelectorAll('.capsule-seg-btn, .nav-item'));
+        const btn = btns[index];
+        if (!btn) return null;
+        const hostW = host.clientWidth;
+        if (hostW <= 0 || btn.offsetWidth <= 0) return null;
+        return { x: btn.offsetLeft, w: btn.offsetWidth };
+      }
+
+      function applyPillGeometry(pillEl, x, w, vx) {
+        const speed = Math.abs(vx || 0);
+        const stretch = Math.min(0.085, speed * 0.000105);
+        const sx = 1 + stretch;
+        const sy = 1 / Math.pow(sx, 0.48);
+        pillEl.style.width = `${w.toFixed(2)}px`;
+        pillEl.style.transform = `translate3d(${x.toFixed(2)}px, 0, 0) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`;
+      }
+
+      function tickSprings(now) {
+        let active = false;
+        for (const s of activeSpringList) {
+          const dt = Math.min(0.032, Math.max(0.001, (now - s.lastTime) / 1000));
+          s.lastTime = now;
+          const ax = (-SPRING_STIFFNESS * (s.x - s.tx) - SPRING_DAMPING * s.vx) / SPRING_MASS;
+          const aw = (-SPRING_STIFFNESS * (s.w - s.tw) - SPRING_DAMPING * s.vw) / SPRING_MASS;
+          s.vx += ax * dt;
+          s.vw += aw * dt;
+          s.x += s.vx * dt;
+          s.w += s.vw * dt;
+
+          const done =
+            Math.abs(s.x - s.tx) < 0.2 &&
+            Math.abs(s.w - s.tw) < 0.2 &&
+            Math.abs(s.vx) < 0.6 &&
+            Math.abs(s.vw) < 0.6;
+          if (done) {
+            s.x = s.tx; s.w = s.tw; s.vx = 0; s.vw = 0;
+            applyPillGeometry(s.el, s.x, s.w, 0);
+            s.running = false;
+          } else {
+            applyPillGeometry(s.el, s.x, s.w, s.vx);
+            active = true;
+          }
+        }
+        // Compact settled entries
+        for (let i = activeSpringList.length - 1; i >= 0; i--) {
+          if (!activeSpringList[i].running) activeSpringList.splice(i, 1);
+        }
+        if (active && activeSpringList.length > 0) {
+          springRaf = requestAnimationFrame(tickSprings);
+        } else {
+          springRaf = null;
+        }
+      }
+
+      const activeSpringList = [];
+
+      function positionPill(pillEl, index, instant = false) {
         if (!pillEl) return;
-        const dirSign = document.documentElement.dir === 'rtl' ? -1 : 1;
-        pillEl.style.transform = `translate3d(${dirSign * index * 100}%, 0, 0)`;
+        pillEl.dataset.activeIdx = String(index);
+        const target = measurePillTarget(pillEl, index);
+        if (!target) {
+          // Host is hidden (e.g., inactive tab or modal); re-snap once visible
+          pillEl.dataset.pendingSnap = '1';
+          return;
+        }
+        delete pillEl.dataset.pendingSnap;
+
+        let s = springStates.get(pillEl);
+        const snapNow = instant || !s || reducedMotionMQ.matches;
+        if (!s) {
+          s = { el: pillEl, x: target.x, w: target.w, vx: 0, vw: 0, tx: target.x, tw: target.w, lastTime: performance.now(), running: false };
+          springStates.set(pillEl, s);
+        }
+        s.tx = target.x;
+        s.tw = target.w;
+
+        if (snapNow) {
+          s.x = target.x; s.w = target.w; s.vx = 0; s.vw = 0; s.running = false;
+          applyPillGeometry(pillEl, s.x, s.w, 0);
+          return;
+        }
+
+        if (Math.abs(s.x - s.tx) < 0.2 && Math.abs(s.w - s.tw) < 0.2 && !s.running) {
+          applyPillGeometry(pillEl, s.tx, s.tw, 0);
+          return;
+        }
+        s.lastTime = performance.now();
+        if (!s.running) {
+          s.running = true;
+          activeSpringList.push(s);
+        }
+        if (!springRaf) {
+          springRaf = requestAnimationFrame(tickSprings);
+        }
       }
 
-      function positionSeg(segEl, pillEl, index) {
+      function snapAllSpringPills(instant = true, onlyPending = false) {
+        document.querySelectorAll('.capsule-seg-pill, #navActivePill').forEach((pill) => {
+          if (onlyPending && pill.dataset.pendingSnap !== '1') return;
+          const host = pill.parentElement;
+          if (!host) return;
+          const btns = Array.from(host.querySelectorAll('.capsule-seg-btn, .nav-item'));
+          let idx = btns.findIndex((b) => b.classList.contains('active'));
+          if (idx < 0 && pill.dataset.activeIdx != null) idx = parseInt(pill.dataset.activeIdx, 10) || 0;
+          if (idx >= 0) positionPill(pill, idx, instant);
+        });
+      }
+
+      if (window.ResizeObserver) {
+        const lastHostWidths = new WeakMap();
+        const pillRO = new ResizeObserver((entries) => {
+          for (const entry of entries) {
+            const host = entry.target;
+            const w = host.clientWidth;
+            const prev = lastHostWidths.get(host);
+            if (w > 0 && prev !== w) {
+              lastHostWidths.set(host, w);
+              const pill = host.querySelector('.capsule-seg-pill, #navActivePill');
+              if (pill) {
+                const btns = Array.from(host.querySelectorAll('.capsule-seg-btn, .nav-item'));
+                let idx = btns.findIndex((b) => b.classList.contains('active'));
+                if (idx < 0 && pill.dataset.activeIdx != null) idx = parseInt(pill.dataset.activeIdx, 10) || 0;
+                if (idx >= 0) positionPill(pill, idx, true);
+              }
+            }
+          }
+        });
+        document.querySelectorAll('.capsule-seg, #bottomNav').forEach((el) => pillRO.observe(el));
+      }
+      window.addEventListener('resize', () => snapAllSpringPills(true));
+
+      function positionSeg(segEl, pillEl, index, instant = false) {
         const safeIdx = Math.max(0, index);
-        positionPill(pillEl, safeIdx);
-        if (!segEl) return;
-        const btns = Array.from(segEl.querySelectorAll('.capsule-seg-btn'));
-        btns.forEach((b, i) => b.classList.toggle('active', i === safeIdx));
+        if (segEl) {
+          const btns = Array.from(segEl.querySelectorAll('.capsule-seg-btn'));
+          btns.forEach((b, i) => b.classList.toggle('active', i === safeIdx));
+        }
+        positionPill(pillEl, safeIdx, instant);
       }
 
       // ======================================================================
@@ -6085,22 +6632,80 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           $('telemetryPingValue').textContent = (typeof vpn.pingMs === 'number' && vpn.pingMs > 0) ? vpn.pingMs + ' ms' : '--';
           const ps = $('pingTestSub');
           if (ps && !ps.dataset.locked) ps.textContent = vpn.engine === 'firefox' ? ('FO:' + (vpn.firefoxServerIndex ?? vpn.foIndex ?? '--')) : 'XRAY';
-          // TrafficSparkline from real backend history only; honest empty otherwise
+          // TrafficSparkline from real backend history only; honest empty state before stream starts
           const hist = Array.isArray(vpn.trafficHistory) ? vpn.trafficHistory : (Array.isArray(vpn.traffic) ? vpn.traffic : []);
-          const pts = hist.map((h) => ({ d: Number(h.downloadBps ?? h.down ?? h.rx ?? NaN), u: Number(h.uploadBps ?? h.up ?? h.tx ?? NaN) })).filter((h) => isFinite(h.d) || isFinite(h.u));
-          const empty = $('trafficEmpty'); if (empty) empty.style.display = pts.length > 1 ? 'none' : 'flex';
+          const pts = hist
+            .map((h) => ({ d: Number(h.downloadBps ?? h.down ?? h.rx ?? 0), u: Number(h.uploadBps ?? h.up ?? h.tx ?? 0) }))
+            .filter((h) => isFinite(h.d) && isFinite(h.u));
+          const empty = $('trafficEmpty');
+          if (empty) empty.style.display = pts.length > 1 ? 'none' : 'flex';
           const cv = $('trafficSparkline');
-          if (cv && pts.length > 1) {
-            const ctx = cv.getContext('2d'); const W = cv.width, H = cv.height;
-            ctx.clearRect(0,0,W,H);
-            ctx.strokeStyle = 'rgba(255,255,255,.06)'; ctx.lineWidth = 1;
-            for (let i=1;i<4;i++){ ctx.beginPath(); ctx.moveTo(0,H*i/4); ctx.lineTo(W,H*i/4); ctx.stroke(); }
-            for (let i=1;i<8;i++){ ctx.beginPath(); ctx.moveTo(W*i/8,0); ctx.lineTo(W*i/8,H); ctx.stroke(); }
-            const max = Math.max(1, ...pts.map((h)=>Math.max(h.d||0,h.u||0)));
-            const line = (key,color)=>{ ctx.beginPath(); pts.forEach((h,i)=>{ const x=W*i/(pts.length-1); const y=H-6-((h[key]||0)/max)*(H-16); i?ctx.lineTo(x,y):ctx.moveTo(x,y); }); ctx.strokeStyle=color; ctx.lineWidth=3; ctx.lineJoin='round'; ctx.stroke(); };
-            line('d','#34c759');
-            const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7aa2ff';
-            line('u',accent);
+          if (cv) {
+            const dpr = Math.min(2, window.devicePixelRatio || 1);
+            const rect = cv.parentElement ? cv.parentElement.getBoundingClientRect() : null;
+            const cssW = Math.max(120, Math.round((rect && rect.width) || 320));
+            const cssH = Math.max(40, Math.round((rect && rect.height) || 58));
+            const pw = Math.round(cssW * dpr);
+            const ph = Math.round(cssH * dpr);
+            if (cv.width !== pw || cv.height !== ph) {
+              cv.width = pw;
+              cv.height = ph;
+            }
+            const ctx = cv.getContext('2d');
+            ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+            ctx.clearRect(0, 0, cssW, cssH);
+            const isDark = document.documentElement.getAttribute('data-theme') !== 'paper';
+            ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.06)' : 'rgba(17,19,24,0.07)';
+            ctx.lineWidth = 1;
+            for (let i = 1; i < 3; i++) {
+              const gy = Math.round((cssH * i) / 3) + 0.5;
+              ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(cssW, gy); ctx.stroke();
+            }
+            if (pts.length > 1) {
+              const peak = Math.max(1024, ...pts.map((h) => Math.max(h.d, h.u)));
+              const padTop = 7;
+              const padBot = 6;
+              const plotH = Math.max(12, cssH - padTop - padBot);
+              const stepX = cssW / (pts.length - 1);
+              const drawSeries = (key, stroke, fill) => {
+                const coords = pts.map((h, i) => ({
+                  x: i * stepX,
+                  y: cssH - padBot - Math.max(0, Math.min(1, h[key] / peak)) * plotH,
+                }));
+                ctx.beginPath();
+                ctx.moveTo(coords[0].x, coords[0].y);
+                for (let i = 1; i < coords.length; i++) {
+                  const prev = coords[i - 1];
+                  const cur = coords[i];
+                  const mx = (prev.x + cur.x) / 2;
+                  ctx.quadraticCurveTo(prev.x, prev.y, mx, (prev.y + cur.y) / 2);
+                }
+                const last = coords[coords.length - 1];
+                ctx.lineTo(last.x, last.y);
+                ctx.strokeStyle = stroke;
+                ctx.lineWidth = 2;
+                ctx.lineJoin = 'round';
+                ctx.lineCap = 'round';
+                ctx.stroke();
+
+                ctx.lineTo(last.x, cssH);
+                ctx.lineTo(coords[0].x, cssH);
+                ctx.closePath();
+                ctx.fillStyle = fill;
+                ctx.fill();
+
+                ctx.beginPath();
+                ctx.arc(last.x - 2, last.y, 2.75, 0, Math.PI * 2);
+                ctx.fillStyle = stroke;
+                ctx.fill();
+              };
+              const accent = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#C5C6F5';
+              const accentFill = accent.startsWith('#') && accent.length === 7
+                ? `rgba(${parseInt(accent.slice(1,3),16)},${parseInt(accent.slice(3,5),16)},${parseInt(accent.slice(5,7),16)},0.12)`
+                : 'rgba(197,198,245,0.12)';
+              drawSeries('u', accent, accentFill);
+              drawSeries('d', '#2DD47E', 'rgba(45,212,126,0.14)');
+            }
           }
         }
 
@@ -6918,8 +7523,10 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         if (wideOverlay === 'logs') {
           activeNav = 2;
           renderLogs();
+          requestAnimationFrame(() => snapAllSpringPills(true, true));
         } else if (wideOverlay === 'settings') {
           activeNav = 3;
+          requestAnimationFrame(() => snapAllSpringPills(true, true));
         } else if (activeNav >= 2) {
           activeNav = 0;
         }
@@ -7743,6 +8350,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           $('stabGeneral').classList.toggle('active', activeSettingsTab === 'general');
           $('stabVpn').classList.toggle('active', activeSettingsTab === 'vpn');
           $('stabScanner').classList.toggle('active', activeSettingsTab === 'scanner');
+          requestAnimationFrame(() => snapAllSpringPills(true, true));
         });
 
         // Theme & Language controls
@@ -7859,33 +8467,71 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         });
         wireEnterSubmit($('inpTestUrl'), $('btnSaveScanner'));
 
-        // Updates check
-        $('btnCheckUpdates').addEventListener('click', async () => {
+        // Updates check (GitHub primary + Google Drive fallback/direct)
+        async function runUpdateCheck(preferSource) {
           const statusEl = $('updateStatusText');
+          const rowEl = $('updateDownloadRow');
           const installBtn = $('btnOpenRelease');
+          const driveBtn = $('btnOpenDriveRelease');
+          const ghBtn = $('btnCheckUpdates');
+          const drCheckBtn = $('btnCheckUpdatesDrive');
           statusEl.className = 'update-status accent';
           statusEl.textContent = '...';
+          rowEl.classList.remove('visible', 'dual');
           installBtn.classList.remove('visible');
+          installBtn.textContent = t('downloadUpdate');
+          driveBtn.classList.remove('visible');
+          driveBtn.textContent = t('downloadDriveUpdate');
+          ghBtn.disabled = true;
+          drCheckBtn.disabled = true;
+          latestReleaseDownloadUrl = null;
+          latestReleaseDriveUrl = null;
 
-          const res = await window.armin.checkUpdates();
-          if (!res.ok) {
+          try {
+            const res = await window.armin.checkUpdates(preferSource);
+            if (!res || !res.ok) {
+              statusEl.className = 'update-status err';
+              statusEl.textContent = (res && res.error) || t('updateCheckFailed');
+              return;
+            }
+            const srcTag = res.source === 'drive' ? 'Google Drive' : (res.source === 'github-unsigned-legacy' ? 'GitHub (unsigned)' : 'GitHub');
+            if (res.hasUpdate) {
+              statusEl.className = 'update-status accent';
+              statusEl.textContent = `${t('newVersionAvailable', { v: res.latestVersion })} · ${srcTag}`;
+              latestReleaseDownloadUrl = res.downloadUrl || res.releaseUrl || null;
+              latestReleaseDriveUrl = res.driveDownloadUrl || null;
+              const hasGh = Boolean(latestReleaseDownloadUrl);
+              const hasDr = Boolean(latestReleaseDriveUrl) && latestReleaseDriveUrl !== latestReleaseDownloadUrl;
+              if (hasGh || hasDr) {
+                rowEl.classList.add('visible');
+                if (hasGh && hasDr) rowEl.classList.add('dual');
+                if (hasGh) installBtn.classList.add('visible');
+                if (hasDr) driveBtn.classList.add('visible');
+                else if (res.source === 'drive' && latestReleaseDriveUrl) {
+                  installBtn.textContent = t('downloadDriveUpdate');
+                }
+              }
+            } else {
+              statusEl.className = 'update-status';
+              statusEl.textContent = `${t('latestVersion', { v: res.installedVersion })} · ${srcTag}`;
+            }
+          } catch (err) {
             statusEl.className = 'update-status err';
-            statusEl.textContent = res.error || t('updateCheckFailed');
-            return;
+            statusEl.textContent = (err && err.message) || t('updateCheckFailed');
+          } finally {
+            ghBtn.disabled = false;
+            drCheckBtn.disabled = false;
           }
-          if (res.hasUpdate) {
-            statusEl.className = 'update-status accent';
-            statusEl.textContent = t('newVersionAvailable', { v: res.latestVersion });
-            latestReleaseDownloadUrl = res.downloadUrl || res.releaseUrl;
-            installBtn.classList.add('visible');
-          } else {
-            statusEl.className = 'update-status';
-            statusEl.textContent = t('latestVersion', { v: res.installedVersion });
-          }
-        });
+        }
+
+        $('btnCheckUpdates').addEventListener('click', () => runUpdateCheck('github'));
+        $('btnCheckUpdatesDrive').addEventListener('click', () => runUpdateCheck('drive'));
 
         $('btnOpenRelease').addEventListener('click', () => {
           if (latestReleaseDownloadUrl) window.armin.openExternal(latestReleaseDownloadUrl);
+        });
+        $('btnOpenDriveRelease').addEventListener('click', () => {
+          if (latestReleaseDriveUrl) window.armin.openExternal(latestReleaseDriveUrl);
         });
 
         // Desktop keyboard shortcuts

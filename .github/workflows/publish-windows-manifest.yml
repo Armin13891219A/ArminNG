@@ -1,0 +1,55 @@
+name: Publish Signed Windows Manifest
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Windows release tag (e.g. windows-v2.0.7)"
+        required: true
+        type: string
+      manifest_file_id:
+        description: "Google Drive file ID for signed windows-version-release.json"
+        required: true
+        type: string
+      manifest_sha256:
+        description: "Expected SHA-256 of signed windows-version-release.json"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  attach-manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Fetch & verify signed Windows manifest from Google Drive
+        env:
+          FILE_ID: ${{ inputs.manifest_file_id }}
+          MANIFEST_SHA256: ${{ inputs.manifest_sha256 }}
+        run: |
+          python3 - <<'PY'
+          import hashlib, os, pathlib, re, urllib.request, http.cookiejar
+
+          fid = os.environ["FILE_ID"].strip()
+          expected = os.environ["MANIFEST_SHA256"].strip().lower()
+          cj = http.cookiejar.CookieJar()
+          opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cj))
+          url = f"https://drive.google.com/uc?export=download&id={fid}"
+          data = opener.open(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=60).read()
+          if data.lstrip().startswith(b"<!DOCTYPE html") or b"download_warning" in data[:4096] or b"confirm=" in data[:8192]:
+              dl = f"https://drive.usercontent.google.com/download?id={fid}&export=download&confirm=t"
+              data = opener.open(urllib.request.Request(dl, headers={"User-Agent": "Mozilla/5.0"}), timeout=60).read()
+          actual = hashlib.sha256(data).hexdigest().lower()
+          if actual != expected:
+              raise SystemExit(f"SHA-256 mismatch: expected {expected}, got {actual}")
+          out = pathlib.Path("windows-version-release.json")
+          out.write_bytes(data)
+          print(f"VERIFIED windows-version-release.json ({len(data)} bytes) sha256={actual}")
+          PY
+      - name: Attach signed manifest to GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          gh release upload "$TAG" windows-version-release.json --clobber --repo "${{ github.repository }}"

@@ -224,6 +224,8 @@ pub struct FirefoxManager {
     ensure_lock: tokio::sync::Mutex<()>,
     data_dir: Mutex<Option<PathBuf>>,
     resource_dir: Mutex<Option<PathBuf>>,
+    active_dashboard_addr: Mutex<String>,
+    traffic: Arc<crate::traffic::TrafficCounters>,
     http: reqwest::Client,
 }
 
@@ -318,7 +320,7 @@ pub fn format_core_exit_error(
 }
 
 impl FirefoxManager {
-    pub fn new(on_log: FirefoxLogCallback) -> Self {
+    pub fn new(on_log: FirefoxLogCallback, traffic: Arc<crate::traffic::TrafficCounters>) -> Self {
         let http = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(Duration::from_secs(3))
@@ -333,6 +335,8 @@ impl FirefoxManager {
             ensure_lock: tokio::sync::Mutex::new(()),
             data_dir: Mutex::new(None),
             resource_dir: Mutex::new(None),
+            active_dashboard_addr: Mutex::new(DASHBOARD_ADDR.to_string()),
+            traffic,
             http,
         }
     }
@@ -519,87 +523,142 @@ impl FirefoxManager {
                 .to_string()
         })?;
 
-        // Initial config, same shape Android writes.
         let cfg = dir.join("config.json");
-        if !cfg.exists() {
-            let initial = json!({
-                "dashboard": { "listen": DASHBOARD_ADDR },
-                "proxy": { "listen": PROXY_ADDR, "idle_sleep": "0s" },
-            });
-            let _ = std::fs::write(&cfg, serde_json::to_string_pretty(&initial).unwrap_or_default());
-        }
-        // Stale addr/token from a dead daemon would point at a dead port.
-        let _ = std::fs::remove_file(dir.join("local-api.token"));
-        let _ = std::fs::remove_file(dir.join("dashboard.addr"));
+        let write_ports = |dash_addr: &str, proxy_addr: &str| {
+            let mut obj = std::fs::read_to_string(&cfg)
+                .ok()
+                .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+                .filter(|v| v.is_object())
+                .unwrap_or_else(|| json!({}));
+            if let Some(map) = obj.as_object_mut() {
+                let mut dash_obj = map
+                    .get("dashboard")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                dash_obj.insert("listen".into(), json!(dash_addr));
+                map.insert("dashboard".into(), Value::Object(dash_obj));
 
-        let mut cmd = tokio::process::Command::new(&bin);
-        cmd.args(core_spawn_args(&dir))
-            .current_dir(&dir)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
-            .kill_on_drop(false);
-        #[cfg(windows)]
-        {
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            cmd.creation_flags(CREATE_NO_WINDOW);
-        }
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Could not start Firefox core {}: {e}", bin.display()))?;
+                let mut proxy_obj = map
+                    .get("proxy")
+                    .and_then(|v| v.as_object())
+                    .cloned()
+                    .unwrap_or_default();
+                proxy_obj.insert("listen".into(), json!(proxy_addr));
+                proxy_obj.insert("idle_sleep".into(), json!("0s"));
+                map.insert("proxy".into(), Value::Object(proxy_obj));
+            }
+            let _ = std::fs::write(&cfg, serde_json::to_string_pretty(&obj).unwrap_or_default());
+        };
 
-        // Drain stderr so the pipe never blocks the daemon; keep a
-        // short tail for an honest error if it exits early. In -app
-        // mode the first stderr line on failure is
-        // "app-error: <code> <detail>".
-        let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
-        if let Some(stderr) = child.stderr.take() {
-            let slot = stderr_tail.clone();
-            tokio::spawn(async move {
-                let mut lines = BufReader::new(stderr).lines();
-                while let Ok(Some(line)) = lines.next_line().await {
-                    if !line.trim().is_empty() {
-                        if let Ok(mut g) = slot.lock() {
-                            g.push(line);
-                            if g.len() > 8 {
-                                g.remove(0);
+        let mut last_err = String::new();
+        for attempt in 0..2 {
+            let dash_port = if attempt == 0 {
+                crate::traffic::pick_free_local_port(10820, &[])
+            } else {
+                crate::traffic::pick_ephemeral_local_port(&[])
+            };
+            let proxy_port = if attempt == 0 {
+                crate::traffic::pick_free_local_port(10810, &[dash_port])
+            } else {
+                crate::traffic::pick_ephemeral_local_port(&[dash_port])
+            };
+            let dash_addr = format!("127.0.0.1:{dash_port}");
+            let proxy_addr = format!("127.0.0.1:{proxy_port}");
+            write_ports(&dash_addr, &proxy_addr);
+            if let Ok(mut g) = self.active_dashboard_addr.lock() {
+                *g = dash_addr.clone();
+            }
+
+            // Stale addr/token from a dead daemon would point at a dead port.
+            let _ = std::fs::remove_file(dir.join("local-api.token"));
+            let _ = std::fs::remove_file(dir.join("dashboard.addr"));
+
+            let mut cmd = tokio::process::Command::new(&bin);
+            cmd.args(core_spawn_args(&dir))
+                .current_dir(&dir)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::piped())
+                .kill_on_drop(false);
+            #[cfg(windows)]
+            {
+                const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+                cmd.creation_flags(CREATE_NO_WINDOW);
+            }
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Could not start Firefox core {}: {e}", bin.display()))?;
+
+            let stderr_tail = Arc::new(Mutex::new(Vec::<String>::new()));
+            if let Some(stderr) = child.stderr.take() {
+                let slot = stderr_tail.clone();
+                tokio::spawn(async move {
+                    let mut lines = BufReader::new(stderr).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        if !line.trim().is_empty() {
+                            if let Ok(mut g) = slot.lock() {
+                                g.push(line);
+                                if g.len() > 8 {
+                                    g.remove(0);
+                                }
                             }
                         }
                     }
-                }
-            });
-        }
-        if let Ok(mut slot) = self.child.lock() {
-            *slot = Some(child);
-        }
-        (self.on_log)("info", &format!("Firefox core started ({})", bin.display()));
+                });
+            }
+            if let Ok(mut slot) = self.child.lock() {
+                *slot = Some(child);
+            }
+            (self.on_log)(
+                "info",
+                &format!("Firefox core started ({}) on {dash_addr}", bin.display()),
+            );
 
-        for _ in 0..48 {
-            let exit_status = self
-                .child
-                .lock()
-                .ok()
-                .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
-            if let Some(status) = exit_status {
-                // Give the stderr drain a beat to deliver the tail.
-                tokio::time::sleep(Duration::from_millis(120)).await;
-                let tail = stderr_tail.lock().map(|g| g.clone()).unwrap_or_default();
-                let message = format_core_exit_error(&bin, status.code(), &tail);
-                (self.on_log)("error", &message);
-                if let Ok(mut slot) = self.child.lock() {
-                    *slot = None;
+            let mut exited_code4 = false;
+            for _ in 0..48 {
+                let exit_status = self
+                    .child
+                    .lock()
+                    .ok()
+                    .and_then(|mut g| g.as_mut().and_then(|c| c.try_wait().ok().flatten()));
+                if let Some(status) = exit_status {
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                    let tail = stderr_tail.lock().map(|g| g.clone()).unwrap_or_default();
+                    let raw_msg = format_core_exit_error(&bin, status.code(), &tail);
+                    let message = raw_msg.replace(DASHBOARD_ADDR, &dash_addr);
+                    if let Ok(mut slot) = self.child.lock() {
+                        *slot = None;
+                    }
+                    if status.code() == Some(4) && attempt == 0 {
+                        (self.on_log)(
+                            "warn",
+                            &format!("Firefox dashboard port {dash_addr} busy; retrying on a free ephemeral port..."),
+                        );
+                        exited_code4 = true;
+                        last_err = message;
+                        break;
+                    }
+                    // Caller logs the returned error once (no duplicate log lines).
+                    return Err(message);
                 }
-                return Err(message);
+                if Self::read_local_token(&dir).is_some()
+                    && Self::read_dashboard_addr(&dir).is_some()
+                    && self.api_get("/api/status").await.is_ok()
+                {
+                    return Ok(());
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
             }
-            if Self::read_local_token(&dir).is_some()
-                && Self::read_dashboard_addr(&dir).is_some()
-                && self.api_get("/api/status").await.is_ok()
-            {
-                return Ok(());
+            if !exited_code4 {
+                return Err("Firefox core API timeout".to_string());
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
         }
-        Err("Firefox core API timeout".to_string())
+        Err(if last_err.is_empty() {
+            "Firefox core failed to bind a free dashboard port".to_string()
+        } else {
+            last_err
+        })
     }
 
     pub async fn status(&self) -> Result<Value, String> {
@@ -765,6 +824,7 @@ impl FirefoxManager {
             let mut rx = stop_rx.clone();
             let running = self.bridge_running.clone();
             let up = upstream.clone();
+            let counters = self.traffic.clone();
             let log_cb = self.on_log.clone();
             tokio::spawn(async move {
                 loop {
@@ -774,8 +834,9 @@ impl FirefoxManager {
                             match accepted {
                                 Ok((stream, _)) => {
                                     let up2 = up.clone();
+                                    let c2 = counters.clone();
                                     tokio::spawn(async move {
-                                        let _ = handle_socks5_client(stream, &up2).await;
+                                        let _ = handle_socks5_client(stream, &up2, c2).await;
                                     });
                                 }
                                 Err(e) => {
@@ -792,6 +853,7 @@ impl FirefoxManager {
         {
             let mut rx = stop_rx;
             let up = upstream;
+            let counters = self.traffic.clone();
             let log_cb = self.on_log.clone();
             tokio::spawn(async move {
                 loop {
@@ -801,8 +863,9 @@ impl FirefoxManager {
                             match accepted {
                                 Ok((stream, _)) => {
                                     let up2 = up.clone();
+                                    let c2 = counters.clone();
                                     tokio::spawn(async move {
-                                        let _ = handle_http_client(stream, &up2).await;
+                                        let _ = handle_http_client(stream, &up2, c2).await;
                                     });
                                 }
                                 Err(e) => {
@@ -904,7 +967,11 @@ async fn open_upstream(
     Ok(s)
 }
 
-async fn handle_socks5_client(mut client: TcpStream, upstream: &(String, u16)) -> Result<(), String> {
+async fn handle_socks5_client(
+    mut client: TcpStream,
+    upstream: &(String, u16),
+    counters: Arc<crate::traffic::TrafficCounters>,
+) -> Result<(), String> {
     let _ = client.set_nodelay(true);
     let mut head = [0u8; 2];
     client.read_exact(&mut head).await.map_err(|e| e.to_string())?;
@@ -945,7 +1012,7 @@ async fn handle_socks5_client(mut client: TcpStream, upstream: &(String, u16)) -
     client.read_exact(&mut port_buf).await.map_err(|e| e.to_string())?;
     let target_port = u16::from_be_bytes(port_buf);
 
-    let mut up = match open_upstream(upstream, &target_host, target_port).await {
+    let up = match open_upstream(upstream, &target_host, target_port).await {
         Ok(s) => s,
         Err(e) => {
             let _ = client.write_all(&[0x05, 0x05, 0x00, 0x01, 0, 0, 0, 0, 0, 0]).await;
@@ -956,11 +1023,15 @@ async fn handle_socks5_client(mut client: TcpStream, upstream: &(String, u16)) -
         .write_all(&[0x05, 0x00, 0x00, 0x01, 0, 0, 0, 0, 0, 0])
         .await
         .map_err(|e| e.to_string())?;
-    let _ = tokio::io::copy_bidirectional(&mut client, &mut up).await;
+    let _ = crate::traffic::streaming_relay(client, up, counters).await;
     Ok(())
 }
 
-async fn handle_http_client(client: TcpStream, upstream: &(String, u16)) -> Result<(), String> {
+async fn handle_http_client(
+    client: TcpStream,
+    upstream: &(String, u16),
+    counters: Arc<crate::traffic::TrafficCounters>,
+) -> Result<(), String> {
     let _ = client.set_nodelay(true);
     let mut reader = BufReader::new(client);
     let mut first_line = String::new();
@@ -985,7 +1056,7 @@ async fn handle_http_client(client: TcpStream, upstream: &(String, u16)) -> Resu
     if method.eq_ignore_ascii_case("CONNECT") {
         let (host, port) = split_authority(target, 443)?;
         let mut client_stream = reader.into_inner();
-        let mut up = match open_upstream(upstream, &host, port).await {
+        let up = match open_upstream(upstream, &host, port).await {
             Ok(s) => s,
             Err(e) => {
                 let _ = client_stream
@@ -998,7 +1069,7 @@ async fn handle_http_client(client: TcpStream, upstream: &(String, u16)) -> Resu
             .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")
             .await
             .map_err(|e| e.to_string())?;
-        let _ = tokio::io::copy_bidirectional(&mut client_stream, &mut up).await;
+        let _ = crate::traffic::streaming_relay(client_stream, up, counters).await;
         Ok(())
     } else {
         let parsed = url::Url::parse(target).map_err(|e| format!("Invalid proxy URL: {e}"))?;
@@ -1018,8 +1089,9 @@ async fn handle_http_client(client: TcpStream, upstream: &(String, u16)) -> Resu
         }
         rebuilt.push_str("\r\n");
         up.write_all(rebuilt.as_bytes()).await.map_err(|e| e.to_string())?;
-        let mut client_stream = reader.into_inner();
-        let _ = tokio::io::copy_bidirectional(&mut client_stream, &mut up).await;
+        counters.add_up(rebuilt.len() as u64);
+        let client_stream = reader.into_inner();
+        let _ = crate::traffic::streaming_relay(client_stream, up, counters).await;
         Ok(())
     }
 }
