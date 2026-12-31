@@ -452,25 +452,36 @@ private fun VpnCockpitView(
                         }
                     }
                 } else {
-                    Text(
-                        text = when {
-                            isBusy -> if (vpnState.status == VpnStatus.RECONNECTING) s.reconnectingVpn else s.connectingVpn
-                            isError -> vpnState.errorMessage.ifBlank { "Error" }
-                            canConnect -> s.connectVpn
-                            else -> s.noNodeToConnect
-                        },
-                        fontFamily = VazirmatnFontFamily,
-                        color = when {
-                            isError -> c.statusRed
-                            isBusy -> c.signalAmber
-                            else -> c.inkPrimary
-                        },
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        textAlign = TextAlign.Center,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    CompositionLocalProvider(
+                        LocalLayoutDirection provides
+                            if (isError) LayoutDirection.Ltr else LocalLayoutDirection.current,
+                    ) {
+                        Text(
+                            text = when {
+                                isBusy -> if (vpnState.status == VpnStatus.RECONNECTING) s.reconnectingVpn else s.connectingVpn
+                                isError -> vpnState.errorMessage.ifBlank { "Error" }
+                                canConnect -> s.connectVpn
+                                else -> s.noNodeToConnect
+                            },
+                            fontFamily = VazirmatnFontFamily,
+                            color = when {
+                                isError -> c.statusRed
+                                isBusy -> c.signalAmber
+                                else -> c.inkPrimary
+                            },
+                            // Dial errors are long latin strings; at
+                            // 18sp/2 lines they overflowed both screen
+                            // edges in RTL and were unreadable.
+                            fontSize = if (isError) 13.5.sp else 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                            maxLines = if (isError) 5 else 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 8.dp),
+                        )
+                    }
                     if (isBusy) {
                         Spacer(Modifier.height(10.dp))
                         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {

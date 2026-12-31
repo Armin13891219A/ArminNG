@@ -335,16 +335,73 @@ class MihomoEngineTests {
                 tls: true
                 servername: graphs.4cdn.de
                 name-cert-verify: www.google.com
-                fingerprint: aabbcc
+                fingerprint: abababababababababababababababababababababababababababababababab
                 skip-cert-verify: true
         """.trimIndent()
         val lines = SubParser.extractConfigLines(yaml)
         assertEquals(1, lines.size)
         val d = SubParser.parseConfig(lines.first())!!
         assertEquals("www.google.com", d.vcn)
-        assertEquals("aabbcc", d.pcs)
+        assertEquals("abababababababababababababababababababababababababababababababab", d.pcs)
         assertTrue(d.skipCertVerify)
         val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
         assertEquals("www.google.com", proxy.getString("name-cert-verify"))
+    }
+
+    @Test
+    fun pbkLinkWithTlsSecurityIsReality() {
+        // 1.4.0 device failure shape: panel link says security=tls but
+        // carries pbk/sid (REALITY inbound, fake SNI). Plain TLS gets
+        // forwarded to the dest site and dies x509; reality-opts must
+        // be sent.
+        val d = SubParser.parseConfig(
+            "vless://11111111-1111-1111-1111-111111111111@node.example.ir:8080" +
+                "?encryption=none&security=tls&type=tcp&sni=graphs.4cdn.de" +
+                "&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&fp=chrome",
+        )!!
+        assertEquals("reality", d.security)
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertTrue(proxy.getBoolean("tls"))
+        assertEquals(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            proxy.getJSONObject("reality-opts").getString("public-key"),
+        )
+        assertEquals("abcd", proxy.getJSONObject("reality-opts").getString("short-id"))
+    }
+
+    @Test
+    fun builderEmitsRealityOptsFromPbkAlone() {
+        // Defense in depth: details built without the parser (security
+        // still tls) must still get reality-opts + a uTLS fingerprint.
+        val d = app.subscanner.android.core.NodeDetails(
+            protocol = "vless", host = "node.example.ir", port = 8080,
+            uuid = "11111111-1111-1111-1111-111111111111",
+            security = "tls", sni = "graphs.4cdn.de", fp = "",
+            pbk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", sid = "abcd",
+        )
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertTrue(proxy.has("reality-opts"))
+        assertEquals("chrome", proxy.getString("client-fingerprint"))
+    }
+
+    @Test
+    fun pcsBase64PinNormalizesToHex() {
+        // Base64 pin (sing-box style) of 32 zero bytes; mihomo
+        // fingerprint is hex-only and dies on Base64 input.
+        val b64 = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        val d = SubParser.parseConfig(
+            "vless://11111111-1111-1111-1111-111111111111@node.example.ir:8080" +
+                "?encryption=none&security=tls&type=tcp&sni=graphs.4cdn.de" +
+                "&pcs=" + java.net.URLEncoder.encode(b64, "UTF-8"),
+        )!!
+        assertEquals("0".repeat(64), d.pcs)
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("0".repeat(64), proxy.getString("fingerprint"))
+        // Colon-separated uppercase hex also normalizes.
+        assertEquals(
+            "ab".repeat(32),
+            SubParser.normalizeCertPin(("AB:".repeat(31) + "AB")),
+        )
+        assertEquals("", SubParser.normalizeCertPin("not-a-pin"))
     }
 }

@@ -57,12 +57,12 @@ class CoreTests {
     fun parseVlessXhttpAndOmitsRemovedAllowInsecure() {
         val raw = "vless://22222222-2222-2222-2222-222222222222@198.51.100.20:443" +
             "?type=xhttp&mode=packet-up&path=%2Fxray&host=cdn.example.net&security=tls&sni=cdn.example.net" +
-            "&pcs=aabbcc&vcn=cdn.example.net#NL"
+            "&pcs=abababababababababababababababababababababababababababababababab&vcn=cdn.example.net#NL"
         val details = SubParser.parseConfig(raw)!!
         val outDefault = XrayConfigBuilder.buildOutbound(details, "out_0", allowInsecure = false)!!
         val tlsDefault = outDefault.getJSONObject("streamSettings").getJSONObject("tlsSettings")
         assertFalse(tlsDefault.has("allowInsecure"))
-        assertEquals("aabbcc", tlsDefault.getString("pinnedPeerCertSha256"))
+        assertEquals("abababababababababababababababababababababababababababababababab", tlsDefault.getString("pinnedPeerCertSha256"))
         assertEquals("cdn.example.net", tlsDefault.getString("verifyPeerCertByName"))
         assertEquals("packet-up", outDefault.getJSONObject("streamSettings").getJSONObject("xhttpSettings").getString("mode"))
 

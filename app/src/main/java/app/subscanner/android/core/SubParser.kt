@@ -69,6 +69,27 @@ object SubParser {
         }.getOrDefault("")
     }
 
+    /**
+     * Normalizes a certificate SHA-256 pin (`pcs` / `pinSHA256` /
+     * Clash `fingerprint`) to lowercase hex. Panels emit it as plain
+     * hex, colon-separated hex, or Base64 (sing-box style); Xray
+     * tolerates the forms, but mihomo's `fingerprint` is hex-only and
+     * a Base64 pin makes every dial die with
+     * "encoding/hex: invalid byte". Returns "" when unusable.
+     */
+    fun normalizeCertPin(raw: String): String {
+        val cleaned = raw.trim().replace(":", "").replace(" ", "")
+        if (cleaned.isEmpty()) return ""
+        if (cleaned.length == 64 && cleaned.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }) {
+            return cleaned.lowercase()
+        }
+        val bytes = runCatching { Base64Compat.decode(cleaned) }.getOrNull()
+        if (bytes != null && bytes.size == 32) {
+            return bytes.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        }
+        return ""
+    }
+
     private val INLINE_CONFIG_REGEX = Regex(
         "(?:vless|vmess|trojan|ss|hy2|hysteria2)://[^\\s<>\"'`\\)\\]]+",
         RegexOption.IGNORE_CASE,
@@ -1272,6 +1293,19 @@ object SubParser {
         }
         val skipCert = listOf("insecure", "allowinsecure", "skip-cert-verify", "skipcertverify")
             .any { q(it) in setOf("1", "true", "yes") }
+        val pbk = q("pbk").ifEmpty { q("publickey") }.ifEmpty { q("public-key") }
+        // Some panels emit REALITY nodes as security=tls (or omit
+        // security) while still carrying pbk/sid. The server is a
+        // REALITY inbound: plain TLS gets forwarded to the dest site
+        // and dies with an x509 name mismatch (fake-SNI dest cert),
+        // while the same node connects when reality-opts are sent.
+        // A pbk on a vless/trojan link therefore means REALITY.
+        val securityRaw = q("security", defaultSec).lowercase()
+        val security = if (pbk.isNotEmpty() && protocol in setOf("vless", "trojan")) {
+            "reality"
+        } else {
+            securityRaw
+        }
 
         return NodeDetails(
             protocol = protocol,
@@ -1280,20 +1314,20 @@ object SubParser {
             secret = secret,
             net = net,
             headerType = q("headerType", "none").lowercase(),
-            security = q("security", defaultSec).lowercase(),
+            security = security,
             sni = q("sni").ifEmpty { q("peer").ifEmpty { host } },
             hostHeader = q("host"),
             path = path,
             fp = q("fp", "chrome"),
             alpn = q("alpn", ""),
-            pbk = q("pbk", ""),
-            sid = q("sid", ""),
-            spx = q("spx", ""),
+            pbk = pbk,
+            sid = q("sid").ifEmpty { q("shortid") }.ifEmpty { q("short-id") },
+            spx = q("spx").ifEmpty { q("spiderx") }.ifEmpty { q("spider-x") },
             flow = q("flow", ""),
             encryption = q("encryption", "none"),
             mode = q("mode", ""),
             serviceName = q("serviceName").ifEmpty { q("path", "") },
-            pcs = q("pcs").ifEmpty { q("pinsha256", "") },
+            pcs = normalizeCertPin(q("pcs").ifEmpty { q("pinsha256", "") }),
             vcn = q("vcn", ""),
             obfs = q("obfs", ""),
             obfsPassword = q("obfs-password", ""),

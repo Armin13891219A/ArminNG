@@ -423,6 +423,18 @@ class SubScannerVpnService : VpnService() {
                     "Starting mihomo engine (${node.details.protocol})…",
                     LogLevel.INFO,
                 )
+                // Shape-only diagnostic (no uuid/pbk values): which TLS
+                // path the core will take, so a dial failure log shows
+                // whether reality-opts / vcn / pcs were present.
+                VpnManager.logVpn(
+                    "mihomo node: security=${node.details.security} " +
+                        "reality=${node.details.pbk.isNotBlank()} " +
+                        "sni=${node.details.sni} " +
+                        "vcn=${node.details.vcn.isNotBlank()} " +
+                        "pcs=${node.details.pcs.isNotBlank()} " +
+                        "fp=${node.details.fp} flow=${node.details.flow}",
+                    LogLevel.INFO,
+                )
                 val socksPort = allocateEphemeralPort()
                 val config = if (socksPort > 0) {
                     app.subscanner.android.core.MihomoConfigBuilder.buildConfig(

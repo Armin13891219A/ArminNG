@@ -219,18 +219,28 @@ object MihomoConfigBuilder {
             return if (parts.isEmpty()) null else JSONArray(parts)
         }
         fun tlsCommon(defaultTls: Boolean) {
+            // A pbk means the server is a REALITY inbound even when the
+            // link said security=tls (some panels do that): without
+            // reality-opts the core does plain TLS, gets forwarded to
+            // the dest site, and every dial dies with an x509 name
+            // mismatch against the fake SNI (1.4.0 device failure).
+            val isReality = d.pbk.isNotBlank() &&
+                (d.security.equals("reality", ignoreCase = true) ||
+                    d.protocol.lowercase() in setOf("vless", "trojan"))
             val tls = when (d.security.lowercase()) {
                 "tls", "reality" -> true
                 "none", "" -> defaultTls
                 else -> defaultTls
-            }
+            } || isReality
             if (tls) {
                 p.put("tls", true)
                 putIf("servername", d.sni.ifBlank { d.host })
-                putIf("client-fingerprint", d.fp)
+                // REALITY is based on uTLS: mihomo refuses to dial
+                // without a client-fingerprint.
+                putIf("client-fingerprint", d.fp.ifBlank { if (isReality) "chrome" else "" })
                 alpnList()?.let { p.put("alpn", it) }
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
-                putIf("fingerprint", d.pcs)
+                putIf("fingerprint", SubParser.normalizeCertPin(d.pcs))
                 // Fake-SNI nodes: SNI is a cover name (e.g. graphs.4cdn.de)
                 // while the presented cert is for another name carried in
                 // the link's vcn param. Xray maps it to
@@ -241,8 +251,7 @@ object MihomoConfigBuilder {
                 // device failure).
                 putIf("name-cert-verify", d.vcn)
             }
-            if (d.security.equals("reality", ignoreCase = true)) {
-                if (d.pbk.isBlank()) return
+            if (isReality) {
                 p.put(
                     "reality-opts",
                     JSONObject()
@@ -351,7 +360,7 @@ object MihomoConfigBuilder {
                 p.put("type", "hysteria2").put("password", pw)
                 putIf("sni", d.sni.ifBlank { d.host })
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
-                putIf("fingerprint", d.pcs)
+                putIf("fingerprint", SubParser.normalizeCertPin(d.pcs))
                 putIf("name-cert-verify", d.vcn)
                 putIf("obfs", d.obfs)
                 putIf("obfs-password", d.obfsPassword)
@@ -366,7 +375,7 @@ object MihomoConfigBuilder {
                 putIf("sni", d.sni.ifBlank { d.host })
                 p.put("alpn", alpnList() ?: JSONArray().put("h3"))
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
-                putIf("fingerprint", d.pcs)
+                putIf("fingerprint", SubParser.normalizeCertPin(d.pcs))
                 putIf("name-cert-verify", d.vcn)
                 putExtra("congestion-controller")
                 putExtra("udp-relay-mode")
@@ -382,7 +391,7 @@ object MihomoConfigBuilder {
                 putIf("sni", d.sni.ifBlank { d.host })
                 alpnList()?.let { p.put("alpn", it) }
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
-                putIf("fingerprint", d.pcs)
+                putIf("fingerprint", SubParser.normalizeCertPin(d.pcs))
                 putIf("name-cert-verify", d.vcn)
                 putExtra("idle-session-check-interval")
                 putExtra("idle-session-timeout")
