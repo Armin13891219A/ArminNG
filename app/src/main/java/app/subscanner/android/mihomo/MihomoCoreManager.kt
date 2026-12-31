@@ -33,6 +33,14 @@ class MihomoCoreManager(context: Context, private val instanceName: String) {
     var lastError: String = ""
         private set
 
+    /**
+     * Receives every core output line as it arrives (wired to the app
+     * log by the VPN service / scanner diagnostics). 1.3.7 swallowed
+     * core output, so a fatal startup line never reached the in-app log.
+     */
+    @Volatile
+    var onLogLine: ((String) -> Unit)? = null
+
     private val logTail = ArrayDeque<String>()
     private var logThread: Thread? = null
 
@@ -81,11 +89,17 @@ class MihomoCoreManager(context: Context, private val instanceName: String) {
                 Thread.sleep(40L)
             }
             if (!ready) {
-                val tail = synchronized(logTail) { logTail.lastOrNull().orEmpty() }
+                // Give the drain thread a moment to deliver the fatal
+                // line before reading the tail — the process can die
+                // faster than its last output is consumed.
+                if (!proc.isAlive) runCatching { logThread?.join(400L) }
+                val tail = synchronized(logTail) { logTail.toList() }
+                val coreMsg = MihomoLogParser.errorFrom(tail.takeLast(10))
                 lastError = when {
                     !proc.isAlive -> "mihomo exited early" +
-                        if (tail.isNotBlank()) ": ${tail.take(180)}" else ""
-                    else -> "mihomo SOCKS listener did not open in time"
+                        if (!coreMsg.isNullOrBlank()) ": ${coreMsg.take(180)}" else ""
+                    else -> "mihomo SOCKS listener did not open in time" +
+                        if (!coreMsg.isNullOrBlank()) ": ${coreMsg.take(180)}" else ""
                 }
                 stop()
                 false
@@ -145,6 +159,7 @@ class MihomoCoreManager(context: Context, private val instanceName: String) {
                         logTail.addLast(line)
                         while (logTail.size > 40) logTail.removeFirst()
                     }
+                    runCatching { onLogLine?.invoke(line) }
                 }
             }
         }

@@ -2,6 +2,7 @@ package app.subscanner.android.core
 
 import android.content.Context
 import app.subscanner.android.mihomo.MihomoCoreManager
+import app.subscanner.android.mihomo.MihomoLogParser
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -69,6 +70,20 @@ class MihomoEngine(context: Context) {
             return emptyList()
         }
 
+        // Forward the core's own error/warning lines to scanner
+        // diagnostics (budget-capped) so a fatal startup line is
+        // visible instead of a bare "core start failed".
+        core.onLogLine = { line ->
+            val level = MihomoLogParser.levelOf(line)
+            if (level == "fatal" || level == "error" || level == "warning" || level == "warn") {
+                val msg = MihomoLogParser.messageOf(line)
+                if (!msg.isNullOrBlank() && onDiagnostic != null &&
+                    (errorBudget == null || errorBudget.getAndDecrement() > 0)
+                ) {
+                    onDiagnostic("mihomo: $msg", LogLevel.WARN)
+                }
+            }
+        }
         var startFailed = false
         val result: List<VerifiedNode> = try {
             val started = withContext(Dispatchers.IO) {

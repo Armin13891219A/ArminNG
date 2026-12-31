@@ -437,6 +437,19 @@ class SubScannerVpnService : VpnService() {
                 val core = mihomoCore
                     ?: app.subscanner.android.mihomo.MihomoCoreManager(this, "vpn")
                         .also { mihomoCore = it }
+                core.onLogLine = { line ->
+                    val msg = app.subscanner.android.mihomo.MihomoLogParser.messageOf(line)
+                    if (!msg.isNullOrBlank()) {
+                        VpnManager.logVpn(
+                            "mihomo: $msg",
+                            if (app.subscanner.android.mihomo.MihomoLogParser.isError(line)) {
+                                LogLevel.WARN
+                            } else {
+                                LogLevel.INFO
+                            },
+                        )
+                    }
+                }
                 val started = withContext(Dispatchers.IO) {
                     core.start(config, listOf(socksPort))
                 }
