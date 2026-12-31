@@ -144,11 +144,30 @@ pub async fn streaming_relay(
     Ok((up_res.unwrap_or(0), down_res.unwrap_or(0)))
 }
 
-/// Loopback TCP forwarder sitting in front of Xray's internal SOCKS5 & HTTP ports
+/// Loopback TCP forwarder sitting in front of Xray's internal SOCKS5 & optional HTTP ports
 /// so every transferred byte is counted live without modifying Xray routing.
 pub struct TrafficRelay {
     running: AtomicBool,
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
+    handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+}
+
+async fn bind_with_retry(addr: &str, port: u16, label: &str) -> Result<TcpListener, String> {
+    let mut last_err = String::new();
+    for attempt in 0..8 {
+        match TcpListener::bind((addr, port)).await {
+            Ok(l) => return Ok(l),
+            Err(e) => {
+                let retryable = e.kind() == std::io::ErrorKind::AddrInUse;
+                last_err = format!("Failed binding local {label} port {port}: {e}");
+                if !retryable || attempt == 7 {
+                    return Err(last_err);
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+            }
+        }
+    }
+    Err(last_err)
 }
 
 impl TrafficRelay {
@@ -156,6 +175,7 @@ impl TrafficRelay {
         Arc::new(Self {
             running: AtomicBool::new(false),
             stop_tx: Mutex::new(None),
+            handles: Mutex::new(Vec::new()),
         })
     }
 
@@ -163,18 +183,20 @@ impl TrafficRelay {
         &self,
         bind_ip: &str,
         socks_port: u16,
-        http_port: u16,
+        http_ports: Option<(u16, u16)>,
         internal_socks_port: u16,
-        internal_http_port: u16,
         counters: Arc<TrafficCounters>,
     ) -> Result<(), String> {
         self.stop();
-        let socks_listener = TcpListener::bind((bind_ip, socks_port))
-            .await
-            .map_err(|e| format!("Failed binding local SOCKS5 port {socks_port}: {e}"))?;
-        let http_listener = TcpListener::bind((bind_ip, http_port))
-            .await
-            .map_err(|e| format!("Failed binding local HTTP port {http_port}: {e}"))?;
+        // Give Windows TCP stack a brief tick to release aborted listeners.
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        let socks_listener = bind_with_retry(bind_ip, socks_port, "SOCKS5").await?;
+        let http_listener = match http_ports {
+            Some((ext_http, int_http)) => {
+                Some((bind_with_retry(bind_ip, ext_http, "HTTP").await?, int_http))
+            }
+            None => None,
+        };
 
         let (tx, rx) = watch::channel(false);
         if let Ok(mut slot) = self.stop_tx.lock() {
@@ -182,8 +204,19 @@ impl TrafficRelay {
         }
         self.running.store(true, Ordering::SeqCst);
 
-        spawn_tcp_forwarder(socks_listener, internal_socks_port, counters.clone(), rx.clone());
-        spawn_tcp_forwarder(http_listener, internal_http_port, counters, rx);
+        let mut spawned = Vec::with_capacity(2);
+        spawned.push(spawn_tcp_forwarder(
+            socks_listener,
+            internal_socks_port,
+            counters.clone(),
+            rx.clone(),
+        ));
+        if let Some((listener, int_http)) = http_listener {
+            spawned.push(spawn_tcp_forwarder(listener, int_http, counters, rx));
+        }
+        if let Ok(mut hs) = self.handles.lock() {
+            *hs = spawned;
+        }
         Ok(())
     }
 
@@ -194,6 +227,11 @@ impl TrafficRelay {
                 let _ = tx.send(true);
             }
         }
+        if let Ok(mut hs) = self.handles.lock() {
+            for h in hs.drain(..) {
+                h.abort();
+            }
+        }
     }
 }
 
@@ -202,7 +240,7 @@ fn spawn_tcp_forwarder(
     upstream_port: u16,
     counters: Arc<TrafficCounters>,
     mut stop_rx: watch::Receiver<bool>,
-) {
+) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
         loop {
             tokio::select! {
@@ -226,7 +264,7 @@ fn spawn_tcp_forwarder(
                 }
             }
         }
-    });
+    })
 }
 
 #[cfg(test)]

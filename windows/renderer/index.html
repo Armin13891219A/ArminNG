@@ -4000,6 +4000,412 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
     pointer-events: none;
   }
 </style>
+
+<style id="v210-android-exact">
+  /* 1. EXACT Android PowerReticleButton size (224dp outer canvas, 152dp polygon, 98dp cookie, 34dp icon) */
+  #screenHome .hero-btn,
+  #screenHome .hero-fx-canvas,
+  .hero-btn,
+  .hero-fx-canvas {
+    width: 224px !important;
+    height: 224px !important;
+    flex-shrink: 0 !important;
+  }
+  @media (min-width: 900px) {
+    #screenHome {
+      overflow-y: auto !important;
+      overflow-x: hidden !important;
+      padding: 18px 26px 28px !important;
+    }
+    #screenHome .hero-zone {
+      padding: 10px 0 4px !important;
+      margin: 4px 0 !important;
+    }
+    #screenHome .hero-labels {
+      margin-top: 4px !important;
+      margin-bottom: 12px !important;
+    }
+    #screenHome .hero-title {
+      font-size: 19px !important;
+      font-weight: 700 !important;
+    }
+    #screenHome .hero-subtitle {
+      font-size: 12.5px !important;
+    }
+    #screenHome .speed-hint {
+      display: block !important;
+    }
+  }
+
+  /* 2. EXACT Android AccentColorSwatchRow (44dp slot, 2dp outer ring, 36->34 solid fill, crisp 16dp onPrimary CheckIcon) */
+  .accent-swatch .accent-dot-wrap,
+  .accent-dot-wrap {
+    width: 44px !important;
+    height: 44px !important;
+    position: relative !important;
+    display: grid !important;
+    place-items: center !important;
+    flex-shrink: 0 !important;
+  }
+  .accent-dot-svg {
+    width: 44px !important;
+    height: 44px !important;
+    overflow: visible !important;
+    display: block !important;
+  }
+  .accent-ring-path {
+    fill: none !important;
+    stroke-width: 2 !important;
+    opacity: 0 !important;
+    transition: opacity 0.18s ease !important;
+  }
+  .accent-swatch.selected .accent-ring-path {
+    opacity: 1 !important;
+  }
+  .accent-fill-path {
+    transform-box: fill-box !important;
+    transform-origin: center center !important;
+    transform: scale(1) !important;
+    transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.25, 1.15) !important;
+  }
+  .accent-swatch.selected .accent-fill-path {
+    transform: scale(0.92) !important;
+  }
+  .accent-check {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    display: none !important;
+    place-items: center !important;
+    pointer-events: none !important;
+    z-index: 3 !important;
+    transform: none !important;
+  }
+  .accent-swatch.selected .accent-check {
+    display: grid !important;
+  }
+  .accent-check svg {
+    width: 16px !important;
+    height: 16px !important;
+    stroke-width: 10.5 !important;
+    display: block !important;
+  }
+  .accent-m3-clover {
+    position: absolute !important;
+    inset: 0 !important;
+    width: 100% !important;
+    height: 100% !important;
+    display: grid !important;
+    place-items: center !important;
+    z-index: 2 !important;
+    pointer-events: none !important;
+    transform: none !important;
+  }
+  .accent-swatch.selected .accent-m3-clover {
+    display: none !important;
+  }
+
+  /* 3. Android RulerSlider (vertical ticks + crisp filled accent track + mono readout) */
+  .ruler-slider {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ruler-slider-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .ruler-slider-label {
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--ink-secondary);
+  }
+  .ruler-slider-val {
+    font: 700 12px ui-monospace, monospace;
+    color: var(--accent);
+    background: var(--accent-container);
+    padding: 2px 8px;
+    border-radius: 999px;
+    direction: ltr;
+    unicode-bidi: isolate;
+  }
+  .ruler-track-wrap {
+    position: relative;
+    height: 30px;
+    display: flex;
+    align-items: center;
+  }
+  .ruler-ticks {
+    position: absolute;
+    inset: 0 6px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    pointer-events: none;
+    padding-bottom: 1px;
+  }
+  .ruler-ticks i {
+    display: block;
+    width: 1.5px;
+    height: 6px;
+    border-radius: 1px;
+    background: var(--hairline-strong);
+  }
+  .ruler-ticks i.major {
+    height: 11px;
+  }
+  .ruler-ticks i.lit {
+    background: var(--accent);
+    opacity: 0.78;
+  }
+  .ruler-track-wrap .m3-range {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    margin: 0;
+    background: transparent !important;
+    -webkit-appearance: none;
+    appearance: none;
+    height: 24px;
+    cursor: pointer;
+  }
+  .ruler-track-wrap .m3-range::-webkit-slider-runnable-track {
+    height: 4px;
+    border-radius: 99px;
+    background: linear-gradient(
+      to right,
+      var(--accent) 0%,
+      var(--accent) var(--pct, 0%),
+      var(--surface-elevated) var(--pct, 0%),
+      var(--surface-elevated) 100%
+    );
+  }
+  .ruler-track-wrap .m3-range::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background: var(--accent);
+    border: 2.5px solid var(--surface);
+    margin-top: -6px;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+    transition: transform 0.14s ease;
+  }
+  .ruler-track-wrap .m3-range:active::-webkit-slider-thumb {
+    transform: scale(1.18);
+  }
+
+  /* 4. Android Settings dividers, Firefox VPN card, Security badge */
+  .settings-divider {
+    height: 1px;
+    background: var(--hairline);
+    margin: 14px 0;
+  }
+  .settings-hint {
+    font-size: 11.5px;
+    line-height: 1.6;
+    color: var(--ink-muted);
+    margin-top: 6px;
+  }
+  .fx-settings-card-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    text-align: start;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 4px 0;
+    cursor: pointer;
+    border-radius: 12px;
+  }
+  .fx-cookie-badge {
+    width: 42px;
+    height: 42px;
+    flex: 0 0 42px;
+    position: relative;
+    display: grid;
+    place-items: center;
+    font: 700 14px ui-monospace, monospace;
+    color: var(--accent-on-container);
+  }
+  .fx-cookie-badge svg {
+    position: absolute;
+    inset: 0;
+    width: 42px;
+    height: 42px;
+  }
+  .fx-cookie-badge span {
+    position: relative;
+    z-index: 2;
+  }
+  .fx-settings-card-row.ready .fx-cookie-badge {
+    color: var(--status-green);
+  }
+  .fx-unlimited-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 6px;
+    font-size: 9.5px;
+    font-weight: 700;
+    background: rgba(45, 212, 126, 0.14);
+    color: var(--status-green);
+    flex-shrink: 0;
+  }
+  .tls-badge-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+  }
+  .tls-badge-title {
+    font: 700 11.5px ui-monospace, monospace;
+    color: var(--status-green);
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: start;
+  }
+  .settings-action-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    width: 100%;
+    text-align: start;
+    background: transparent;
+    border: none;
+    color: inherit;
+    font: inherit;
+    padding: 4px 0;
+    cursor: pointer;
+  }
+
+  /* 5. Android LatencyDistributionStrip & Scanner Cockpit back pill */
+  .scanner-back-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .scanner-back-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 12px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: var(--surface);
+    color: var(--ink-primary);
+    font: 600 12px "Dastkhat Bar", system-ui, sans-serif;
+    cursor: pointer;
+  }
+  .scanner-back-btn:hover {
+    background: var(--surface-elevated);
+  }
+  .latency-dist-wrap {
+    margin-top: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .latency-dist-bar {
+    display: flex;
+    height: 8px;
+    border-radius: 99px;
+    overflow: hidden;
+    gap: 2px;
+    background: var(--surface-elevated);
+  }
+  .latency-dist-seg {
+    height: 100%;
+    border-radius: 99px;
+    transition: width 0.28s ease;
+  }
+  .latency-dist-seg.fast { background: var(--status-green, #2DD47E); }
+  .latency-dist-seg.mid { background: var(--status-amber, #F5C518); }
+  .latency-dist-seg.slow { background: var(--status-red, #F87171); }
+  .latency-dist-legend {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font: 600 10.5px ui-monospace, monospace;
+    color: var(--ink-muted);
+    direction: ltr;
+  }
+  .latency-dist-legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .latency-dist-legend i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+  .latency-dist-legend i.fast { background: var(--status-green, #2DD47E); }
+  .latency-dist-legend i.mid { background: var(--status-amber, #F5C518); }
+  .latency-dist-legend i.slow { background: var(--status-red, #F87171); }
+
+  /* 6. Android Update Card Delta Badge & Progress Bar */
+  .update-meta-box {
+    display: none;
+    flex-direction: column;
+    gap: 8px;
+    padding: 12px;
+    border-radius: 14px;
+    background: var(--console-bg, var(--surface-elevated));
+    border: 1px solid var(--hairline);
+    margin-top: 10px;
+  }
+  .update-meta-box.visible { display: flex; }
+  .update-delta-badge {
+    font: 700 11.5px ui-monospace, monospace;
+    color: var(--status-green);
+    direction: ltr;
+    unicode-bidi: isolate;
+    text-align: start;
+  }
+  .update-delta-badge.full {
+    color: var(--ink-secondary);
+  }
+  .update-progress-wrap {
+    display: none;
+    flex-direction: column;
+    gap: 6px;
+    margin-top: 10px;
+  }
+  .update-progress-wrap.visible { display: flex; }
+  .update-progress-track {
+    width: 100%;
+    height: 6px;
+    border-radius: 99px;
+    background: var(--surface-elevated);
+    overflow: hidden;
+  }
+  .update-progress-fill {
+    height: 100%;
+    width: 0%;
+    border-radius: 99px;
+    background: var(--accent);
+    transition: width 0.16s linear;
+  }
+  .update-progress-meta {
+    display: flex;
+    justify-content: space-between;
+    font: 600 11px ui-monospace, monospace;
+    color: var(--ink-muted);
+    direction: ltr;
+  }
+</style>
 </head><body>
   <div class="app-shell">
     <!-- Custom Frameless Titlebar -->
@@ -4410,8 +4816,8 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
             <div class="settings-col">
               <div class="section-title-sm" data-i18n="appUpdates">App updates</div>
               <div class="m3-card settings-card">
-                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.0.7</div>
-                <div class="updates-desc" data-i18n="updatesDesc">Checks official GitHub Releases with automatic Google Drive fallback.</div>
+                <div class="updates-title" id="updatesInstalledTitle">Installed: v2.1.0</div>
+                <div class="updates-desc" data-i18n="updatesDesc">Checks GitHub Releases (Ed25519 signed) with Google Drive fallback. Uses tiny delta updates when available.</div>
                 <div class="update-btn-row">
                   <button class="tonal-btn" id="btnCheckUpdates">
                     <svg class="android-icon icon-download" data-android-icon="DownloadIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M50 16V62"/><path d="M34 46L50 62L66 46"/><path d="M20 64V78C20 84 24 86 30 86H70C76 86 80 84 80 78V64"/></svg>
@@ -4423,10 +4829,19 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
                   </button>
                 </div>
                 <div class="update-status" id="updateStatusText"></div>
-                <div class="update-download-row" id="updateDownloadRow">
-                  <button class="update-install-btn" id="btnOpenRelease" data-i18n="downloadUpdate">Download new version</button>
-                  <button class="update-drive-btn" id="btnOpenDriveRelease" data-i18n="downloadDriveUpdate">Google Drive</button>
+                <div class="update-meta-box" id="updateMetaBox">
+                  <div class="update-delta-badge" id="updateDeltaBadge"></div>
+                  <div class="settings-hint" id="updateNotesText" style="margin-top:0"></div>
                 </div>
+                <div class="update-progress-wrap" id="updateProgressWrap">
+                  <div class="update-progress-track"><div class="update-progress-fill" id="updateProgressFill"></div></div>
+                  <div class="update-progress-meta"><span id="updateProgressPhase">Downloading...</span><span id="updateProgressSize">0%</span></div>
+                </div>
+                <div class="update-download-row" id="updateDownloadRow">
+                  <button class="update-install-btn" id="btnInstallInPlace" data-i18n="installInPlace">Install Update</button>
+                  <button class="update-drive-btn" id="btnOpenRelease" data-i18n="downloadUpdate">Manual Download</button>
+                </div>
+                <button class="update-drive-btn" id="btnOpenDriveRelease" style="width:100%;margin-top:8px" data-i18n="downloadDriveUpdate">Google Drive Mirror</button>
               </div>
 
               <div class="section-title-sm" data-i18n="about">About</div>
@@ -4446,7 +4861,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
                     </div>
                     <div style="min-width:0">
                       <div class="setting-row-title">ArminNg for Windows</div>
-                      <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.0.7 · Tauri 2 · Rust</div>
+                      <div class="setting-row-desc mono" id="aboutRuntimeInfo">v2.1.0 · Tauri 2 · Rust</div>
                     </div>
                   </div>
                   <button class="tonal-btn" id="btnOpenRepo" style="height:34px;padding:0 12px;font-size:12px">GitHub</button>
@@ -4470,32 +4885,61 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           </div>
         </div>
 
-        <!-- TAB 2: VPN -->
+        <!-- TAB 2: VPN (Exact Android LogsSettingsScreens.kt parity) -->
         <div class="settings-pane" id="stabVpn">
           <div class="settings-grid">
             <div class="settings-col">
-              <div class="section-title-sm" style="margin-top:0" data-i18n="vpnEngineSection">VPN Engine</div>
+              <div class="section-title-sm" style="margin-top:0" data-i18n="vpnEngineSection">VPN &amp; Routing</div>
               <div class="m3-card settings-card">
-                <div class="setting-label-row">
+                <div class="setting-label-row" style="margin-top:0">
                   <span class="setting-label" data-i18n="activeEngine">Active engine</span>
                 </div>
-                <div class="capsule-seg" id="settingsEngineSeg" style="margin-bottom:14px">
-                  <div class="capsule-seg-pill" id="settingsEnginePill" style="width: calc(50% - 4px);"></div>
+                <div class="capsule-seg" id="settingsEngineSeg">
+                  <div class="capsule-seg-pill" id="settingsEnginePill"></div>
                   <button class="capsule-seg-btn" data-engine="xray">Xray-core</button>
                   <button class="capsule-seg-btn" data-engine="firefox">Firefox VPN</button>
                 </div>
-                <div class="setting-row" style="padding-bottom:0">
-                  <div>
-                    <div class="setting-row-title" data-i18n="firefoxAccountsAndServers">Firefox accounts &amp; servers</div>
-                    <div class="setting-row-desc" id="settingsFirefoxSummary">Configure credentials and ping Firefox relay servers</div>
-                  </div>
-                  <button class="tonal-btn" id="btnOpenFirefoxManager" style="height:34px;padding:0 12px;font-size:12px" data-i18n="manage">Manage</button>
-                </div>
-              </div>
 
-              <div class="section-title-sm" data-i18n="windowsSystemProxy">Windows System Proxy</div>
-              <div class="m3-card settings-card">
+                <div class="settings-divider"></div>
+
+                <div class="setting-label-row" style="margin-top:0">
+                  <span class="setting-label" data-i18n="routingMode">Routing mode</span>
+                </div>
+                <div class="capsule-seg" id="routingModeSeg">
+                  <div class="capsule-seg-pill" id="routingModePill"></div>
+                  <button class="capsule-seg-btn" data-routing="global" data-i18n="routingGlobal">Global</button>
+                  <button class="capsule-seg-btn" data-routing="bypassLan" data-i18n="routingBypassLan">Bypass LAN</button>
+                  <button class="capsule-seg-btn" data-routing="bypassIran" data-i18n="routingBypassIran">Bypass .IR</button>
+                </div>
+                <div class="settings-hint" data-i18n="routingModeHint">Choose whether all traffic, local networks, or Iranian domains/IPs go direct.</div>
+
+                <div class="settings-divider"></div>
+
+                <div class="setting-label-row" style="margin-top:0">
+                  <span class="setting-label" data-i18n="dnsPreset">DNS preset</span>
+                </div>
+                <div class="capsule-seg" id="dnsPresetSeg" dir="ltr">
+                  <div class="capsule-seg-pill" id="dnsPresetPill"></div>
+                  <button class="capsule-seg-btn" data-dns="cloudflare">CF</button>
+                  <button class="capsule-seg-btn" data-dns="google">Google</button>
+                  <button class="capsule-seg-btn" data-dns="quad9">Quad9</button>
+                  <button class="capsule-seg-btn" data-dns="adguard">AdGuard</button>
+                </div>
+                <div class="input-group" style="margin-top:12px">
+                  <label for="inpCustomDoh" data-i18n="customDohLabel">Custom DoH URL (optional)</label>
+                  <input class="m3-input mono" id="inpCustomDoh" type="url" placeholder="https://1.1.1.1/dns-query" />
+                </div>
+
+                <div class="settings-divider"></div>
+
                 <div class="setting-row" style="padding-top:0">
+                  <div>
+                    <div class="setting-row-title" data-i18n="autoFailover">Auto-failover</div>
+                    <div class="setting-row-desc" data-i18n="autoFailoverDesc">Automatically switch to the next verified node if health checks fail</div>
+                  </div>
+                  <button class="m3-switch" id="swAutoFailover" role="switch" aria-checked="false"></button>
+                </div>
+                <div class="setting-row">
                   <div>
                     <div class="setting-row-title" data-i18n="enableSystemProxy">Set Windows system proxy</div>
                     <div class="setting-row-desc" data-i18n="enableSystemProxyDesc">Routes Windows apps via local HTTP proxy on connect and restores on exit</div>
@@ -4510,17 +4954,51 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
                   <button class="tonal-btn" id="btnRestoreProxy" style="height:34px;padding:0 12px;font-size:12px" data-i18n="restore">Restore</button>
                 </div>
               </div>
-            </div>
 
-            <div class="settings-col">
-              <div class="section-title-sm" data-i18n="xrayRouting">Xray Inbounds &amp; Routing</div>
+              <!-- Android-parity Firefox VPN Card -->
+              <div class="section-title-sm" data-i18n="firefoxCardTitle">Firefox VPN</div>
+              <div class="m3-card settings-card">
+                <button type="button" class="fx-settings-card-row" id="btnOpenFirefoxManager">
+                  <div class="fx-cookie-badge" id="fxSettingsCookieBadge">
+                    <svg viewBox="-23 -23 46 46" aria-hidden="true"><path id="fxCookiePath" fill="var(--accent-container)"/></svg>
+                    <span>Fx</span>
+                  </div>
+                  <div style="flex:1;min-width:0">
+                    <div style="display:flex;align-items:center;gap:7px">
+                      <span class="setting-row-title" id="fxSettingsTitle" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Firefox VPN</span>
+                      <span class="fx-unlimited-chip" id="fxUnlimitedBadge" style="display:none" data-i18n="fxUnlimited">UNLIMITED</span>
+                    </div>
+                    <div class="setting-row-desc" id="settingsFirefoxSummary">Sign in with your Firefox account in the Accounts tab</div>
+                  </div>
+                  <span class="chevron">
+                    <svg class="android-icon icon-chevron" data-android-icon="ChevronIcon" width="15" height="15" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M38 24L64 50L38 76"/></svg>
+                  </span>
+                </button>
+              </div>
+
+              <!-- Android-parity Advanced Options Card -->
+              <div class="section-title-sm" data-i18n="advancedOptions">Advanced Options</div>
               <div class="m3-card settings-card">
                 <div class="setting-row" style="padding-top:0">
                   <div>
-                    <div class="setting-row-title" data-i18n="bypassLan">Bypass LAN &amp; private IPs</div>
-                    <div class="setting-row-desc" data-i18n="bypassLanDesc">Send local network traffic directly without tunneling</div>
+                    <div class="setting-row-title" data-i18n="blockQuic">Block QUIC (UDP 443)</div>
+                    <div class="setting-row-desc" data-i18n="blockQuicDesc">Forces HTTP/2 over TCP through the tunnel for steadier speeds</div>
                   </div>
-                  <button class="m3-switch" id="swBypassLan" role="switch" aria-checked="true"></button>
+                  <button class="m3-switch" id="swBlockQuic" role="switch" aria-checked="true"></button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-row-title" data-i18n="tlsFragment">TLS ClientHello fragment</div>
+                    <div class="setting-row-desc" data-i18n="tlsFragmentDesc">Splits TLS handshake packets to improve connectivity on restricted networks</div>
+                  </div>
+                  <button class="m3-switch" id="swTlsFragment" role="switch" aria-checked="false"></button>
+                </div>
+                <div class="setting-row">
+                  <div>
+                    <div class="setting-row-title" data-i18n="localProxyToggle">Enable local HTTP proxy</div>
+                    <div class="setting-row-desc" data-i18n="localProxyToggleDesc">Expose local HTTP inbound alongside SOCKS5</div>
+                  </div>
+                  <button class="m3-switch" id="swLocalProxy" role="switch" aria-checked="true"></button>
                 </div>
                 <div class="setting-row">
                   <div>
@@ -4529,69 +5007,142 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
                   </div>
                   <button class="m3-switch" id="swAllowLan" role="switch" aria-checked="false"></button>
                 </div>
-                <div class="field-grid">
-                  <div class="input-group" style="margin-top:6px">
+
+                <div class="settings-divider"></div>
+
+                <div class="setting-label-row" style="margin-top:0">
+                  <span class="setting-label" data-i18n="idleDisconnect">Idle disconnect</span>
+                </div>
+                <div class="capsule-seg" id="idleDisconnectSeg">
+                  <div class="capsule-seg-pill" id="idleDisconnectPill"></div>
+                  <button class="capsule-seg-btn" data-idle="0" data-i18n="off">Off</button>
+                  <button class="capsule-seg-btn" data-idle="15">15m</button>
+                  <button class="capsule-seg-btn" data-idle="30">30m</button>
+                  <button class="capsule-seg-btn" data-idle="60">60m</button>
+                </div>
+
+                <div class="field-grid" style="margin-top:14px">
+                  <div class="input-group" style="margin-top:0">
                     <label for="inpSocksPort" data-i18n="socksPort">SOCKS5 Port</label>
                     <input class="m3-input mono" id="inpSocksPort" type="number" min="1024" max="65530" />
                   </div>
-                  <div class="input-group" style="margin-top:6px">
+                  <div class="input-group" style="margin-top:0">
                     <label for="inpHttpPort" data-i18n="httpPort">HTTP Port</label>
                     <input class="m3-input mono" id="inpHttpPort" type="number" min="1024" max="65530" />
                   </div>
                 </div>
                 <div class="input-group">
-                  <label for="inpDnsServer" data-i18n="dnsServer">DNS Server</label>
+                  <label for="inpDnsServer" data-i18n="dnsServer">Fallback DNS IP</label>
                   <input class="m3-input mono" id="inpDnsServer" type="text" placeholder="1.1.1.1" />
                 </div>
-                <button class="accent-pill-btn" id="btnSaveVpnPorts" style="width:100%;margin-top:14px;height:40px" data-i18n="saveChanges">Save changes</button>
+                <div class="input-group">
+                  <label for="inpBypassDomains" data-i18n="bypassDomainsLabel">Bypass domains</label>
+                  <input class="m3-input mono" id="inpBypassDomains" type="text" placeholder="example.ir, bank.ir" />
+                </div>
+                <button class="accent-pill-btn" id="btnSaveVpnPorts" style="width:100%;margin-top:14px;height:42px" data-i18n="saveChanges">Save changes</button>
               </div>
             </div>
           </div>
         </div>
 
-        <!-- TAB 3: SCANNER -->
+        <!-- TAB 3: SCANNER (Exact Android LogsSettingsScreens.kt parity) -->
         <div class="settings-pane" id="stabScanner">
-          <div class="section-title-sm" style="margin-top:0" data-i18n="latencySettings">Latency Testing</div>
+          <div class="section-title-sm" style="margin-top:0" data-i18n="latencySettings">Scanner</div>
           <div class="m3-card settings-card">
-            <div class="scanner-wide-grid">
-              <div>
-                <div class="setting-label-row">
-                  <span class="setting-label" data-i18n="testMethod">Test method</span>
-                </div>
-                <div class="capsule-seg" id="scanMethodSeg" style="margin-bottom:18px">
-                  <div class="capsule-seg-pill" id="scanMethodPill" style="width: calc(50% - 4px);"></div>
-                  <button class="capsule-seg-btn" data-method="https" data-i18n="httpsTunnel">HTTPS (Tunnel)</button>
-                  <button class="capsule-seg-btn" data-method="tcp" data-i18n="tcpPing">TCP Ping</button>
-                </div>
-
-                <div class="setting-label-row">
-                  <span class="setting-label" data-i18n="testMode">Measurement mode</span>
-                </div>
-                <div class="capsule-seg" id="scanModeSeg" style="margin-bottom:18px">
-                  <div class="capsule-seg-pill" id="scanModePill" style="width: calc(50% - 4px);"></div>
-                  <button class="capsule-seg-btn" data-scanmode="warm" data-i18n="warm">Warm</button>
-                  <button class="capsule-seg-btn" data-scanmode="cold" data-i18n="cold">Cold</button>
-                </div>
+            <div class="ruler-slider">
+              <div class="ruler-slider-head">
+                <span class="ruler-slider-label" data-i18n="concurrency">Concurrency</span>
+                <span class="ruler-slider-val" id="concurrencyValue">8</span>
               </div>
-
-              <div>
-                <div class="setting-label-row" style="margin-bottom:2px">
-                  <span class="setting-label" data-i18n="concurrency">Concurrency</span>
-                  <span class="setting-accent-value mono" id="concurrencyValue">8</span>
-                </div>
+              <div class="ruler-track-wrap">
+                <div class="ruler-ticks" data-ticks-for="rngConcurrency"></div>
                 <input class="m3-range" id="rngConcurrency" type="range" min="1" max="32" step="1" value="8" />
+              </div>
+            </div>
 
-                <div class="setting-label-row" style="margin-top:16px;margin-bottom:2px">
-                  <span class="setting-label" data-i18n="timeout">Timeout</span>
-                  <span class="setting-accent-value mono" id="timeoutValue">5000 ms</span>
-                </div>
-                <input class="m3-range" id="rngTimeout" type="range" min="1500" max="15000" step="500" value="5000" />
+            <div class="settings-divider"></div>
 
-                <div class="input-group" style="margin-top:14px">
-                  <label for="inpTestUrl" data-i18n="probeUrl">HTTPS Probe URL</label>
-                  <input class="m3-input mono" id="inpTestUrl" type="url" placeholder="https://www.gstatic.com/generate_204" />
-                </div>
-                <button class="accent-pill-btn" id="btnSaveScanner" style="width:100%;margin-top:14px;height:40px" data-i18n="saveChanges">Save changes</button>
+            <div class="ruler-slider">
+              <div class="ruler-slider-head">
+                <span class="ruler-slider-label" data-i18n="timeout">Timeout</span>
+                <span class="ruler-slider-val" id="timeoutValue">5s</span>
+              </div>
+              <div class="ruler-track-wrap">
+                <div class="ruler-ticks" data-ticks-for="rngTimeout"></div>
+                <input class="m3-range" id="rngTimeout" type="range" min="2000" max="12000" step="1000" value="5000" />
+              </div>
+            </div>
+
+            <div class="settings-divider"></div>
+
+            <div class="ruler-slider">
+              <div class="ruler-slider-head">
+                <span class="ruler-slider-label" data-i18n="autoScanInterval">Auto-scan interval</span>
+                <span class="ruler-slider-val" id="autoIntervalValue">Off</span>
+              </div>
+              <div class="ruler-track-wrap">
+                <div class="ruler-ticks" data-ticks-for="rngAutoInterval"></div>
+                <input class="m3-range" id="rngAutoInterval" type="range" min="0" max="60" step="5" value="0" />
+              </div>
+            </div>
+
+            <div class="settings-divider"></div>
+
+            <div class="setting-label-row" style="margin-top:0">
+              <span class="setting-label" data-i18n="testMode">Measurement mode</span>
+            </div>
+            <div class="capsule-seg" id="scanModeSeg">
+              <div class="capsule-seg-pill" id="scanModePill"></div>
+              <button class="capsule-seg-btn" data-scanmode="warm" data-i18n="warm">Warm</button>
+              <button class="capsule-seg-btn" data-scanmode="cold" data-i18n="cold">Cold</button>
+            </div>
+            <div class="settings-hint" data-i18n="delayModeDesc">Warm reuses TLS connections for fast ranking; Cold measures full handshake time.</div>
+
+            <div class="setting-label-row" style="margin-top:16px">
+              <span class="setting-label" data-i18n="testMethod">Test method</span>
+            </div>
+            <div class="capsule-seg" id="scanMethodSeg">
+              <div class="capsule-seg-pill" id="scanMethodPill"></div>
+              <button class="capsule-seg-btn" data-method="https" data-i18n="httpsTunnel">HTTPS (Tunnel)</button>
+              <button class="capsule-seg-btn" data-method="tcp" data-i18n="tcpPing">TCP Ping</button>
+            </div>
+            <div class="settings-hint" data-i18n="delayTypeDesc">HTTPS verifies real end-to-end tunnel reachability; TCP only checks port handshake.</div>
+
+            <div class="settings-divider"></div>
+
+            <div class="ruler-slider">
+              <div class="ruler-slider-head">
+                <span class="ruler-slider-label" data-i18n="batchConcurrency">Batch test concurrency</span>
+                <span class="ruler-slider-val" id="batchConcurrencyValue">32</span>
+              </div>
+              <div class="ruler-track-wrap">
+                <div class="ruler-ticks" data-ticks-for="rngBatchConcurrency"></div>
+                <input class="m3-range" id="rngBatchConcurrency" type="range" min="1" max="32" step="1" value="32" />
+              </div>
+            </div>
+
+            <div class="input-group" style="margin-top:16px">
+              <label for="inpTestUrl" data-i18n="probeUrl">HTTPS Probe URL</label>
+              <input class="m3-input mono" id="inpTestUrl" type="url" placeholder="https://www.gstatic.com/generate_204" />
+            </div>
+            <button class="accent-pill-btn" id="btnSaveScanner" style="width:100%;margin-top:14px;height:42px" data-i18n="saveChanges">Save changes</button>
+          </div>
+
+          <div class="section-title-sm" data-i18n="securitySection">Security</div>
+          <div class="m3-card settings-card">
+            <div class="setting-row" style="padding-top:0">
+              <div>
+                <div class="setting-row-title" data-i18n="skipPrivateHosts">Skip private / local hosts</div>
+                <div class="setting-row-desc" data-i18n="skipPrivateHostsDesc">Ignore loopback, LAN, and link-local addresses during scanning</div>
+              </div>
+              <button class="m3-switch" id="swSkipPrivate" role="switch" aria-checked="true"></button>
+            </div>
+            <div class="settings-divider"></div>
+            <div class="tls-badge-row">
+              <svg width="18" height="18" viewBox="0 0 100 100" fill="none" stroke="var(--status-green)" stroke-width="8.5" stroke-linecap="round" stroke-linejoin="round" style="flex-shrink:0;margin-top:2px" aria-hidden="true"><path d="M50 10L82 22V48C82 69 68 83 50 90C32 83 18 69 18 48V22Z"/><path d="M35 50L46 61L67 39"/></svg>
+              <div>
+                <div class="tls-badge-title">Xray v26 · TLS Verified</div>
+                <div class="settings-hint" data-i18n="tlsVerifiedDesc">Xray-core v26.12+ enforces verified TLS (or explicit cert pinning via pcs/vcn). Legacy allowInsecure is disabled automatically.</div>
               </div>
             </div>
           </div>
@@ -4940,11 +5491,14 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         scanAll: (filter) => tauriInvoke('scan_start', { filter: filter || null }),
         scanSingle: (configId) => tauriInvoke('scan_single', { configId }),
         stopScan: () => tauriInvoke('scan_stop'),
+        clearResults: () => tauriInvoke('results_clear'),
 
         // Logs & Updates
         getLogs: () => tauriInvoke('logs_get'),
         clearLogs: () => tauriInvoke('logs_clear'),
         checkUpdates: (source) => tauriInvoke('app_check_updates', { source: source || null }),
+        installUpdate: (source) => tauriInvoke('app_install_update', { source: source || null }),
+        applyUpdate: () => tauriInvoke('app_apply_update'),
 
         // Push events
         onVpnStatus: (cb) => tauriSubscribe('event:vpnStatus', cb),
@@ -4952,6 +5506,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         onStateUpdated: (cb) => tauriSubscribe('event:stateUpdated', cb),
         onLog: (cb) => tauriSubscribe('event:log', cb),
         onXrayDownload: (cb) => tauriSubscribe('event:xrayDownload', cb),
+        onUpdateProgress: (cb) => tauriSubscribe('event:updateProgress', cb),
         onSystemTheme: (cb) => tauriSubscribe('event:systemTheme', cb),
         onWindowState: (cb) => tauriSubscribe('event:windowState', cb),
         onFirefoxWebLogin: (cb) => tauriSubscribe('event:firefoxWebLogin', cb),
@@ -5400,6 +5955,46 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           xrayStageExtracting: 'Extracting Xray-core...',
           engineSwitchedXray: 'Switched to Xray-core engine',
           engineSwitchedFx: 'Switched to Firefox Relay engine',
+          routingMode: 'Routing mode',
+          routingGlobal: 'Global',
+          routingBypassLan: 'Bypass LAN',
+          routingBypassIran: 'Bypass .IR',
+          routingModeHint: 'Choose whether all traffic, local networks, or Iranian domains/IPs go direct.',
+          dnsPreset: 'DNS preset',
+          customDohLabel: 'Custom DoH URL (optional)',
+          autoFailover: 'Auto-failover',
+          autoFailoverDesc: 'Automatically switch to the next verified node if health checks fail',
+          firefoxCardTitle: 'Firefox VPN',
+          fxUnlimited: 'UNLIMITED',
+          advancedOptions: 'Advanced Options',
+          blockQuic: 'Block QUIC (UDP 443)',
+          blockQuicDesc: 'Forces HTTP/2 over TCP through the tunnel for steadier speeds',
+          tlsFragment: 'TLS ClientHello fragment',
+          tlsFragmentDesc: 'Splits TLS handshake packets to improve connectivity on restricted networks',
+          localProxyToggle: 'Enable local HTTP proxy',
+          localProxyToggleDesc: 'Expose local HTTP inbound alongside SOCKS5',
+          idleDisconnect: 'Idle disconnect',
+          off: 'Off',
+          bypassDomainsLabel: 'Bypass domains',
+          autoScanInterval: 'Auto-scan interval',
+          delayModeDesc: 'Warm reuses TLS connections for fast ranking; Cold measures full handshake time.',
+          delayTypeDesc: 'HTTPS verifies real end-to-end tunnel reachability; TCP only checks port handshake.',
+          batchConcurrency: 'Batch test concurrency',
+          securitySection: 'Security',
+          skipPrivateHosts: 'Skip private / local hosts',
+          skipPrivateHostsDesc: 'Ignore loopback, LAN, and link-local addresses during scanning',
+          tlsVerifiedDesc: 'Xray-core v26.12+ enforces verified TLS (or explicit cert pinning via pcs/vcn). Legacy allowInsecure is disabled automatically.',
+          installInPlace: 'Install Update',
+          applyAndRestart: 'Restart & Apply',
+          updatesDesc: 'Checks GitHub Releases (Ed25519 signed) with Google Drive fallback. Uses tiny delta updates when available.',
+          updatePhaseDelta: 'Downloading delta patch...',
+          updatePhaseFull: 'Downloading installer...',
+          updatePhaseVerify: 'Verifying SHA-256...',
+          updatePhasePatch: 'Applying SSDLT1 patch...',
+          updatePhaseReady: 'Ready to apply',
+          updatePhaseDownloadingShort: 'Downloading...',
+          updateReadyDelta: 'Delta patch verified and ready to apply.',
+          updateReadyFull: 'Update verified and ready for silent in-place upgrade.',
         },
         fa: {
           home: 'خانه',
@@ -5643,6 +6238,46 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           xrayStageExtracting: 'در حال استخراج Xray-core...',
           engineSwitchedXray: 'موتور به Xray-core تغییر کرد',
           engineSwitchedFx: 'موتور به رله فایرفاکس تغییر کرد',
+          routingMode: 'حالت مسیریابی',
+          routingGlobal: 'جهانی',
+          routingBypassLan: 'دور زدن شبکه داخلی',
+          routingBypassIran: 'دور زدن ایران',
+          routingModeHint: 'مشخص کنید تمام ترافیک، شبکه محلی یا دامنه‌ها و آی‌پی‌های ایران مستقیم عبور کنند.',
+          dnsPreset: 'DNS پیش‌فرض',
+          customDohLabel: 'آدرس DoH سفارشی (اختیاری)',
+          autoFailover: 'جابه‌جایی خودکار سرور (Failover)',
+          autoFailoverDesc: 'اگر تست سلامت قطع شود، خودکار به سریع‌ترین نود تأییدشده بعدی متصل می‌شود',
+          firefoxCardTitle: 'فایرفاکس VPN',
+          fxUnlimited: 'نامحدود',
+          advancedOptions: 'تنظیمات پیشرفته',
+          blockQuic: 'مسدودسازی QUIC (UDP 443)',
+          blockQuicDesc: 'ترافیک مرورگر را روی HTTP/2 و TCP نگه می‌دارد تا سرعت پایدارتر شود',
+          tlsFragment: 'تکه‌تکه‌سازی TLS ClientHello',
+          tlsFragmentDesc: 'بسته‌های اولیه TLS را می‌شکند تا عبور از محدودیت شبکه بهتر شود',
+          localProxyToggle: 'فعال‌سازی پراکسی HTTP محلی',
+          localProxyToggleDesc: 'درگاه HTTP را کنار SOCKS5 در سیستم فعال می‌کند',
+          idleDisconnect: 'قطع خودکار هنگام بیکاری',
+          off: 'خاموش',
+          bypassDomainsLabel: 'دامنه‌های مستقیم (Bypass)',
+          autoScanInterval: 'بازه اسکن خودکار',
+          delayModeDesc: 'گرم (Warm) اتصال TLS را باز نگه می‌دارد؛ سرد (Cold) زمان کامل دست‌تکانی را می‌سنجد.',
+          delayTypeDesc: 'HTTPS دسترسی واقعی تونل را بررسی می‌کند؛ TCP فقط باز بودن پورت را تست می‌کند.',
+          batchConcurrency: 'تعداد رشته تست گروهی',
+          securitySection: 'امنیت',
+          skipPrivateHosts: 'رد کردن آدرس‌های داخلی و لوکال',
+          skipPrivateHostsDesc: 'آی‌پی‌های لوکال و شبکه محلی هنگام اسکن نادیده گرفته می‌شوند',
+          tlsVerifiedDesc: 'هسته Xray-core v26.12+ گواهی TLS معتبر یا پین‌شده (pcs/vcn) را الزامی می‌کند و allowInsecure قدیمی خودکار حذف می‌شود.',
+          installInPlace: 'نصب به‌روزرسانی',
+          applyAndRestart: 'راه‌اندازی مجدد و اعمال',
+          updatesDesc: 'بررسی انتشار رسمی گیت‌هاب (امضای Ed25519) با پشتیبان گوگل درایو و پشتیبانی از آپدیت دلتای کم‌حجم.',
+          updatePhaseDelta: 'در حال دانلود پچ دلتا...',
+          updatePhaseFull: 'در حال دانلود نصاب جایگزین...',
+          updatePhaseVerify: 'در حال بررسی SHA-256...',
+          updatePhasePatch: 'در حال اعمال پچ SSDLT1...',
+          updatePhaseReady: 'آماده اعمال',
+          updatePhaseDownloadingShort: 'در حال دریافت...',
+          updateReadyDelta: 'پچ دلتا تأیید و آماده اعمال شد.',
+          updateReadyFull: 'نسخه جدید تأیید شد و آماده جایگزینی خودکار است.',
         },
       };
 
@@ -5733,6 +6368,20 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           scanConcurrency: 8,
           scanTimeoutMs: 5000,
           scanTestUrl: 'https://www.gstatic.com/generate_204',
+          autoFailover: false,
+          routingMode: 'bypassLan',
+          dnsPreset: 'cloudflare',
+          customDohUrl: '',
+          bypassDomains: [],
+          blockQuic: true,
+          tlsFragment: false,
+          enableLocalProxy: true,
+          idleDisconnectMin: 0,
+          autoScanIntervalMin: 0,
+          skipPrivateHosts: true,
+          batchConcurrency: 32,
+          delayTestMode: 'warm',
+          delayTestType: 'https',
         },
         sources: [],
         configs: [],
@@ -5775,7 +6424,12 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         systemDark: true,
         isMaximized: false,
       };
-      window.__arminNgUi = { state: () => state, countryName: (c, f) => localizedCountryName(c, f), flag: (c) => flagSvg(c) };
+      window.__arminNgUi = {
+        state: () => state,
+        countryName: (c, f) => localizedCountryName(c, f),
+        flag: (c) => flagSvg(c),
+        positionHomeMode: (idx) => positionSeg($('homeModeSeg'), $('homeModePill'), idx),
+      };
       // Backend payloads have shipped with several field spellings across builds
       // (camelCase / snake_case / percent-only). Normalize every scan/vpn payload
       // here so live UI never sits at 0% just because a field name differed.
@@ -5846,6 +6500,9 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
       let renameTargetSourceId = null;
       let latestReleaseDownloadUrl = null;
       let latestReleaseDriveUrl = null;
+      let latestUpdateInfo = null;
+      let lastUpdateSource = null;
+      let stagedUpdateReady = false;
       let lastXrayProgress = null;
       let smartPasteBusy = false;
 
@@ -6099,7 +6756,10 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         positionSeg($('fxTabSeg'), $('fxTabPill'), ['servers', 'accounts'].indexOf(activeFxTab), dirChanged);
         positionSeg($('scanMethodSeg'), $('scanMethodPill'), state.settings.scanMethod === 'tcp' ? 1 : 0, dirChanged);
         positionSeg($('scanModeSeg'), $('scanModePill'), state.settings.scanMode === 'cold' ? 1 : 0, dirChanged);
-        positionSeg($('homeModeSeg'), $('homeModePill'), 0, dirChanged);
+        positionSeg($('routingModeSeg'), $('routingModePill'), Math.max(0, ['global', 'bypassLan', 'bypassIran'].indexOf(state.settings.routingMode || 'bypassLan')), dirChanged);
+        positionSeg($('dnsPresetSeg'), $('dnsPresetPill'), Math.max(0, ['cloudflare', 'google', 'quad9', 'adguard'].indexOf(state.settings.dnsPreset || 'cloudflare')), dirChanged);
+        positionSeg($('idleDisconnectSeg'), $('idleDisconnectPill'), Math.max(0, [0, 15, 30, 60].indexOf(Number(state.settings.idleDisconnectMin) || 0)), dirChanged);
+        positionSeg($('homeModeSeg'), $('homeModePill'), $('screenHome').classList.contains('scanner-mode') ? 1 : 0, dirChanged);
 
         const engIdx = state.settings.vpnEngine === 'firefox' ? 1 : 0;
         positionSeg($('homeEngineSeg'), $('homeEnginePill'), engIdx, dirChanged);
@@ -6281,10 +6941,12 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         }
         return d + 'Z';
       }
-      const accentDotPath = buildCookiePath(18);
-      const accentRingPath = buildCookiePath(22);
+      const accentDotPath = buildCookiePath(18.5);
+      const accentRingPath = buildCookiePath(21.5);
 
       function buildAccentSwatches() {
+        const fxCookiePath = $('fxCookiePath');
+        if (fxCookiePath) fxCookiePath.setAttribute('d', buildCookiePath(19));
         const host = $('accentRow');
         host.innerHTML = '';
         for (const key of ACCENT_ORDER) {
@@ -6293,12 +6955,12 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           btn.dataset.accent = key;
           btn.innerHTML = `
             <div class="accent-dot-wrap">
-              <svg class="accent-dot-svg" viewBox="-26 -26 52 52">
+              <svg class="accent-dot-svg" viewBox="-23 -23 46 46">
                 <path class="accent-ring-path" d="${accentRingPath}" />
                 <path class="accent-fill-path" d="${accentDotPath}" />
               </svg>
               <div class="accent-check">
-                <svg class="android-icon icon-check" data-android-icon="CheckIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="12" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 52L42 74L82 28"/></svg>
+                <svg class="android-icon icon-check" data-android-icon="CheckIcon" width="16" height="16" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="10.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 52L42 72L80 30"/></svg>
               </div>
               ${key === 'materialYou' ? `
                 <div class="accent-m3-clover">
@@ -7450,13 +8112,59 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         el.setAttribute('aria-checked', isOn ? 'true' : 'false');
       }
 
+      function initRulerSliders() {
+        document.querySelectorAll('.ruler-ticks[data-ticks-for]').forEach((track) => {
+          const inputId = track.dataset.ticksFor;
+          const inp = $(inputId);
+          if (!inp || track.childElementCount > 0) return;
+          const min = Number(inp.min) || 0;
+          const max = Number(inp.max) || 100;
+          const step = Number(inp.step) || 1;
+          const totalSteps = Math.round((max - min) / step);
+          // Match Android InstrumentComponents RulerSlider density (max ~17 clean ticks)
+          const tickCount = Math.max(5, Math.min(17, totalSteps + 1));
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < tickCount; i++) {
+            const dot = document.createElement('i');
+            if (i === 0 || i === tickCount - 1 || i === Math.floor((tickCount - 1) / 2)) {
+              dot.className = 'major';
+            }
+            frag.appendChild(dot);
+          }
+          track.appendChild(frag);
+          syncRulerSlider(inputId);
+        });
+      }
+
+      function syncRulerSlider(inputId) {
+        const inp = $(inputId);
+        if (!inp) return;
+        const min = Number(inp.min) || 0;
+        const max = Number(inp.max) || 100;
+        const val = Number(inp.value);
+        const pct = max > min ? Math.max(0, Math.min(100, ((val - min) / (max - min)) * 100)) : 0;
+        inp.style.setProperty('--pct', `${pct.toFixed(1)}%`);
+        const track = document.querySelector(`.ruler-ticks[data-ticks-for="${inputId}"]`);
+        if (!track) return;
+        const dots = track.children;
+        const n = dots.length;
+        for (let i = 0; i < n; i++) {
+          const frac = n > 1 ? (i / (n - 1)) * 100 : 0;
+          dots[i].classList.toggle('lit', frac <= pct + 0.5);
+        }
+      }
+
       function renderSettings() {
         const s = state.settings;
         setSwitchState('swMinimizeToTray', s.minimizeToTray);
         setSwitchState('swAutostart', s.autostart);
         setSwitchState('swSystemProxy', s.systemProxy);
-        setSwitchState('swBypassLan', s.bypassLan);
         setSwitchState('swAllowLan', s.allowLan);
+        setSwitchState('swAutoFailover', Boolean(s.autoFailover));
+        setSwitchState('swBlockQuic', s.blockQuic !== false);
+        setSwitchState('swTlsFragment', Boolean(s.tlsFragment));
+        setSwitchState('swLocalProxy', s.enableLocalProxy !== false);
+        setSwitchState('swSkipPrivate', s.skipPrivateHosts !== false);
 
         if (!dirtyVpnFields.has('socksPort') && document.activeElement !== $('inpSocksPort')) {
           $('inpSocksPort').value = s.socksPort;
@@ -7467,27 +8175,62 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         if (!dirtyVpnFields.has('dnsServer') && document.activeElement !== $('inpDnsServer')) {
           $('inpDnsServer').value = s.dnsServer;
         }
+        if (!dirtyVpnFields.has('customDoh') && document.activeElement !== $('inpCustomDoh')) {
+          $('inpCustomDoh').value = s.customDohUrl || '';
+        }
+        if (!dirtyVpnFields.has('bypassDomains') && document.activeElement !== $('inpBypassDomains')) {
+          $('inpBypassDomains').value = Array.isArray(s.bypassDomains) ? s.bypassDomains.join(', ') : '';
+        }
 
         if (!dirtyScannerFields.has('concurrency') && document.activeElement !== $('rngConcurrency')) {
           $('rngConcurrency').value = s.scanConcurrency;
           $('concurrencyValue').textContent = String(s.scanConcurrency);
+          syncRulerSlider('rngConcurrency');
         }
         if (!dirtyScannerFields.has('timeout') && document.activeElement !== $('rngTimeout')) {
           $('rngTimeout').value = s.scanTimeoutMs;
-          $('timeoutValue').textContent = `${s.scanTimeoutMs} ms`;
+          $('timeoutValue').textContent = `${Math.round((Number(s.scanTimeoutMs) || 5000) / 1000)}s`;
+          syncRulerSlider('rngTimeout');
+        }
+        if (!dirtyScannerFields.has('autoInterval') && document.activeElement !== $('rngAutoInterval')) {
+          const min = Number(s.autoScanIntervalMin) || 0;
+          $('rngAutoInterval').value = min;
+          $('autoIntervalValue').textContent = min > 0 ? `${min}m` : t('off');
+          syncRulerSlider('rngAutoInterval');
+        }
+        if (!dirtyScannerFields.has('batchConcurrency') && document.activeElement !== $('rngBatchConcurrency')) {
+          const bc = Number(s.batchConcurrency) || 32;
+          $('rngBatchConcurrency').value = bc;
+          $('batchConcurrencyValue').textContent = String(bc);
+          syncRulerSlider('rngBatchConcurrency');
         }
         if (!dirtyScannerFields.has('testUrl') && document.activeElement !== $('inpTestUrl')) {
           $('inpTestUrl').value = s.scanTestUrl;
         }
 
         const fx = state.firefox || { accounts: [], servers: [] };
-        $('settingsFirefoxSummary').textContent = fx.hasAccount
+        const hasFx = Boolean(fx.hasAccount && fx.accounts && fx.accounts.length > 0);
+        $('settingsFirefoxSummary').textContent = hasFx
           ? t('fxStatusReady', { n: fx.accounts.length })
           : t('fxStatusMissingDesc');
+        const fxTitle = $('fxSettingsTitle');
+        if (fxTitle) {
+          fxTitle.textContent = hasFx
+            ? (fx.accounts[0].label || t('firefoxCardTitle'))
+            : t('firefoxCardTitle');
+        }
+        const fxBadge = $('fxUnlimitedBadge');
+        if (fxBadge) fxBadge.style.display = hasFx ? 'inline-flex' : 'none';
 
+        const rMode = s.routingMode || (s.bypassLan === false ? 'global' : 'bypassLan');
+        const dPreset = s.dnsPreset || 'cloudflare';
+        const idleMin = Number(s.idleDisconnectMin) || 0;
         positionSeg($('themeSeg'), $('themeSegPill'), ['obsidian', 'paper', 'system'].indexOf(s.theme));
         positionSeg($('langSeg'), $('langSegPill'), s.language === 'fa' ? 0 : 1);
         positionSeg($('settingsEngineSeg'), $('settingsEnginePill'), s.vpnEngine === 'firefox' ? 1 : 0);
+        positionSeg($('routingModeSeg'), $('routingModePill'), Math.max(0, ['global', 'bypassLan', 'bypassIran'].indexOf(rMode)));
+        positionSeg($('dnsPresetSeg'), $('dnsPresetPill'), Math.max(0, ['cloudflare', 'google', 'quad9', 'adguard'].indexOf(dPreset)));
+        positionSeg($('idleDisconnectSeg'), $('idleDisconnectPill'), Math.max(0, [0, 15, 30, 60].indexOf(idleMin)));
         positionSeg($('scanMethodSeg'), $('scanMethodPill'), s.scanMethod === 'tcp' ? 1 : 0);
         positionSeg($('scanModeSeg'), $('scanModePill'), s.scanMode === 'cold' ? 1 : 0);
       }
@@ -8375,8 +9118,48 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           const res = await window.armin.updateSettings({ systemProxy: !state.settings.systemProxy });
           if (res && !res.ok && res.error) showToast(res.error, 3800);
         });
-        $('swBypassLan').addEventListener('click', async () => {
-          const res = await window.armin.updateSettings({ bypassLan: !state.settings.bypassLan });
+        $('routingModeSeg').addEventListener('click', async (e) => {
+          const btn = e.target.closest('.capsule-seg-btn');
+          if (!btn || !btn.dataset.routing) return;
+          const mode = btn.dataset.routing;
+          positionSeg($('routingModeSeg'), $('routingModePill'), ['global', 'bypassLan', 'bypassIran'].indexOf(mode));
+          const res = await window.armin.updateSettings({ routingMode: mode, bypassLan: mode !== 'global' });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('dnsPresetSeg').addEventListener('click', async (e) => {
+          const btn = e.target.closest('.capsule-seg-btn');
+          if (!btn || !btn.dataset.dns) return;
+          const preset = btn.dataset.dns;
+          positionSeg($('dnsPresetSeg'), $('dnsPresetPill'), ['cloudflare', 'google', 'quad9', 'adguard'].indexOf(preset));
+          const res = await window.armin.updateSettings({ dnsPreset: preset });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('idleDisconnectSeg').addEventListener('click', async (e) => {
+          const btn = e.target.closest('.capsule-seg-btn');
+          if (!btn || btn.dataset.idle === undefined) return;
+          const mins = parseInt(btn.dataset.idle, 10) || 0;
+          positionSeg($('idleDisconnectSeg'), $('idleDisconnectPill'), [0, 15, 30, 60].indexOf(mins));
+          const res = await window.armin.updateSettings({ idleDisconnectMin: mins });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('swAutoFailover').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ autoFailover: !state.settings.autoFailover });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('swBlockQuic').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ blockQuic: !state.settings.blockQuic });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('swTlsFragment').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ tlsFragment: !state.settings.tlsFragment });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('swLocalProxy').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ enableLocalProxy: !state.settings.enableLocalProxy });
+          if (res && !res.ok && res.error) showToast(res.error, 3800);
+        });
+        $('swSkipPrivate').addEventListener('click', async () => {
+          const res = await window.armin.updateSettings({ skipPrivateHosts: !state.settings.skipPrivateHosts });
           if (res && !res.ok && res.error) showToast(res.error, 3800);
         });
         $('swAllowLan').addEventListener('click', async () => {
@@ -8414,12 +9197,21 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         $('inpSocksPort').addEventListener('input', () => dirtyVpnFields.add('socksPort'));
         $('inpHttpPort').addEventListener('input', () => dirtyVpnFields.add('httpPort'));
         $('inpDnsServer').addEventListener('input', () => dirtyVpnFields.add('dnsServer'));
+        $('inpCustomDoh').addEventListener('input', () => dirtyVpnFields.add('customDoh'));
+        $('inpBypassDomains').addEventListener('input', () => dirtyVpnFields.add('bypassDomains'));
 
         $('btnSaveVpnPorts').addEventListener('click', async () => {
+          const rawDomains = ($('inpBypassDomains').value || '')
+            .split(/[\s,;]+/)
+            .map((x) => x.trim().toLowerCase())
+            .filter(Boolean);
+          const customDoh = ($('inpCustomDoh').value || '').trim();
           const res = await window.armin.updateSettings({
             socksPort: parseInt($('inpSocksPort').value, 10) || 10808,
             httpPort: parseInt($('inpHttpPort').value, 10) || 10809,
             dnsServer: $('inpDnsServer').value.trim() || '1.1.1.1',
+            customDohUrl: customDoh,
+            bypassDomains: rawDomains,
           });
           if (res && !res.ok && res.error) {
             showToast(res.error, 3800);
@@ -8432,23 +9224,41 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         wireEnterSubmit($('inpSocksPort'), $('btnSaveVpnPorts'));
         wireEnterSubmit($('inpHttpPort'), $('btnSaveVpnPorts'));
         wireEnterSubmit($('inpDnsServer'), $('btnSaveVpnPorts'));
+        wireEnterSubmit($('inpCustomDoh'), $('btnSaveVpnPorts'));
+        wireEnterSubmit($('inpBypassDomains'), $('btnSaveVpnPorts'));
 
-        // Scanner settings & dirty tracking
+        // Scanner settings & dirty tracking (RulerSliders synced with real backend fields)
         $('scanMethodSeg').addEventListener('click', (e) => {
           const btn = e.target.closest('.capsule-seg-btn');
-          if (btn) window.armin.updateSettings({ scanMethod: btn.dataset.method });
+          if (!btn || !btn.dataset.method) return;
+          window.armin.updateSettings({ scanMethod: btn.dataset.method, delayTestType: btn.dataset.method });
         });
         $('scanModeSeg').addEventListener('click', (e) => {
           const btn = e.target.closest('.capsule-seg-btn');
-          if (btn) window.armin.updateSettings({ scanMode: btn.dataset.scanmode });
+          if (!btn || !btn.dataset.scanmode) return;
+          window.armin.updateSettings({ scanMode: btn.dataset.scanmode, delayTestMode: btn.dataset.scanmode });
         });
         $('rngConcurrency').addEventListener('input', (e) => {
           dirtyScannerFields.add('concurrency');
           $('concurrencyValue').textContent = e.target.value;
+          syncRulerSlider('rngConcurrency');
         });
         $('rngTimeout').addEventListener('input', (e) => {
           dirtyScannerFields.add('timeout');
-          $('timeoutValue').textContent = `${e.target.value} ms`;
+          const ms = parseInt(e.target.value, 10) || 5000;
+          $('timeoutValue').textContent = `${Math.round(ms / 1000)}s`;
+          syncRulerSlider('rngTimeout');
+        });
+        $('rngAutoInterval').addEventListener('input', (e) => {
+          dirtyScannerFields.add('autoInterval');
+          const min = parseInt(e.target.value, 10) || 0;
+          $('autoIntervalValue').textContent = min > 0 ? `${min}m` : t('off');
+          syncRulerSlider('rngAutoInterval');
+        });
+        $('rngBatchConcurrency').addEventListener('input', (e) => {
+          dirtyScannerFields.add('batchConcurrency');
+          $('batchConcurrencyValue').textContent = e.target.value;
+          syncRulerSlider('rngBatchConcurrency');
         });
         $('inpTestUrl').addEventListener('input', () => dirtyScannerFields.add('testUrl'));
 
@@ -8456,7 +9266,11 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
           const res = await window.armin.updateSettings({
             scanConcurrency: parseInt($('rngConcurrency').value, 10) || 8,
             scanTimeoutMs: parseInt($('rngTimeout').value, 10) || 5000,
+            autoScanIntervalMin: parseInt($('rngAutoInterval').value, 10) || 0,
+            batchConcurrency: parseInt($('rngBatchConcurrency').value, 10) || 32,
             scanTestUrl: $('inpTestUrl').value.trim() || 'https://www.gstatic.com/generate_204',
+            delayTestMode: state.settings.scanMode,
+            delayTestType: state.settings.scanMethod,
           });
           if (res && !res.ok && res.error) {
             showToast(res.error, 3800);
@@ -8467,25 +9281,97 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
         });
         wireEnterSubmit($('inpTestUrl'), $('btnSaveScanner'));
 
-        // Updates check (GitHub primary + Google Drive fallback/direct)
+        // Updates check (GitHub primary + Google Drive fallback, SSDLT1 delta-first in-place)
+        const fmtMb = (bytes) => `${(Math.max(0, Number(bytes) || 0) / (1024 * 1024)).toFixed(bytes && bytes < 10 * 1024 * 1024 ? 2 : 1)} MB`;
+        let updateBusy = false;
+
+        function resetUpdateUi() {
+          const metaBox = $('updateMetaBox');
+          const badge = $('updateDeltaBadge');
+          const notes = $('updateNotesText');
+          const progWrap = $('updateProgressWrap');
+          const rowEl = $('updateDownloadRow');
+          const installBtn = $('btnInstallInPlace');
+          const manualBtn = $('btnOpenRelease');
+          const driveBtn = $('btnOpenDriveRelease');
+          if (metaBox) metaBox.classList.remove('visible');
+          if (badge) { badge.textContent = ''; badge.classList.remove('full'); }
+          if (notes) notes.textContent = '';
+          if (progWrap) progWrap.classList.remove('visible');
+          if (rowEl) rowEl.classList.remove('visible', 'dual');
+          if (installBtn) { installBtn.disabled = false; installBtn.textContent = t('installInPlace'); installBtn.classList.remove('visible'); installBtn.style.display = ''; }
+          if (manualBtn) { manualBtn.classList.remove('visible'); manualBtn.textContent = t('downloadUpdate'); }
+          if (driveBtn) { driveBtn.classList.remove('visible'); driveBtn.textContent = t('downloadDriveUpdate'); }
+          stagedUpdateReady = false;
+        }
+
+        function renderUpdateProgress(p) {
+          if (!p || typeof p !== 'object') return;
+          const wrap = $('updateProgressWrap');
+          const fill = $('updateProgressFill');
+          const phaseEl = $('updateProgressPhase');
+          const sizeEl = $('updateProgressSize');
+          const installBtn = $('btnInstallInPlace');
+          if (!wrap) return;
+          if (p.phase === 'error') {
+            wrap.classList.remove('visible');
+            updateBusy = false;
+            if (installBtn) { installBtn.disabled = false; installBtn.textContent = t('installInPlace'); }
+            const statusEl = $('updateStatusText');
+            if (statusEl) { statusEl.className = 'update-status err'; statusEl.textContent = p.error || t('updateCheckFailed'); }
+            return;
+          }
+          wrap.classList.add('visible');
+          const pct = Math.round(Math.max(0, Math.min(1, Number(p.progress) || 0)) * 100);
+          if (fill) fill.style.width = `${pct}%`;
+          const isDelta = Boolean(p.isDelta);
+          const labels = {
+            downloading: isDelta ? t('updatePhaseDelta') : t('updatePhaseFull'),
+            verifying: t('updatePhaseVerify'),
+            patching: t('updatePhasePatch'),
+            ready: t('updatePhaseReady'),
+          };
+          if (phaseEl) phaseEl.textContent = labels[p.phase] || 'Downloading...';
+          if (sizeEl) {
+            if (p.phase === 'downloading' && p.totalBytes > 0) {
+              sizeEl.textContent = `${fmtMb(p.bytesRead)} / ${fmtMb(p.totalBytes)}`;
+            } else {
+              sizeEl.textContent = `${pct}%`;
+            }
+          }
+          if (p.phase === 'ready') {
+            updateBusy = false;
+            stagedUpdateReady = true;
+            if (installBtn) {
+              installBtn.disabled = false;
+              installBtn.textContent = t('applyAndRestart');
+            }
+          }
+        }
+        if (window.armin.onUpdateProgress) {
+          window.armin.onUpdateProgress((p) => renderUpdateProgress(p));
+        }
+
         async function runUpdateCheck(preferSource) {
           const statusEl = $('updateStatusText');
+          const metaBox = $('updateMetaBox');
+          const badge = $('updateDeltaBadge');
+          const notes = $('updateNotesText');
           const rowEl = $('updateDownloadRow');
-          const installBtn = $('btnOpenRelease');
+          const installBtn = $('btnInstallInPlace');
+          const manualBtn = $('btnOpenRelease');
           const driveBtn = $('btnOpenDriveRelease');
           const ghBtn = $('btnCheckUpdates');
           const drCheckBtn = $('btnCheckUpdatesDrive');
           statusEl.className = 'update-status accent';
           statusEl.textContent = '...';
-          rowEl.classList.remove('visible', 'dual');
-          installBtn.classList.remove('visible');
-          installBtn.textContent = t('downloadUpdate');
-          driveBtn.classList.remove('visible');
-          driveBtn.textContent = t('downloadDriveUpdate');
+          resetUpdateUi();
           ghBtn.disabled = true;
           drCheckBtn.disabled = true;
           latestReleaseDownloadUrl = null;
           latestReleaseDriveUrl = null;
+          latestUpdateInfo = null;
+          lastUpdateSource = preferSource || null;
 
           try {
             const res = await window.armin.checkUpdates(preferSource);
@@ -8496,19 +9382,35 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
             }
             const srcTag = res.source === 'drive' ? 'Google Drive' : (res.source === 'github-unsigned-legacy' ? 'GitHub (unsigned)' : 'GitHub');
             if (res.hasUpdate) {
+              latestUpdateInfo = res;
               statusEl.className = 'update-status accent';
               statusEl.textContent = `${t('newVersionAvailable', { v: res.latestVersion })} · ${srcTag}`;
               latestReleaseDownloadUrl = res.downloadUrl || res.releaseUrl || null;
               latestReleaseDriveUrl = res.driveDownloadUrl || null;
+              if (metaBox) {
+                metaBox.classList.add('visible');
+                if (badge) {
+                  if (res.delta && res.delta.sizeBytes > 0) {
+                    badge.classList.remove('full');
+                    badge.textContent = `Δ ${fmtMb(res.delta.sizeBytes)} / ${fmtMb(res.sizeBytes || 0)} · SSDLT1`;
+                  } else {
+                    badge.classList.add('full');
+                    badge.textContent = res.sizeBytes > 0 ? `${fmtMb(res.sizeBytes)} · In-place silent upgrade` : 'In-place silent upgrade';
+                  }
+                }
+                if (notes) notes.textContent = res.notes || '';
+              }
+              const hasSelf = Boolean(res.canSelfUpdate);
               const hasGh = Boolean(latestReleaseDownloadUrl);
               const hasDr = Boolean(latestReleaseDriveUrl) && latestReleaseDriveUrl !== latestReleaseDownloadUrl;
-              if (hasGh || hasDr) {
+              if (hasSelf || hasGh || hasDr) {
                 rowEl.classList.add('visible');
-                if (hasGh && hasDr) rowEl.classList.add('dual');
-                if (hasGh) installBtn.classList.add('visible');
+                if (installBtn) installBtn.classList.toggle('visible', hasSelf);
+                if (hasSelf && hasGh) rowEl.classList.add('dual');
+                if (hasGh) manualBtn.classList.add('visible');
                 if (hasDr) driveBtn.classList.add('visible');
                 else if (res.source === 'drive' && latestReleaseDriveUrl) {
-                  installBtn.textContent = t('downloadDriveUpdate');
+                  manualBtn.textContent = t('downloadDriveUpdate');
                 }
               }
             } else {
@@ -8526,6 +9428,35 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
 
         $('btnCheckUpdates').addEventListener('click', () => runUpdateCheck('github'));
         $('btnCheckUpdatesDrive').addEventListener('click', () => runUpdateCheck('drive'));
+
+        $('btnInstallInPlace').addEventListener('click', async () => {
+          if (updateBusy) return;
+          const installBtn = $('btnInstallInPlace');
+          if (stagedUpdateReady) {
+            installBtn.disabled = true;
+            const res = await window.armin.applyUpdate();
+            if (!res || !res.ok) {
+              installBtn.disabled = false;
+              showToast((res && res.error) || t('updateCheckFailed'), 4200);
+            }
+            return;
+          }
+          updateBusy = true;
+          installBtn.disabled = true;
+          installBtn.textContent = t('updatePhaseDownloadingShort');
+          const res = await window.armin.installUpdate(lastUpdateSource);
+          if (!res || !res.ok) {
+            updateBusy = false;
+            installBtn.disabled = false;
+            installBtn.textContent = t('installInPlace');
+            showToast((res && res.error) || t('updateCheckFailed'), 4200);
+          } else {
+            stagedUpdateReady = true;
+            installBtn.disabled = false;
+            installBtn.textContent = t('applyAndRestart');
+            showToast(res.isDelta ? t('updateReadyDelta') : t('updateReadyFull'), 3600);
+          }
+        });
 
         $('btnOpenRelease').addEventListener('click', () => {
           if (latestReleaseDownloadUrl) window.armin.openExternal(latestReleaseDownloadUrl);
@@ -8572,6 +9503,7 @@ html[dir=rtl] .metric-cell .scanner-stat-lbl{font-size:10.5px!important}
       // ======================================================================
       async function bootstrap() {
         buildAccentSwatches();
+        initRulerSliders();
         wireEvents();
 
         window.armin.onStateUpdated((next) => {
@@ -9325,24 +10257,28 @@ function applyIcons(){
  document.querySelectorAll('[data-connect]').forEach(e=>setIcon(e,'Power',15));
  document.querySelectorAll('[data-test]').forEach(e=>setIcon(e,'Pulse',14));
  document.querySelectorAll('.pin-btn').forEach(e=>setIcon(e,'Bookmark',17,e.classList.contains('pinned')));
- document.querySelectorAll('.accent-check').forEach(e=>setIcon(e,'Check',16));
+ /* Keep exact 16px stroke-width 10.5 onPrimary CheckIcon rendered by buildAccentSwatches() */
 }
 /* Build ScannerCockpitView from existing scanner state/IDs; no invented HTTPS/ready card. */
 const home=$('screenHome'),card=$('scannerHeroCard');
 if(home&&card&&!$('homeScannerCockpit')){
  const cockpit=document.createElement('section');cockpit.id='homeScannerCockpit';cockpit.setAttribute('aria-label','Scanner');
  home.querySelector('.home-top-row').after(cockpit);
+ const backRow=document.createElement('div');backRow.className='scanner-back-row';
+ backRow.innerHTML=`<button type="button" class="scanner-back-btn" id="btnScannerBackVpn"><svg width="14" height="14" viewBox="0 0 100 100" fill="none" stroke="currentColor" stroke-width="11" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M62 24L36 50L62 76"/></svg><span id="scannerBackLabel">Back to VPN</span></button>`;
+ cockpit.appendChild(backRow);
+ $('btnScannerBackVpn').addEventListener('click',()=>setHomeMode('vpn'));
  const scanBtn=$('btnScanAll');document.querySelector('.configs-actions')?.insertBefore(scanBtn,$('btnSmartPaste'));
  const stageText=$('scannerStageText'),sub=$('scannerHeroSub'),progress=$('scanProgressWrap');
  const vals={working:$('statVerifiedNodes'),countries:$('statCountries'),parsed:$('statTotalNodes'),best:$('statBestPing')};
  const labels={};Object.keys(vals).forEach(k=>{labels[k]=vals[k]?.parentElement?.querySelector('.scanner-stat-lbl')});
  card.innerHTML='';cockpit.appendChild(card);
- card.insertAdjacentHTML('beforeend',`<div class="gauge-top"><div><div class="gauge-stage"><span class="gauge-badge-slot"><span class="gauge-dot"></span></span><span id="gaugeStageSlot"></span></div><div class="gauge-pct"><b id="gaugePct">0</b><span>%</span></div></div><div class="gauge-chips"><span class="gauge-chip" data-stage-chip="FETCH">FETCH</span><span class="gauge-chip" data-stage-chip="TCP">TCP</span><span class="gauge-chip" data-stage-chip="XRAY">XRAY</span></div></div><div id="gaugeProgressSlot"></div><canvas class="gauge-horizon" id="gaugeHorizon" width="900" height="96"></canvas><div class="gauge-hairline"></div><div class="metric-row" id="metricRow"></div>`);
+ card.insertAdjacentHTML('beforeend',`<div class="gauge-top"><div><div class="gauge-stage"><span class="gauge-badge-slot"><span class="gauge-dot"></span></span><span id="gaugeStageSlot"></span></div><div class="gauge-pct"><b id="gaugePct">0</b><span>%</span></div></div><div class="gauge-chips"><span class="gauge-chip" data-stage-chip="FETCH">FETCH</span><span class="gauge-chip" data-stage-chip="TCP">TCP</span><span class="gauge-chip" data-stage-chip="XRAY">XRAY</span></div></div><div id="gaugeProgressSlot"></div><canvas class="gauge-horizon" id="gaugeHorizon" width="900" height="96"></canvas><div class="gauge-hairline"></div><div class="metric-row" id="metricRow"></div><div class="latency-dist-wrap" id="latencyDistWrap" style="display:none"><div class="latency-dist-bar"><div class="latency-dist-seg fast" id="latDistFast" style="width:0%"></div><div class="latency-dist-seg mid" id="latDistMid" style="width:0%"></div><div class="latency-dist-seg slow" id="latDistSlow" style="width:0%"></div></div><div class="latency-dist-legend"><span><i class="fast"></i><b id="latLegFast">&lt;160ms · 0</b></span><span><i class="mid"></i><b id="latLegMid">160–299ms · 0</b></span><span><i class="slow"></i><b id="latLegSlow">300ms+ · 0</b></span></div></div>`);
  $('gaugeStageSlot').appendChild(stageText);$('gaugeProgressSlot').appendChild(progress);card.appendChild(sub);sub.hidden=true;
  const order=['working','countries','parsed','best'];
  order.forEach((k,i)=>{if(i){const d=document.createElement('span');d.className='metric-divider';$('metricRow').appendChild(d)}const cell=document.createElement('div');cell.className='metric-cell '+k;if(vals[k])cell.appendChild(vals[k]);if(labels[k]){labels[k].removeAttribute('data-i18n');cell.appendChild(labels[k])}$('metricRow').appendChild(cell)});
  const actions=document.createElement('div');actions.className='scanner-actions';
- actions.innerHTML=`<button class="scanner-primary" id="btnScannerPrimary" type="button"><span class="run-dot"></span><span id="scannerPrimaryLabel">Start Scan</span></button><div class="scanner-chip-row"><button class="scanner-chip" id="btnScannerExport" type="button" disabled>${icon('FileTxt',15)}<span>Export .txt</span></button><button class="scanner-chip" id="btnScannerShare" type="button" disabled>${icon('Share',15)}<span>Share</span></button><button class="scanner-chip" id="btnScannerClear" type="button" disabled title="No Windows clear command yet">${icon('Trash',15)}<span>Clear</span></button></div>`;
+ actions.innerHTML=`<button class="scanner-primary" id="btnScannerPrimary" type="button"><span class="run-dot"></span><span id="scannerPrimaryLabel">Start Scan</span></button><div class="scanner-chip-row"><button class="scanner-chip" id="btnScannerExport" type="button" disabled>${icon('FileTxt',15)}<span>Export .txt</span></button><button class="scanner-chip" id="btnScannerShare" type="button" disabled>${icon('Share',15)}<span>Share</span></button><button class="scanner-chip" id="btnScannerClear" type="button" disabled>${icon('Trash',15)}<span>Clear</span></button></div>`;
  cockpit.appendChild(actions);
  const fastestSlot=document.createElement('div');fastestSlot.id='fastestRegionSlot';cockpit.appendChild(fastestSlot);
  const recent=document.createElement('div');recent.className='recent-wrap';recent.innerHTML=`<div class="recent-head"><b id="recentCountriesTitle">Verified regions</b><button id="btnRecentSeeAll" type="button">See all</button></div><div class="recent-list" id="recentCountriesList"></div>`;cockpit.appendChild(recent);
@@ -9386,15 +10322,37 @@ if(home&&card&&!$('homeScannerCockpit')){
   }
   notify(copied?(fa?`${payload.count} کانفیگ کپی شد`:`Copied ${payload.count} configs to clipboard`):(fa?'کپی انجام نشد':'Copy failed'));
  });
+ $('btnScannerClear').addEventListener('click',async()=>{
+  const fa=document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';
+  if(!window.armin||typeof window.armin.clearResults!=='function'){notify(fa?'پاکسازی در دسترس نیست':'Clear unavailable');return}
+  try{
+   const res=await window.armin.clearResults();
+   if(res&&res.ok){notify(fa?'نتایج اسکن پاکسازی شد':'Scan results cleared');syncScanner()}
+   else notify((res&&res.error)||(fa?'پاکسازی ناموفق بود':'Clear failed'));
+  }catch(e){notify((e&&e.message)||(fa?'پاکسازی ناموفق بود':'Clear failed'))}
+ });
  $('btnScannerPrimary').addEventListener('click',()=>$('btnScanAll')?.click());
  $('btnRecentSeeAll').addEventListener('click',()=>document.querySelector('[data-nav="1"]')?.click());
 }
-function setHomeMode(mode){home.classList.toggle('scanner-mode',mode==='scanner');document.querySelectorAll('#homeModeSeg .capsule-seg-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));const pill=$('homeModePill');if(pill)pill.style.transform=mode==='scanner'?'translateX('+(document.documentElement.dir==='rtl'?'-100%':'100%')+')':'';syncScanner()}
+function setHomeMode(mode){
+ home.classList.toggle('scanner-mode',mode==='scanner');
+ home.scrollTop=0;
+ if(window.__arminNgUi&&typeof window.__arminNgUi.positionHomeMode==='function'){
+  window.__arminNgUi.positionHomeMode(mode==='scanner'?1:0);
+ }else{
+  document.querySelectorAll('#homeModeSeg .capsule-seg-btn').forEach(b=>b.classList.toggle('active',b.dataset.mode===mode));
+ }
+ syncScanner();
+}
 $('homeModeSeg')?.addEventListener('click',e=>{const b=e.target.closest('[data-mode]');if(!b)return;e.preventDefault();e.stopImmediatePropagation();setHomeMode(b.dataset.mode)},true);
 $('homeScannerCard')?.addEventListener('click',e=>{e.preventDefault();e.stopImmediatePropagation();setHomeMode('scanner')},true);
 function drawHorizon(pct,running){
  const cv=$('gaugeHorizon');if(!cv)return;
- const ctx=cv.getContext('2d'),w=cv.width,h=cv.height;
+ const dpr=Math.min(2,window.devicePixelRatio||1);
+ const cssW=cv.clientWidth||450,cssH=cv.clientHeight||56;
+ const targetW=Math.round(cssW*dpr),targetH=Math.round(cssH*dpr);
+ if(cv.width!==targetW||cv.height!==targetH){cv.width=targetW;cv.height=targetH}
+ const ctx=cv.getContext('2d'),w=targetW,h=targetH;
  ctx.clearRect(0,0,w,h);
  const fx=window.__arminExpressive;
  const dark=fx?fx.isDarkTheme():true;
@@ -9402,24 +10360,43 @@ function drawHorizon(pct,running){
  const accentRgb=fx?fx.parseColor(fx.cssVar('--accent','#C5C6F5')):[197,198,245,1];
  const amberRgb=fx?fx.parseColor(fx.cssVar('--status-amber','#F5C518')):[245,197,24,1];
  const greenRgb=fx?fx.parseColor(fx.cssVar('--status-green','#2DD47E')):[45,212,126,1];
- const activeRgb=running?amberRgb:done?greenRgb:accentRgb;
+ const headRgb=running?amberRgb:done?greenRgb:accentRgb;
+ const startRgb=running?accentRgb:done?accentRgb:accentRgb;
+ const mix=(a,b,t)=>[Math.round(a[0]+(b[0]-a[0])*t),Math.round(a[1]+(b[1]-a[1])*t),Math.round(a[2]+(b[2]-a[2])*t)];
  const arcCol=dark?'rgba(255,255,255,0.14)':'rgba(17,19,24,0.13)';
- const tickIdleCol=dark?'rgba(255,255,255,0.22)':'rgba(17,19,24,0.20)';
- const tickActiveCol=fx?fx.rgbaStr(activeRgb,1):(running?'#F5C518':'#C5C6F5');
- ctx.strokeStyle=arcCol;ctx.lineWidth=2;ctx.lineCap='round';
- ctx.beginPath();ctx.moveTo(0,h*.78);ctx.quadraticCurveTo(w/2,h*.24,w,h*.78);ctx.stroke();
+ const tickIdleCol=dark?'rgba(255,255,255,0.20)':'rgba(17,19,24,0.18)';
+ const pad=10*dpr,spanW=w-pad*2;
+ const yAt=(f)=>{const t=(f-.5)*2;return h*.34+(t*t)*(h*.34)};
+ ctx.strokeStyle=arcCol;ctx.lineWidth=1.8*dpr;ctx.lineCap='round';
+ ctx.beginPath();ctx.moveTo(pad,h*.78);ctx.quadraticCurveTo(w/2,h*.14,w-pad,h*.78);ctx.stroke();
  const ratio=Math.max(0,Math.min(1,(Number(pct)||0)/100));
- for(let i=0;i<52;i++){
-  const x=(i/51)*w,t=(i/51-.5)*2,y=h*.42+(t*t)*(h*.30),len=i%6===0?32:i%3===0?22:13;
-  const lit=ratio>0&&(i/51)<=ratio;
-  ctx.strokeStyle=lit?tickActiveCol:tickIdleCol;
-  ctx.lineWidth=i%6===0?3.6:2.2;
+ const N=48;
+ for(let i=0;i<N;i++){
+  const f=i/(N-1),x=pad+f*spanW,y=yAt(f),len=(i%6===0?19:i%3===0?13:8)*dpr;
+  const lit=ratio>0&&f<=ratio;
+  if(lit){
+   const u=Math.min(1,f/Math.max(0.01,ratio));
+   const c=mix(startRgb,headRgb,u);
+   ctx.strokeStyle=`rgba(${c[0]},${c[1]},${c[2]},${(0.55+0.45*u).toFixed(2)})`;
+   ctx.lineWidth=(i%6===0?2.6:1.7)*dpr;
+  }else{
+   ctx.strokeStyle=tickIdleCol;
+   ctx.lineWidth=(i%6===0?2.0:1.2)*dpr;
+  }
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x,y+len);ctx.stroke();
  }
+ // Reticle head dot matching Android TelemetryHorizonGauge
+ const rx=pad+ratio*spanW,ry=yAt(ratio);
+ ctx.fillStyle=`rgba(${headRgb[0]},${headRgb[1]},${headRgb[2]},0.22)`;
+ ctx.beginPath();ctx.arc(rx,ry,9*dpr,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle=`rgb(${headRgb[0]},${headRgb[1]},${headRgb[2]})`;
+ ctx.beginPath();ctx.arc(rx,ry,3.8*dpr,0,Math.PI*2);ctx.fill();
 }
 let lastRecent='';
 function syncScanner(){
  const fa=document.documentElement.lang==='fa'||document.documentElement.dir==='rtl';
+ const backLbl=$('scannerBackLabel');if(backLbl){const txt=fa?'بازگشت به VPN':'Back to VPN';if(backLbl.textContent!==txt)backLbl.textContent=txt}
+ const backSvg=document.querySelector('#btnScannerBackVpn svg');if(backSvg)backSvg.style.transform=fa?'scaleX(-1)':'';
  const names=fa?['سالم','کشور','کل یکتا','بهترین تأخیر HTTPS']:['Working','Countries','Parsed','Best HTTPS TTFB'];
  document.querySelectorAll('.metric-cell .scanner-stat-lbl').forEach((e,i)=>{const v=names[i]||e.textContent;if(e.textContent!==v)e.textContent=v});
  const ui=window.__arminNgUi,st=ui?ui.state():null,sc=st?.scanState||{},cfgs=(st&&st.configs)||[];
@@ -9432,18 +10409,38 @@ function syncScanner(){
  const stage=($('scannerStageText')?.textContent||'').toUpperCase(),running=Boolean(card?.classList.contains('scanning')||sc.running);
  document.querySelectorAll('[data-stage-chip]').forEach(ch=>{const k=ch.dataset.stageChip;ch.classList.toggle('active',running&&stage.includes(k));ch.classList.toggle('done',/DONE|تمام|COMPLETE/.test(stage)||(k==='FETCH'&&/TCP|XRAY/.test(stage))||(k==='TCP'&&/XRAY/.test(stage)))});
  const primary=$('btnScannerPrimary');if(primary){primary.classList.toggle('running',!!running);const pl=running?(fa?'توقف و ذخیره':'Stop & Save'):(fa?'شروع اسکن':'Start Scan');if($('scannerPrimaryLabel')&&$('scannerPrimaryLabel').textContent!==pl)$('scannerPrimaryLabel').textContent=pl}
+ const verifiedList=cfgs.filter(c=>c.verified&&typeof c.pingMs==='number'&&c.pingMs>0);
+ const hasResults=cfgs.some(c=>c.verified||typeof c.pingMs==='number');
  const hasExportable=cfgs.length>0;
  const chipLabels=fa?['ذخیره txt','اشتراک','پاکسازی']:['Export .txt','Share','Clear'];
  ['btnScannerExport','btnScannerShare','btnScannerClear'].forEach((id,i)=>{
   const e=$(id);if(!e)return;
   const span=e.querySelector('span');if(span&&span.textContent!==chipLabels[i])span.textContent=chipLabels[i];
   if(i<2){e.disabled=!hasExportable;e.title=hasExportable?(i===0?(fa?'ذخیره کانفیگ‌ها در فایل txt':'Export configs to .txt'):(fa?'کپی کانفیگ‌ها در کلیپ‌بورد':'Copy configs to clipboard')):(fa?'هنوز کانفیگی موجود نیست':'No configs yet')}
-  else{e.disabled=true;e.title=fa?'دستور پاکسازی نتایج در ویندوز هنوز فعال نیست':'No Windows clear command yet'}
+  else{e.disabled=running||!hasResults;e.title=running?(fa?'در حین اسکن امکان پاکسازی نیست':'Cannot clear while scanning'):hasResults?(fa?'پاکسازی نتایج اسکن و پینگ‌ها':'Clear scan results & pings'):(fa?'نتیجه‌ای برای پاکسازی نیست':'No results to clear')}
  });
+ // LatencyDistributionStrip (exact Android buckets: <160ms, 160-299ms, 300ms+)
+ const distWrap=$('latencyDistWrap');
+ if(distWrap){
+  if(verifiedList.length>0){
+   let fast=0,mid=0,slow=0;
+   for(const c of verifiedList){if(c.pingMs<160)fast++;else if(c.pingMs<300)mid++;else slow++}
+   const tot=verifiedList.length;
+   distWrap.style.display='flex';
+   if($('latDistFast'))$('latDistFast').style.width=`${((fast/tot)*100).toFixed(1)}%`;
+   if($('latDistMid'))$('latDistMid').style.width=`${((mid/tot)*100).toFixed(1)}%`;
+   if($('latDistSlow'))$('latDistSlow').style.width=`${((slow/tot)*100).toFixed(1)}%`;
+   if($('latLegFast'))$('latLegFast').textContent=`<160ms · ${fast}`;
+   if($('latLegMid'))$('latLegMid').textContent=`160–299ms · ${mid}`;
+   if($('latLegSlow'))$('latLegSlow').textContent=`300ms+ · ${slow}`;
+  }else{
+   distWrap.style.display='none';
+  }
+ }
  const rt=fa?'مناطق اخیر':'Verified regions';if($('recentCountriesTitle')&&$('recentCountriesTitle').textContent!==rt)$('recentCountriesTitle').textContent=rt;
  const sa=fa?'مشاهده همه':'See all';if($('btnRecentSeeAll')&&$('btnRecentSeeAll').textContent!==sa)$('btnRecentSeeAll').textContent=sa;
  const byCode=new Map();
- cfgs.filter(c=>c.verified&&typeof c.pingMs==='number'&&c.pingMs>0).forEach(c=>{const code=(c.countryCode||'XX').toUpperCase();if(!byCode.has(code))byCode.set(code,{code,name:ui?ui.countryName(code,c.countryName):(c.countryName||code),items:[]});byCode.get(code).items.push(c)});
+ verifiedList.forEach(c=>{const code=(c.countryCode||'XX').toUpperCase();if(!byCode.has(code))byCode.set(code,{code,name:ui?ui.countryName(code,c.countryName):(c.countryName||code),items:[]});byCode.get(code).items.push(c)});
  const groups=[...byCode.values()].map(g=>{g.items.sort((a,b)=>a.pingMs-b.pingMs);g.best=g.items[0].pingMs;g.avg=Math.round(g.items.reduce((x,c)=>x+c.pingMs,0)/g.items.length);return g}).sort((a,b)=>a.best-b.best);
  const sig=JSON.stringify(groups.map(g=>[g.code,g.best,g.avg,g.items.length,g.items[0].protocol,g.items[0].exitIp||g.items[0].host]))+fa;
  if($('btnRecentSeeAll'))$('btnRecentSeeAll').style.display=groups.length?'':'none';
@@ -9473,6 +10470,7 @@ const mo=new MutationObserver((mutations)=>{
 });
 mo.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['class','lang','dir']});
 new MutationObserver(()=>drawHorizon(parseFloat($('gaugePct')?.textContent)||0,Boolean(card?.classList.contains('scanning')))).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme','dir','lang','style']});
+window.addEventListener('resize',()=>drawHorizon(parseFloat($('gaugePct')?.textContent)||0,Boolean(card?.classList.contains('scanning'))));
 })();
 </script>
 

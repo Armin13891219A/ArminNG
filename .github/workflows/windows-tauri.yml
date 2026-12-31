@@ -90,7 +90,7 @@ jobs:
           if (-not $installer) { throw 'NSIS installer not found' }
           $listing = & 'C:\Program Files\7-Zip\7z.exe' l $installer.FullName | Out-String
           Write-Host $listing
-          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','armancore.exe','aether.exe') {
+          foreach ($f in 'xray.exe','geoip.dat','geosite.dat','armancore.exe','aether.exe','arman-extra-roots.pem') {
             if ($listing -notmatch [regex]::Escape($f)) { throw "Installer does NOT contain $f" }
             Write-Host "Installer contains $f"
           }
@@ -98,4 +98,9 @@ jobs:
         with:
           name: ArminNg-Windows-x64-Tauri
           path: windows/src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ArminNg-Windows-x64-Exe
+          path: windows/src-tauri/target/x86_64-pc-windows-msvc/release/arminng.exe
           if-no-files-found: error

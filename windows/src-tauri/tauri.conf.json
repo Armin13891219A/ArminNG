@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "ArminNg",
-  "version": "2.0.7",
+  "version": "2.1.0",
   "identifier": "app.arminng.windows",
   "build": {
     "frontendDist": "../renderer"
@@ -53,7 +53,8 @@
       "resources/geoip.dat": "geoip.dat",
       "resources/geosite.dat": "geosite.dat",
       "resources/armancore.exe": "armancore.exe",
-      "resources/aether.exe": "aether.exe"
+      "resources/aether.exe": "aether.exe",
+      "resources/arman-extra-roots.pem": "arman-extra-roots.pem"
     }
   }
 }

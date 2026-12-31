@@ -24,6 +24,7 @@ keystore.properties
 *.key
 *.pem
 !app/src/main/assets/**/*.pem
+!windows/src-tauri/resources/**/*.pem
 *.env
 .env.*
 

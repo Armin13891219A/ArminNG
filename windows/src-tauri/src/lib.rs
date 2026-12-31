@@ -1,4 +1,5 @@
 mod configs;
+mod delta;
 mod parity;
 mod firefox;
 mod proxy;
@@ -67,6 +68,7 @@ struct AppRuntime {
     last_auto_scan_ms: AtomicU64,
     traffic: Arc<TrafficCounters>,
     xray_relay: Arc<TrafficRelay>,
+    staged_update: StdMutex<Option<updater::StagedUpdate>>,
     xray: Arc<XrayManager>,
     firefox: Arc<FirefoxManager>,
 }
@@ -636,13 +638,17 @@ async fn connect_vpn_impl_preempt(
             rt.traffic.reset();
             rt.xray.start(&cfg_obj, internal_socks).await?;
             let bind_ip = if settings.allow_lan { "0.0.0.0" } else { "127.0.0.1" };
+            let http_ports = if settings.enable_local_proxy || settings.system_proxy {
+                Some((settings.http_port, internal_http))
+            } else {
+                None
+            };
             rt.xray_relay
                 .start(
                     bind_ip,
                     settings.socks_port,
-                    settings.http_port,
+                    http_ports,
                     internal_socks,
-                    internal_http,
                     rt.traffic.clone(),
                 )
                 .await?;
@@ -3152,9 +3158,11 @@ async fn firefox_web_login(app: AppHandle, email: Option<String>) -> Value {
         "fxa-login",
         tauri::WebviewUrl::External(parsed),
     )
-    .title("Sign in to Firefox")
-    .inner_size(520.0, 720.0)
-    .min_inner_size(380.0, 560.0)
+    .title("Sign in to Firefox — ArminNg")
+    .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:145.0) Gecko/20100101 Firefox/145.0")
+    .incognito(true)
+    .inner_size(520.0, 740.0)
+    .min_inner_size(400.0, 580.0)
     .center()
     .initialization_script(FXA_WEBCHANNEL_HOOK_JS)
     .on_navigation(move |url| {
@@ -3294,39 +3302,68 @@ fn percent_decode(raw: &str) -> String {
 /// accounts.firefox.com origin.
 const FXA_WEBCHANNEL_HOOK_JS: &str = r#"
 (function () {
-  if (location.hostname !== 'accounts.firefox.com' &&
-      !location.hostname.endsWith('.accounts.firefox.com')) return;
-  if (window.__armanHooked) return;
-  window.__armanHooked = true;
-  var reply = function (id, messageId, command, data) {
-    var detail = { id: id, message: { messageId: messageId, command: command, data: data } };
-    window.dispatchEvent(new CustomEvent('WebChannelMessageToContent', { detail: detail }));
-    document.dispatchEvent(new CustomEvent('WebChannelMessageToContent', { detail: detail }));
-  };
-  var sent = '';
-  var onChannel = function (e) {
-    var d = e.detail;
-    if (typeof d === 'string') { try { d = JSON.parse(d); } catch (err) { return; } }
-    if (!d || !d.message) return;
-    var cmd = d.message.command;
-    var messageId = ('messageId' in d.message) ? d.message.messageId : null;
-    if (cmd === 'fxaccounts:fxa_status') {
-      reply(d.id, messageId, cmd, { capabilities: {}, signedInUser: null });
-    } else if (cmd === 'fxaccounts:can_link_account') {
-      reply(d.id, messageId, cmd, { ok: true });
-    } else if (cmd === 'fxaccounts:login' || cmd === 'fxaccounts:oauth_login') {
-      var data = d.message.data || {};
-      var tok = String(data.sessionToken || data.token || '').trim().toLowerCase();
+  function isFxa() {
+    var h = (location.hostname || '').toLowerCase();
+    return h === 'accounts.firefox.com' || h.endsWith('.accounts.firefox.com');
+  }
+  function getFallbackEmail() {
+    try {
+      var u = new URL(location.href);
+      var q = (u.searchParams.get('email') || '').trim();
+      if (q.indexOf('@') > 0) return q;
+    } catch (e) {}
+    try {
+      var inp = document.querySelector('input[type="email"], input[name="email"], input[autocomplete="username"]');
+      if (inp && inp.value && inp.value.indexOf('@') > 0) return inp.value.trim();
+    } catch (e) {}
+    return '';
+  }
+  function attach() {
+    if (!isFxa() || window.__armanHooked) return;
+    window.__armanHooked = true;
+    var sent = '';
+    var lastEmail = '';
+    var rememberEmail = function () {
+      var e = getFallbackEmail();
+      if (e) lastEmail = e;
+    };
+    setInterval(rememberEmail, 400);
+    var reply = function (id, messageId, command, data) {
+      var detail = { id: id, message: { messageId: messageId, command: command, data: data } };
+      window.dispatchEvent(new CustomEvent('WebChannelMessageToContent', { detail: detail }));
+      document.dispatchEvent(new CustomEvent('WebChannelMessageToContent', { detail: detail }));
+    };
+    var emitCapture = function (email, tok) {
       if (!/^[0-9a-f]{64}$/.test(tok) || tok === sent) return;
       sent = tok;
-      var payload = encodeURIComponent(JSON.stringify({
-        email: String(data.email || ''), sessionToken: tok
-      }));
+      var finalEmail = String(email || lastEmail || getFallbackEmail() || '').trim();
+      var payload = encodeURIComponent(JSON.stringify({ email: finalEmail, sessionToken: tok }));
       location.assign('https://fxa-capture.arminng.invalid/#' + payload);
-    }
-  };
-  window.addEventListener('WebChannelMessageToChrome', onChannel, true);
-  document.addEventListener('WebChannelMessageToChrome', onChannel, true);
+    };
+    var onChannel = function (e) {
+      var d = e.detail;
+      if (typeof d === 'string') { try { d = JSON.parse(d); } catch (err) { return; } }
+      if (!d || !d.message) return;
+      var cmd = d.message.command;
+      var messageId = ('messageId' in d.message) ? d.message.messageId : null;
+      if (cmd === 'fxaccounts:fxa_status') {
+        reply(d.id, messageId, cmd, { capabilities: { multiService: false, choose_what_to_sync: false }, signedInUser: null });
+      } else if (cmd === 'fxaccounts:can_link_account') {
+        reply(d.id, messageId, cmd, { ok: true });
+      } else if (cmd === 'fxaccounts:login' || cmd === 'fxaccounts:oauth_login' || cmd === 'fxaccounts:signed_in_user') {
+        var data = d.message.data || {};
+        var tok = String(data.sessionToken || data.token || '').trim().toLowerCase();
+        var em = String(data.email || '');
+        if (em) lastEmail = em;
+        if (tok) emitCapture(em, tok);
+      }
+    };
+    window.addEventListener('WebChannelMessageToChrome', onChannel, true);
+    document.addEventListener('WebChannelMessageToChrome', onChannel, true);
+  }
+  attach();
+  document.addEventListener('DOMContentLoaded', attach);
+  window.addEventListener('load', attach);
 })();
 "#;
 
@@ -3861,6 +3898,103 @@ async fn app_check_updates(app: AppHandle, source: Option<String>) -> Value {
     res
 }
 
+#[tauri::command]
+fn results_clear(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    if let Ok(mut p) = rt.persisted.lock() {
+        for cfg in p.configs.iter_mut() {
+            cfg.verified = false;
+            cfg.ping_ms = None;
+            cfg.exit_ip = None;
+        }
+    }
+    rt.add_log(&app, "app", "info", "Cleared scan results.");
+    rt.save_and_emit_state(&app);
+    json!({ "ok": true })
+}
+
+#[tauri::command]
+async fn app_install_update(app: AppHandle, source: Option<String>) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let installed = app.package_info().version.to_string();
+    let app_ev = app.clone();
+    let res = updater::download_and_stage_update(
+        &rt.data_dir,
+        &installed,
+        source.as_deref(),
+        move |prog| {
+            let _ = app_ev.emit("event:updateProgress", &prog);
+        },
+    )
+    .await;
+    match res {
+        Ok(staged) => {
+            let is_delta = staged.is_delta;
+            let version = staged.version.clone();
+            let path_name = staged
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if let Ok(mut slot) = rt.staged_update.lock() {
+                *slot = Some(staged);
+            }
+            let _ = app.emit(
+                "event:updateProgress",
+                json!({
+                    "phase": "ready",
+                    "isDelta": is_delta,
+                    "version": version,
+                    "file": path_name,
+                    "progress": 1.0,
+                }),
+            );
+            rt.add_log(
+                &app,
+                "app",
+                "info",
+                &format!(
+                    "Update v{version} verified and staged ({}).",
+                    if is_delta { "delta patch" } else { "silent in-place installer" }
+                ),
+            );
+            json!({ "ok": true, "isDelta": is_delta, "version": version, "file": path_name })
+        }
+        Err(err) => {
+            let _ = app.emit("event:updateProgress", json!({ "phase": "error", "error": err }));
+            rt.add_log(&app, "app", "error", &format!("Update download failed: {err}"));
+            json!({ "ok": false, "error": err })
+        }
+    }
+}
+
+#[tauri::command]
+fn app_apply_update(app: AppHandle) -> Value {
+    let rt = app.state::<Arc<AppRuntime>>().inner().clone();
+    let staged = rt.staged_update.lock().ok().and_then(|mut s| s.take());
+    let Some(staged) = staged else {
+        return json!({ "ok": false, "error": "No staged update ready to apply." });
+    };
+    if let Err(err) = updater::launch_staged_update(&staged) {
+        if let Ok(mut s) = rt.staged_update.lock() {
+            *s = Some(staged);
+        }
+        rt.add_log(&app, "app", "error", &format!("Apply update failed: {err}"));
+        return json!({ "ok": false, "error": err });
+    }
+    rt.xray_relay.stop();
+    rt.xray.stop_sync();
+    rt.firefox.stop_sync();
+    let _ = proxy::restore_windows_system_proxy(&rt.proxy_backup_path);
+    rt.is_quitting.store(true, Ordering::SeqCst);
+    let app_exit = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(180));
+        app_exit.exit(0);
+    });
+    json!({ "ok": true })
+}
+
 // ============================================================================
 // TAURI APPLICATION BOOTSTRAP
 // ============================================================================
@@ -4069,6 +4203,7 @@ pub fn run() {
                 last_auto_scan_ms: AtomicU64::new(now_ms()),
                 traffic: traffic_counters,
                 xray_relay,
+                staged_update: StdMutex::new(None),
                 xray: xray_mgr,
                 firefox: fx_mgr,
             });
@@ -4184,6 +4319,7 @@ pub fn run() {
             backup_export,
             backup_import,
             configs_export_text,
+            results_clear,
             firefox_web_login,
             config_select,
             proxy_restore,
@@ -4208,13 +4344,14 @@ pub fn run() {
             firefox_select_server,
             firefox_ping_servers,
             firefox_set_power,
-            firefox_web_login,
             scan_start,
             scan_single,
             scan_stop,
             logs_get,
             logs_clear,
             app_check_updates,
+            app_install_update,
+            app_apply_update,
         ]);
 
     let app = builder

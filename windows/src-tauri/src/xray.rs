@@ -221,9 +221,15 @@ pub fn build_proxy_outbound(config: &ProxyConfig) -> Result<Value, String> {
         let mut tls_settings = Map::new();
         tls_settings.insert("serverName".into(), json!(sni));
         tls_settings.insert("alpn".into(), json!(["h3"]));
-        if insecure {
-            tls_settings.insert("allowInsecure".into(), json!(true));
+        let pcs = param_str(p, &["pcs", "pinnedPeerCertSha256"]);
+        if !pcs.is_empty() {
+            tls_settings.insert("pinnedPeerCertSha256".into(), json!(pcs));
         }
+        let vcn = param_str(p, &["vcn", "verifyPeerCertByName"]);
+        if !vcn.is_empty() {
+            tls_settings.insert("verifyPeerCertByName".into(), json!(vcn));
+        }
+        let _ = insecure; // Xray v26+ removed allowInsecure; keep param read clean.
 
         let mut stream = Map::new();
         stream.insert("network".into(), json!("hysteria"));
@@ -506,9 +512,15 @@ pub fn build_proxy_outbound(config: &ProxyConfig) -> Result<Value, String> {
             if !alpn.is_empty() {
                 tls.insert("alpn".into(), json!(alpn));
             }
-            if insecure {
-                tls.insert("allowInsecure".into(), json!(true));
+            let pcs = param_str(p, &["pcs", "pinnedPeerCertSha256"]);
+            if !pcs.is_empty() {
+                tls.insert("pinnedPeerCertSha256".into(), json!(pcs));
             }
+            let vcn = param_str(p, &["vcn", "verifyPeerCertByName"]);
+            if !vcn.is_empty() {
+                tls.insert("verifyPeerCertByName".into(), json!(vcn));
+            }
+            let _ = insecure; // Xray v26+ removed allowInsecure.
             stream.insert("tlsSettings".into(), Value::Object(tls));
         }
         "reality" => {
@@ -516,12 +528,27 @@ pub fn build_proxy_outbound(config: &ProxyConfig) -> Result<Value, String> {
             if pbk.is_empty() {
                 return Err("REALITY config is missing publicKey (pbk).".into());
             }
-            let sid = param_str(p, &["sid", "shortId"]);
-            let spx = param_str(p, &["spx", "spiderX"]);
-            let reality_fp = if fp.is_empty() {
-                "chrome".to_string()
+            let raw_sid = param_str(p, &["sid", "shortId"]);
+            let sid = if !raw_sid.is_empty()
+                && raw_sid.len() <= 16
+                && raw_sid.len() % 2 == 0
+                && raw_sid.bytes().all(|b| b.is_ascii_hexdigit())
+            {
+                raw_sid
             } else {
-                fp
+                String::new()
+            };
+            let spx = param_str(p, &["spx", "spiderX"]);
+            let reality_fp = {
+                let low = fp.trim().to_ascii_lowercase();
+                if matches!(
+                    low.as_str(),
+                    "chrome" | "firefox" | "safari" | "ios" | "android" | "edge" | "360" | "qq" | "random" | "randomized"
+                ) {
+                    low
+                } else {
+                    "chrome".to_string()
+                }
             };
             stream.insert("security".into(), json!("reality"));
             let mut reality = Map::new();
@@ -529,7 +556,7 @@ pub fn build_proxy_outbound(config: &ProxyConfig) -> Result<Value, String> {
             reality.insert("fingerprint".into(), json!(reality_fp));
             reality.insert("publicKey".into(), json!(pbk));
             reality.insert("shortId".into(), json!(sid));
-            if !spx.is_empty() {
+            if spx.starts_with('/') {
                 reality.insert("spiderX".into(), json!(spx));
             }
             stream.insert("realitySettings".into(), Value::Object(reality));
@@ -964,6 +991,7 @@ impl XrayManager {
         cmd.arg("run")
             .arg("-c")
             .arg(&cfg_path)
+            .env("XRAY_LOCATION_ASSET", &self.xray_dir)
             .current_dir(&self.xray_dir)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())

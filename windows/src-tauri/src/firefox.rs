@@ -218,6 +218,7 @@ pub struct FirefoxManager {
     on_log: FirefoxLogCallback,
     bridge_running: Arc<AtomicBool>,
     stop_tx: Mutex<Option<watch::Sender<bool>>>,
+    bridge_handles: Mutex<Vec<tokio::task::JoinHandle<()>>>,
     child: Mutex<Option<tokio::process::Child>>,
     /// Serializes adopt/spawn so concurrent UI/VPN calls cannot
     /// race two daemons onto the same data folder (exit code 3).
@@ -331,6 +332,7 @@ impl FirefoxManager {
             on_log,
             bridge_running: Arc::new(AtomicBool::new(false)),
             stop_tx: Mutex::new(None),
+            bridge_handles: Mutex::new(Vec::new()),
             child: Mutex::new(None),
             ensure_lock: tokio::sync::Mutex::new(()),
             data_dir: Mutex::new(None),
@@ -522,6 +524,30 @@ impl FirefoxManager {
              Firefox accounts cannot be added or connected without it."
                 .to_string()
         })?;
+
+        // Seed Mozilla/arman extra root CAs just like Android FirefoxCoreManager.ensureInitialAssets.
+        let roots_dst = dir.join("extra-roots.pem");
+        if !roots_dst.is_file() {
+            let mut roots_sources: Vec<PathBuf> = Vec::new();
+            if let Ok(slot) = self.resource_dir.lock() {
+                if let Some(d) = slot.as_ref() {
+                    roots_sources.push(d.join("arman-extra-roots.pem"));
+                    roots_sources.push(d.join("resources").join("arman-extra-roots.pem"));
+                    roots_sources.push(d.join("extra-roots.pem"));
+                }
+            }
+            if let Ok(exe) = std::env::current_exe() {
+                if let Some(parent) = exe.parent() {
+                    roots_sources.push(parent.join("arman-extra-roots.pem"));
+                    roots_sources.push(parent.join("resources").join("arman-extra-roots.pem"));
+                }
+            }
+            for src in roots_sources {
+                if src.is_file() && std::fs::copy(&src, &roots_dst).is_ok() {
+                    break;
+                }
+            }
+        }
 
         let cfg = dir.join("config.json");
         let write_ports = |dash_addr: &str, proxy_addr: &str| {
@@ -799,13 +825,27 @@ impl FirefoxManager {
         allow_lan: bool,
     ) -> Result<(), String> {
         self.stop_bridge();
+        tokio::time::sleep(Duration::from_millis(25)).await;
         let bind_ip = if allow_lan { "0.0.0.0" } else { "127.0.0.1" };
-        let socks_listener = TcpListener::bind((bind_ip, socks_port))
-            .await
-            .map_err(|e| format!("Failed binding local SOCKS5 port {socks_port}: {e}"))?;
-        let http_listener = TcpListener::bind((bind_ip, http_port))
-            .await
-            .map_err(|e| format!("Failed binding local HTTP port {http_port}: {e}"))?;
+        let bind_retry = |port: u16, label: &'static str| async move {
+            let mut last = String::new();
+            for attempt in 0..8 {
+                match TcpListener::bind((bind_ip, port)).await {
+                    Ok(l) => return Ok(l),
+                    Err(e) => {
+                        let retryable = e.kind() == std::io::ErrorKind::AddrInUse;
+                        last = format!("Failed binding local {label} port {port}: {e}");
+                        if !retryable || attempt == 7 {
+                            return Err(last);
+                        }
+                        tokio::time::sleep(Duration::from_millis(60)).await;
+                    }
+                }
+            }
+            Err(last)
+        };
+        let socks_listener = bind_retry(socks_port, "SOCKS5").await?;
+        let http_listener = bind_retry(http_port, "HTTP").await?;
 
         let (stop_tx, stop_rx) = watch::channel(false);
         if let Ok(mut slot) = self.stop_tx.lock() {
@@ -820,13 +860,14 @@ impl FirefoxManager {
         );
 
         let upstream = Arc::new((proxy_host.to_string(), proxy_port));
+        let mut handles = Vec::with_capacity(2);
         {
             let mut rx = stop_rx.clone();
             let running = self.bridge_running.clone();
             let up = upstream.clone();
             let counters = self.traffic.clone();
             let log_cb = self.on_log.clone();
-            tokio::spawn(async move {
+            handles.push(tokio::spawn(async move {
                 loop {
                     tokio::select! {
                         _ = rx.changed() => { if *rx.borrow() { break; } }
@@ -848,14 +889,14 @@ impl FirefoxManager {
                     }
                 }
                 running.store(false, Ordering::SeqCst);
-            });
+            }));
         }
         {
             let mut rx = stop_rx;
             let up = upstream;
             let counters = self.traffic.clone();
             let log_cb = self.on_log.clone();
-            tokio::spawn(async move {
+            handles.push(tokio::spawn(async move {
                 loop {
                     tokio::select! {
                         _ = rx.changed() => { if *rx.borrow() { break; } }
@@ -876,7 +917,10 @@ impl FirefoxManager {
                         }
                     }
                 }
-            });
+            }));
+        }
+        if let Ok(mut hs) = self.bridge_handles.lock() {
+            *hs = handles;
         }
         Ok(())
     }
@@ -886,6 +930,11 @@ impl FirefoxManager {
         if let Ok(mut slot) = self.stop_tx.lock() {
             if let Some(tx) = slot.take() {
                 let _ = tx.send(true);
+            }
+        }
+        if let Ok(mut hs) = self.bridge_handles.lock() {
+            for h in hs.drain(..) {
+                h.abort();
             }
         }
     }
