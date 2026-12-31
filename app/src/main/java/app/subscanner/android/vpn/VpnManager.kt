@@ -154,7 +154,9 @@ object VpnManager {
     fun switchEngine(context: Context, engine: VpnEngine): Boolean {
         rememberContext(context)
         val snap = _state.value
-        val plan = EngineSwitchPolicy.decide(snap.status, snap.activeNode?.details?.protocol, engine)
+        val activeEngine = snap.activeEngine
+            ?: if (snap.activeNode?.details?.protocol == "firefox") VpnEngine.FIREFOX else VpnEngine.XRAY
+        val plan = EngineSwitchPolicy.decideForEngine(snap.status, activeEngine, engine)
         if (plan == EngineSwitchPlan.SETTING_ONLY) {
             ScanManager.updateSettings { it.copy(vpnEngine = engine) }
             return true
@@ -162,10 +164,19 @@ object VpnManager {
         val node = if (engine == VpnEngine.FIREFOX) {
             firefoxPlaceholderNode()
         } else {
-            pickBestCandidate()
+            // Prefer keeping the current node when the target engine can
+            // run it; otherwise fall back to the best compatible candidate.
+            val current = snap.activeNode
+            if (current != null &&
+                app.subscanner.android.core.EngineSupport.supports(engine, current.details)
+            ) {
+                current
+            } else {
+                pickBestCandidate(engine = engine)
+            }
         }
         if (node == null) {
-            logVpn("Engine switch to Xray skipped: no verified or pinned node available", LogLevel.WARN)
+            logVpn("Engine switch to ${engine.name} skipped: no verified or pinned node available", LogLevel.WARN)
             return false
         }
         ScanManager.updateSettings { it.copy(vpnEngine = engine) }
@@ -244,12 +255,21 @@ object VpnManager {
         runCatching { context.applicationContext.startService(intent) }
     }
 
-    fun pickBestCandidate(excludeKeys: Set<String> = emptySet()): VerifiedNode? {
+    fun pickBestCandidate(
+        excludeKeys: Set<String> = emptySet(),
+        engine: VpnEngine = ScanManager.state.value.settings.vpnEngine,
+    ): VerifiedNode? {
         val snap = ScanManager.state.value
+        // Candidates must be runnable by the engine that will connect:
+        // under XRAY a mihomo-only node is not a candidate, under MIHOMO
+        // every node protocol is. Firefox has no node candidates.
+        val nodeEngine = if (engine == VpnEngine.FIREFOX) VpnEngine.XRAY else engine
         val scanned = snap.mergedCountries().flatMap { it.items }
+            .filter { app.subscanner.android.core.EngineSupport.supports(nodeEngine, it.details) }
         val pinned = snap.pinnedNodes
             .filter { it.lastPingMs > 0 }
             .mapNotNull { it.toVerifiedNode() }
+            .filter { app.subscanner.android.core.EngineSupport.supports(nodeEngine, it.details) }
         return app.subscanner.android.core.AutoBest.chooseFastest(
             scanned = scanned,
             pinned = pinned,

@@ -142,7 +142,7 @@ class ImportDetectorTests {
     }
 
     @Test
-    fun wireGuardConfUnsupported() {
+    fun wireGuardConfSupportedViaMihomo() {
         val conf = """
             [Interface]
             PrivateKey = YAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk=
@@ -156,9 +156,9 @@ class ImportDetectorTests {
         """.trimIndent()
         val d = ImportDetector.detect(conf, fileNameHint = "wg.conf")
         assertEquals(ImportKind.WIREGUARD_CONF, d.kind)
-        assertNotNull(d.unsupportedReason)
-        assertTrue(d.configLines.isEmpty())
-        assertFalse(d.isUsable)
+        assertNull(d.unsupportedReason)
+        assertEquals(1, d.configLines.size)
+        assertTrue(d.isUsable)
     }
 
     @Test

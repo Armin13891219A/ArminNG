@@ -26,13 +26,24 @@ object SubParser {
         "ss://",
         "hy2://",
         "hysteria2://",
+        // mihomo-only protocols (third engine)
+        "tuic://",
+        "anytls://",
+        "ssr://",
+        "mieru://",
+        "mierus://",
+        "wireguard://",
+        "wg://",
+        "awg://",
+        "socks5://",
+        "socks://",
     )
 
     private val VALID_VMESS_CIPHERS = setOf("auto", "aes-128-gcm", "chacha20-poly1305", "none", "zero")
 
     private val ZERO_WIDTH_REGEX = Regex("[\\uFEFF\\u200B-\\u200D\\u2060\\u00A0]")
     private val WHITESPACE_REGEX = Regex("\\s+")
-    private val URL_ENCODED_SCHEME_REGEX = Regex("(?:vless|vmess|trojan|ss|hy2|hysteria2)%3A%2F%2F", RegexOption.IGNORE_CASE)
+    private val URL_ENCODED_SCHEME_REGEX = Regex("(?:vless|vmess|trojan|ss|hy2|hysteria2|tuic|anytls|ssr|mieru|mierus|wireguard|wg|awg|socks5|socks)%3A%2F%2F", RegexOption.IGNORE_CASE)
     private val HTTP_URL_REGEX = Regex("https?://[^\\s<>\"'`\\)\\]]+", RegexOption.IGNORE_CASE)
     private val HY2_PORT_HOP_REGEX = Regex(
         "^((?:hy2|hysteria2)://(?:[^@/?#]+@)?(?:\\[[^\\]]+\\]|[^:/?#]+)):(\\d+-\\d+(?:,\\d+(?:-\\d+)?)*)([/?#]|$)",
@@ -183,6 +194,11 @@ object SubParser {
         }
         if (text.contains("proxies:", ignoreCase = true)) {
             extractFromClashYaml(text, out)
+        }
+        if (text.contains("[Interface]", ignoreCase = true) &&
+            text.contains("[Peer]", ignoreCase = true)
+        ) {
+            parseWireGuardConfToUri(text)?.let(out::add)
         }
         if (out.isFull) return
 
@@ -881,7 +897,9 @@ object SubParser {
                 val method = str(m, "cipher").ifEmpty { return null }
                 val pw = str(m, "password").ifEmpty { return null }
                 val userB64 = Base64Compat.encodeUrlNoPad("$method:$pw".toByteArray(Charsets.UTF_8))
-                "ss://$userB64@$fh:$port$frag"
+                val plugin = str(m, "plugin")
+                val qStr = if (plugin.isNotEmpty()) "?plugin=${urlEncode(plugin)}" else ""
+                "ss://$userB64@$fh:$port$qStr$frag"
             }
             "hysteria2", "hy2" -> {
                 val pw = str(m, "password").ifEmpty { return null }
@@ -897,6 +915,116 @@ object SubParser {
                 }.joinToString("&")
                 val qStr = if (qp.isNotEmpty()) "?$qp" else ""
                 "hy2://${urlEncode(pw)}@$fh:$port$qStr$frag"
+            }
+            "tuic" -> {
+                val uuid = str(m, "uuid").ifEmpty { return null }
+                val pw = str(m, "password").ifEmpty { return null }
+                val qp = buildList {
+                    if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
+                    if (alpn.isNotEmpty()) add("alpn=${urlEncode(alpn)}")
+                    if (str(m, "skip-cert-verify") == "true") add("insecure=1")
+                    str(m, "congestion-controller").takeIf { it.isNotEmpty() }
+                        ?.let { add("congestion-controller=${urlEncode(it)}") }
+                    str(m, "udp-relay-mode").takeIf { it.isNotEmpty() }
+                        ?.let { add("udp-relay-mode=${urlEncode(it)}") }
+                    str(m, "reduce-rtt").takeIf { it.isNotEmpty() }
+                        ?.let { add("reduce-rtt=${urlEncode(it)}") }
+                    str(m, "heartbeat-interval").takeIf { it.isNotEmpty() }
+                        ?.let { add("heartbeat-interval=${urlEncode(it)}") }
+                    str(m, "disable-sni").takeIf { it.isNotEmpty() }
+                        ?.let { add("disable-sni=${urlEncode(it)}") }
+                    if (pcs.isNotEmpty()) add("pcs=${urlEncode(pcs)}")
+                }.joinToString("&")
+                "tuic://${urlEncode(uuid)}:${urlEncode(pw)}@$fh:$port?$qp$frag"
+            }
+            "anytls" -> {
+                val pw = str(m, "password").ifEmpty { return null }
+                val qp = buildList {
+                    if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
+                    if (alpn.isNotEmpty()) add("alpn=${urlEncode(alpn)}")
+                    if (str(m, "skip-cert-verify") == "true") add("insecure=1")
+                    str(m, "idle-session-check-interval").takeIf { it.isNotEmpty() }
+                        ?.let { add("idle-session-check-interval=${urlEncode(it)}") }
+                    str(m, "idle-session-timeout").takeIf { it.isNotEmpty() }
+                        ?.let { add("idle-session-timeout=${urlEncode(it)}") }
+                    str(m, "min-idle-session").takeIf { it.isNotEmpty() }
+                        ?.let { add("min-idle-session=${urlEncode(it)}") }
+                    if (pcs.isNotEmpty()) add("pcs=${urlEncode(pcs)}")
+                }.joinToString("&")
+                "anytls://${urlEncode(pw)}@$fh:$port?$qp$frag"
+            }
+            "wireguard" -> {
+                val priv = str(m, "private-key").ifEmpty { return null }
+                val pub = str(m, "public-key").ifEmpty { return null }
+                val awgOpts = subMap(m, "amnezia-wg-option")
+                val qp = buildList {
+                    add("publicKey=${urlEncode(pub)}")
+                    str(m, "pre-shared-key").takeIf { it.isNotEmpty() }
+                        ?.let { add("presharedKey=${urlEncode(it)}") }
+                    str(m, "ip").takeIf { it.isNotEmpty() }?.let { add("address=${urlEncode(it)}") }
+                    str(m, "ipv6").takeIf { it.isNotEmpty() }?.let { add("ipv6=${urlEncode(it)}") }
+                    val allowed = strList(m, "allowed-ips")
+                    if (allowed.isNotEmpty()) add("allowedIPs=${urlEncode(allowed.joinToString(","))}")
+                    val reserved = strList(m, "reserved")
+                    if (reserved.isNotEmpty()) add("reserved=${urlEncode(reserved.joinToString(","))}")
+                    str(m, "mtu").takeIf { it.isNotEmpty() }?.let { add("mtu=${urlEncode(it)}") }
+                    str(m, "persistent-keepalive").takeIf { it.isNotEmpty() }
+                        ?.let { add("persistentKeepalive=${urlEncode(it)}") }
+                    for (k in listOf("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4")) {
+                        str(awgOpts, k).takeIf { it.isNotEmpty() }?.let { add("$k=${urlEncode(it)}") }
+                    }
+                }.joinToString("&")
+                val scheme = if (awgOpts != null) "awg" else "wireguard"
+                "$scheme://${urlEncode(priv)}@$fh:$port?$qp$frag"
+            }
+            "ssr" -> {
+                val method = str(m, "cipher").ifEmpty { return null }
+                val pw = str(m, "password").ifEmpty { return null }
+                val inner = buildString {
+                    append("$host:$port:${str(m, "protocol").ifEmpty { "origin" }}:$method:")
+                    append("${str(m, "obfs").ifEmpty { "plain" }}:")
+                    append(Base64Compat.encodeUrlNoPad(pw.toByteArray(Charsets.UTF_8)))
+                    append("/?")
+                    val qp = buildList {
+                        str(m, "obfs-param").takeIf { it.isNotEmpty() }?.let {
+                            add("obfsparam=${Base64Compat.encodeUrlNoPad(it.toByteArray(Charsets.UTF_8))}")
+                        }
+                        str(m, "protocol-param").takeIf { it.isNotEmpty() }?.let {
+                            add("protoparam=${Base64Compat.encodeUrlNoPad(it.toByteArray(Charsets.UTF_8))}")
+                        }
+                        if (name.isNotEmpty()) {
+                            add("remarks=${Base64Compat.encodeUrlNoPad(name.toByteArray(Charsets.UTF_8))}")
+                        }
+                    }.joinToString("&")
+                    append(qp)
+                }
+                "ssr://${Base64Compat.encodeUrlNoPad(inner.toByteArray(Charsets.UTF_8))}"
+            }
+            "mieru" -> {
+                val user = str(m, "username").ifEmpty { return null }
+                val pw = str(m, "password").ifEmpty { return null }
+                val qp = buildList {
+                    str(m, "transport").takeIf { it.isNotEmpty() }
+                        ?.let { add("transport=${urlEncode(it)}") }
+                    str(m, "multiplexing").takeIf { it.isNotEmpty() }
+                        ?.let { add("multiplexing=${urlEncode(it)}") }
+                    str(m, "port-range").takeIf { it.isNotEmpty() }
+                        ?.let { add("port-range=${urlEncode(it)}") }
+                }.joinToString("&")
+                val qStr = if (qp.isNotEmpty()) "?$qp" else ""
+                "mieru://${urlEncode(user)}:${urlEncode(pw)}@$fh:$port$qStr$frag"
+            }
+            "socks5", "http" -> {
+                val user = str(m, "username")
+                val pw = str(m, "password")
+                val auth = if (user.isNotEmpty()) "${urlEncode(user)}:${urlEncode(pw)}@" else ""
+                val qp = buildList {
+                    if (tls) add("security=tls")
+                    if (sni.isNotEmpty()) add("sni=${urlEncode(sni)}")
+                    if (str(m, "skip-cert-verify") == "true") add("insecure=1")
+                }.joinToString("&")
+                val qStr = if (qp.isNotEmpty()) "?$qp" else ""
+                "$type://$auth$fh:$port$qStr$frag"
             }
             else -> null
         }
@@ -923,10 +1051,20 @@ object SubParser {
             when {
                 config.startsWith("vmess://", ignoreCase = true) -> parseVmess(config)
                 config.startsWith("ss://", ignoreCase = true) -> parseShadowsocks(config)
+                config.startsWith("ssr://", ignoreCase = true) -> parseSsr(config)
                 config.startsWith("vless://", ignoreCase = true) ||
                     config.startsWith("trojan://", ignoreCase = true) ||
                     config.startsWith("hy2://", ignoreCase = true) ||
-                    config.startsWith("hysteria2://", ignoreCase = true) -> parseUriScheme(config)
+                    config.startsWith("hysteria2://", ignoreCase = true) ||
+                    config.startsWith("tuic://", ignoreCase = true) ||
+                    config.startsWith("anytls://", ignoreCase = true) ||
+                    config.startsWith("mieru://", ignoreCase = true) ||
+                    config.startsWith("mierus://", ignoreCase = true) ||
+                    config.startsWith("wireguard://", ignoreCase = true) ||
+                    config.startsWith("wg://", ignoreCase = true) ||
+                    config.startsWith("awg://", ignoreCase = true) ||
+                    config.startsWith("socks5://", ignoreCase = true) ||
+                    config.startsWith("socks://", ignoreCase = true) -> parseUriScheme(config)
                 else -> null
             }
         } catch (_: Throwable) {
@@ -976,6 +1114,7 @@ object SubParser {
     }
 
     private fun parseShadowsocks(config: String): NodeDetails? {
+        val query = config.substringAfter("?", "").substringBefore("#")
         val body = config.substring(5).substringBefore("#").substringBefore("?").trim()
         val userPart: String
         val hostPort: String
@@ -1002,6 +1141,15 @@ object SubParser {
         val host = uri.host?.trim()?.trim('[', ']') ?: return null
         val port = uri.port
         if (host.isEmpty() || port !in 1..65535) return null
+        val params = parseQueryParams(query)
+        val extras = LinkedHashMap<String, String>()
+        params["plugin"]?.takeIf { it.isNotBlank() }?.let { rawPlugin ->
+            // SIP002 plugin value is "name;k=v;k=v" in one parameter.
+            val parts = rawPlugin.split(';')
+            extras["plugin"] = parts.first().trim()
+            if (parts.size > 1) extras["plugin-opts"] = parts.drop(1).joinToString(";")
+        }
+        params["plugin-opts"]?.takeIf { it.isNotBlank() }?.let { extras["plugin-opts"] = it }
         return NodeDetails(
             protocol = "shadowsocks",
             host = host,
@@ -1011,6 +1159,7 @@ object SubParser {
             net = "tcp",
             security = "none",
             sni = host,
+            extras = extras,
         )
     }
 
@@ -1036,10 +1185,12 @@ object SubParser {
         val uri = parseRobustUri(withoutFragment) ?: return null
         val host = uri.host?.trim()?.trim('[', ']') ?: return null
         // Hysteria2 share links commonly omit the port, meaning 443.
-        val port = if (uri.port == -1 && isHy2) 443 else uri.port
+        val port = if (uri.port == -1 && (isHy2 || scheme in setOf("tuic", "anytls"))) 443 else uri.port
         if (host.isEmpty() || port !in 1..65535) return null
         val secret = urlDecode(uri.rawUserInfo ?: "").trim()
-        if (secret.isEmpty() || secret.any { it.isWhitespace() }) return null
+        val authOptional = scheme in setOf("socks", "socks5")
+        if (!authOptional && (secret.isEmpty() || secret.any { it.isWhitespace() })) return null
+        if (secret.any { it.isWhitespace() }) return null
 
         // parseQueryParams already URL-decodes keys and values once (avoid double URL-decoding).
         val params = parseQueryParams(uri.rawQuery)
@@ -1049,13 +1200,71 @@ object SubParser {
             portHopping = q("mport")
         }
 
-        val defaultSec = if (scheme in setOf("trojan", "hy2", "hysteria2")) "tls" else "none"
+        val defaultSec = if (scheme in setOf("trojan", "hy2", "hysteria2", "tuic", "anytls")) "tls" else "none"
         val netRaw = q("type", "tcp").lowercase()
         val net = if (netRaw == "raw") "tcp" else netRaw
         val path = q("path", "/").ifEmpty { "/" }
 
+        // user:pass userinfo (TUIC uuid:password, Mieru/SOCKS user:pass);
+        // single-secret schemes keep the whole userinfo as the secret.
+        val userPass = secret.split(":", limit = 2)
+        val hasUserPass = scheme in setOf("tuic", "mieru", "mierus", "socks", "socks5") &&
+            userPass.size == 2
+        val protocol = when {
+            isHy2 -> "hysteria2"
+            scheme == "wg" || scheme == "wireguard" -> "wireguard"
+            scheme == "awg" -> "amneziawg"
+            scheme == "mierus" -> "mieru"
+            scheme == "socks" -> "socks5"
+            else -> scheme
+        }
+        val extras = LinkedHashMap<String, String>()
+        fun extra(key: String, vararg paramKeys: String) {
+            for (pk in paramKeys) {
+                val v = q(pk)
+                if (v.isNotEmpty()) { extras[key] = v; return }
+            }
+        }
+        when (protocol) {
+            "tuic" -> {
+                extra("congestion-controller", "congestion-controller", "congestion_control", "congestion")
+                extra("udp-relay-mode", "udp-relay-mode", "udp_relay_mode")
+                extra("reduce-rtt", "reduce-rtt", "reduce_rtt")
+                extra("heartbeat-interval", "heartbeat-interval", "heartbeat")
+                extra("disable-sni", "disable-sni", "disable_sni")
+            }
+            "anytls" -> {
+                extra("idle-session-check-interval", "idle-session-check-interval")
+                extra("idle-session-timeout", "idle-session-timeout")
+                extra("min-idle-session", "min-idle-session")
+            }
+            "wireguard", "amneziawg" -> {
+                extras["private-key"] = q("privatekey").ifEmpty { q("private-key") }.ifEmpty { secret }
+                extra("public-key", "publickey", "public-key", "pbk")
+                extra("pre-shared-key", "presharedkey", "pre-shared-key", "psk")
+                extra("ip", "address", "ip")
+                extra("ipv6", "ipv6")
+                extra("allowed-ips", "allowedips", "allowed-ips")
+                extra("reserved", "reserved")
+                extra("mtu", "mtu")
+                extra("persistent-keepalive", "persistentkeepalive", "persistent-keepalive", "keepalive")
+                for (k in listOf("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4")) extra(k, k)
+            }
+            "mieru" -> {
+                extra("transport", "transport", "protocol")
+                extra("multiplexing", "multiplexing", "mux")
+                if (portHopping.isEmpty()) portHopping = q("port-range").ifEmpty { q("ports") }
+            }
+            "shadowsocks" -> {
+                extra("plugin", "plugin")
+                extra("plugin-opts", "plugin-opts")
+            }
+        }
+        val skipCert = listOf("insecure", "allowinsecure", "skip-cert-verify", "skipcertverify")
+            .any { q(it) in setOf("1", "true", "yes") }
+
         return NodeDetails(
-            protocol = if (isHy2) "hysteria2" else scheme,
+            protocol = protocol,
             host = host,
             port = port,
             secret = secret,
@@ -1079,7 +1288,101 @@ object SubParser {
             obfs = q("obfs", ""),
             obfsPassword = q("obfs-password", ""),
             portHopping = portHopping,
+            username = if (hasUserPass) userPass[0] else "",
+            password = if (hasUserPass) userPass[1] else "",
+            uuid = if (scheme == "tuic" && hasUserPass) userPass[0] else "",
+            skipCertVerify = skipCert,
+            extras = extras,
         )
+    }
+
+    /**
+     * ssr://base64(host:port:protocol:method:obfs:base64(password)/?params)
+     * — the classic ShadowsocksR share format.
+     */
+    private fun parseSsr(config: String): NodeDetails? {
+        val body = config.substring(6).substringBefore("#").trim()
+        val decoded = safeBase64Decode(body)
+        if (decoded.isEmpty()) return null
+        val main = decoded.substringBefore("/?")
+        val query = decoded.substringAfter("/?", "")
+        val parts = main.split(":")
+        if (parts.size < 6) return null
+        val host = parts[0].trim().trim('[', ']')
+        val port = parts[1].trim().toIntOrNull() ?: return null
+        if (host.isEmpty() || port !in 1..65535) return null
+        val password = safeBase64Decode(parts[5].trim())
+        if (password.isEmpty()) return null
+        val params = parseQueryParams(query)
+        fun param(key: String): String =
+            params[key]?.let { safeBase64Decode(it) }?.takeIf { it.isNotEmpty() }
+                ?: params[key].orEmpty()
+        val extras = LinkedHashMap<String, String>()
+        extras["protocol"] = parts[2].trim().ifEmpty { "origin" }
+        param("protoparam").takeIf { it.isNotEmpty() }?.let { extras["protocol-param"] = it }
+        extras["obfs"] = parts[4].trim().ifEmpty { "plain" }
+        param("obfsparam").takeIf { it.isNotEmpty() }?.let { extras["obfs-param"] = it }
+        return NodeDetails(
+            protocol = "ssr",
+            host = host,
+            port = port,
+            method = parts[3].trim(),
+            password = password,
+            extras = extras,
+        )
+    }
+
+    /**
+     * WireGuard / AmneziaWG .conf profile -> wireguard:// share URI, so the
+     * whole pipeline (dedup, scan, pin, backup) treats it like any node.
+     * Returns null when required keys are missing.
+     */
+    fun parseWireGuardConfToUri(conf: String): String? {
+        val fields = LinkedHashMap<String, String>()
+        var section = ""
+        for (rawLine in conf.lineSequence()) {
+            val line = rawLine.substringBefore("#").substringBefore(";").trim()
+            if (line.isEmpty()) continue
+            if (line.startsWith("[") && line.endsWith("]")) {
+                section = line.trim('[', ']').trim().lowercase()
+                continue
+            }
+            val eq = line.indexOf('=')
+            if (eq <= 0) continue
+            val key = line.substring(0, eq).trim().lowercase()
+            val value = line.substring(eq + 1).trim()
+            if (value.isNotEmpty()) fields["$section.$key"] = value
+        }
+        val privateKey = fields["interface.privatekey"] ?: return null
+        val publicKey = fields["peer.publickey"] ?: return null
+        val endpoint = fields["peer.endpoint"] ?: return null
+        val host: String
+        val port: Int
+        if (endpoint.startsWith("[")) {
+            val close = endpoint.indexOf(']')
+            if (close <= 0) return null
+            host = endpoint.substring(0, close + 1)
+            port = endpoint.substring(close + 1).trimStart(':').toIntOrNull() ?: return null
+        } else {
+            host = endpoint.substringBeforeLast(":")
+            port = endpoint.substringAfterLast(":").toIntOrNull() ?: return null
+        }
+        if (host.isEmpty() || port !in 1..65535) return null
+        val isAwg = listOf("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4")
+            .any { fields.containsKey("interface.$it") }
+        val qp = buildList {
+            add("publicKey=${urlEncode(publicKey)}")
+            fields["peer.presharedkey"]?.let { add("presharedKey=${urlEncode(it)}") }
+            fields["interface.address"]?.let { add("address=${urlEncode(it)}") }
+            fields["peer.allowedips"]?.let { add("allowedIPs=${urlEncode(it)}") }
+            fields["interface.mtu"]?.let { add("mtu=${urlEncode(it)}") }
+            fields["peer.persistentkeepalive"]?.let { add("persistentKeepalive=${urlEncode(it)}") }
+            for (k in listOf("jc", "jmin", "jmax", "s1", "s2", "h1", "h2", "h3", "h4")) {
+                fields["interface.$k"]?.let { add("$k=${urlEncode(it)}") }
+            }
+        }.joinToString("&")
+        val scheme = if (isAwg) "awg" else "wireguard"
+        return "$scheme://${urlEncode(privateKey)}@$host:$port?$qp"
     }
 
     private fun parseRobustUri(raw: String): URI? {
@@ -1360,6 +1663,7 @@ object SubParser {
                 if (key !in seen) {
                     val built = try {
                         XrayConfigBuilder.buildOutbound(details, "chk", allowInsecure = false)
+                            ?: MihomoConfigBuilder.buildProxy(details, "chk")
                     } catch (_: Throwable) {
                         null
                     }

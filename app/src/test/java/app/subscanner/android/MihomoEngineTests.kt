@@ -1,0 +1,234 @@
+package app.subscanner.android
+
+import app.subscanner.android.core.EngineSupport
+import app.subscanner.android.core.ImportDetector
+import app.subscanner.android.core.ImportKind
+import app.subscanner.android.core.MihomoConfigBuilder
+import app.subscanner.android.core.SubParser
+import app.subscanner.android.core.VpnEngine
+import app.subscanner.android.core.VpnStatus
+import app.subscanner.android.vpn.EngineSwitchPlan
+import app.subscanner.android.vpn.EngineSwitchPolicy
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.Base64
+
+class MihomoEngineTests {
+
+    private fun b64(s: String): String =
+        Base64.getUrlEncoder().withoutPadding().encodeToString(s.toByteArray(Charsets.UTF_8))
+
+    @Test
+    fun parseTuic() {
+        val d = SubParser.parseConfig(
+            "tuic://11111111-2222-3333-4444-555555555555:secret@example.com:443" +
+                "?sni=example.com&alpn=h3&congestion-controller=bbr&udp-relay-mode=native#node",
+        )
+        assertNotNull(d)
+        assertEquals("tuic", d!!.protocol)
+        assertEquals("11111111-2222-3333-4444-555555555555", d.uuid)
+        assertEquals("secret", d.password)
+        assertEquals("bbr", d.extras["congestion-controller"])
+        assertTrue(EngineSupport.isMihomoOnly(d))
+        assertTrue(EngineSupport.isUdpNative(d))
+        val proxy = MihomoConfigBuilder.buildProxy(d, "node-0")!!
+        assertEquals("tuic", proxy.getString("type"))
+        assertEquals("bbr", proxy.getString("congestion-controller"))
+    }
+
+    @Test
+    fun parseAnytls() {
+        val d = SubParser.parseConfig("anytls://secret@example.com:8443?sni=example.com&insecure=1")
+        assertNotNull(d)
+        assertEquals("anytls", d!!.protocol)
+        assertTrue(d.skipCertVerify)
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("anytls", proxy.getString("type"))
+        assertTrue(proxy.getBoolean("skip-cert-verify"))
+    }
+
+    @Test
+    fun parseWireGuardUriAndConf() {
+        val priv = Base64.getEncoder().encodeToString(ByteArray(32) { 1 })
+        val pub = Base64.getEncoder().encodeToString(ByteArray(32) { 2 })
+        val uri = "wireguard://${java.net.URLEncoder.encode(priv, "UTF-8")}@example.com:51820" +
+            "?publicKey=${java.net.URLEncoder.encode(pub, "UTF-8")}&address=172.16.0.2/32"
+        val d = SubParser.parseConfig(uri)
+        assertNotNull(d)
+        assertEquals("wireguard", d!!.protocol)
+        assertEquals(priv, d.extras["private-key"])
+        assertEquals(pub, d.extras["public-key"])
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("wireguard", proxy.getString("type"))
+        assertEquals("172.16.0.2/32", proxy.getString("ip"))
+
+        val conf = """
+            [Interface]
+            PrivateKey = $priv
+            Address = 10.0.0.2/32
+
+            [Peer]
+            PublicKey = $pub
+            AllowedIPs = 0.0.0.0/0, ::/0
+            Endpoint = example.com:51820
+            PersistentKeepalive = 25
+        """.trimIndent()
+        val detected = ImportDetector.detect(conf, fileNameHint = "wg.conf")
+        assertEquals(ImportKind.WIREGUARD_CONF, detected.kind)
+        assertTrue(detected.isUsable)
+        assertEquals(1, detected.configLines.size)
+        val fromConf = SubParser.parseConfig(detected.configLines.first())
+        assertNotNull(fromConf)
+        assertEquals("wireguard", fromConf!!.protocol)
+        assertEquals("example.com", fromConf.host)
+        assertEquals(51820, fromConf.port)
+        assertEquals("25", fromConf.extras["persistent-keepalive"])
+    }
+
+    @Test
+    fun parseSsr() {
+        val inner = "example.com:8388:auth_aes128_md5:aes-256-cfb:tls1.2_ticket_auth:" +
+            b64("secret") + "/?obfsparam=" + b64("obfs-host") + "&remarks=" + b64("node")
+        val d = SubParser.parseConfig("ssr://${b64(inner)}")
+        assertNotNull(d)
+        assertEquals("ssr", d!!.protocol)
+        assertEquals("aes-256-cfb", d.method)
+        assertEquals("secret", d.password)
+        assertEquals("auth_aes128_md5", d.extras["protocol"])
+        assertEquals("obfs-host", d.extras["obfs-param"])
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("ssr", proxy.getString("type"))
+    }
+
+    @Test
+    fun parseMieru() {
+        val d = SubParser.parseConfig(
+            "mieru://user:secret@example.com:8964?transport=UDP&multiplexing=MULTIPLEXING_LOW",
+        )
+        assertNotNull(d)
+        assertEquals("mieru", d!!.protocol)
+        assertEquals("user", d.username)
+        assertEquals("secret", d.password)
+        assertTrue(EngineSupport.isUdpNative(d))
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("UDP", proxy.getString("transport"))
+    }
+
+    @Test
+    fun clashYamlMihomoTypes() {
+        val yaml = """
+            proxies:
+              - name: tuic-node
+                type: tuic
+                server: example.com
+                port: 443
+                uuid: 11111111-2222-3333-4444-555555555555
+                password: secret
+                sni: example.com
+                congestion-controller: bbr
+              - name: anytls-node
+                type: anytls
+                server: example.org
+                port: 8443
+                password: secret2
+                sni: example.org
+        """.trimIndent()
+        val lines = SubParser.extractConfigLines(yaml)
+        assertEquals(2, lines.size)
+        val protocols = lines.mapNotNull { SubParser.parseConfig(it)?.protocol }.toSet()
+        assertEquals(setOf("tuic", "anytls"), protocols)
+    }
+
+    @Test
+    fun deduplicateKeepsMihomoOnlyNodes() {
+        val tuic = "tuic://11111111-2222-3333-4444-555555555555:secret@example.com:443?sni=example.com"
+        val nodes = SubParser.deduplicate(listOf(tuic, tuic))
+        assertEquals(1, nodes.size)
+        assertEquals("tuic", nodes.first().details.protocol)
+    }
+
+    @Test
+    fun sharedProtocolsBuildForMihomo() {
+        val vless = SubParser.parseConfig(
+            "vless://11111111-1111-1111-1111-111111111111@example.com:443" +
+                "?encryption=none&security=reality&sni=example.com&fp=chrome" +
+                "&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&sid=abcd&flow=xtls-rprx-vision&type=tcp",
+        )!!
+        val proxy = MihomoConfigBuilder.buildProxy(vless, "n")!!
+        assertEquals("vless", proxy.getString("type"))
+        assertTrue(proxy.getBoolean("tls"))
+        assertEquals(
+            "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            proxy.getJSONObject("reality-opts").getString("public-key"),
+        )
+        assertTrue(EngineSupport.supports(VpnEngine.XRAY, vless))
+        assertTrue(EngineSupport.supports(VpnEngine.MIHOMO, vless))
+        assertFalse(EngineSupport.isMihomoOnly(vless))
+    }
+
+    @Test
+    fun mihomoOnlyNodeForcesMihomoEngine() {
+        val tuic = SubParser.parseConfig(
+            "tuic://11111111-2222-3333-4444-555555555555:secret@example.com:443",
+        )!!
+        assertEquals(
+            VpnEngine.MIHOMO,
+            EngineSupport.effectiveEngine(VpnEngine.XRAY, tuic),
+        )
+        assertFalse(EngineSupport.supports(VpnEngine.XRAY, tuic))
+        assertTrue(EngineSupport.supports(VpnEngine.MIHOMO, tuic))
+    }
+
+    @Test
+    fun buildConfigListenersPinnedPerNode() {
+        val a = SubParser.parseConfig(
+            "tuic://11111111-2222-3333-4444-555555555555:secret@example.com:443",
+        )!!
+        val b = SubParser.parseConfig("anytls://secret@example.org:8443")!!
+        val json = MihomoConfigBuilder.buildConfig(listOf(31001 to a, 31002 to b))
+        assertNotNull(json)
+        val root = JSONObject(json!!)
+        assertEquals("global", root.getString("mode"))
+        assertEquals(2, root.getJSONArray("proxies").length())
+        val listeners = root.getJSONArray("listeners")
+        assertEquals(2, listeners.length())
+        assertEquals("node-0", listeners.getJSONObject(0).getString("proxy"))
+        assertEquals(31001, listeners.getJSONObject(0).getInt("port"))
+        assertEquals("node-1", listeners.getJSONObject(1).getString("proxy"))
+    }
+
+    @Test
+    fun engineSwitchMatrixThreeEngines() {
+        for (active in VpnEngine.values()) {
+            for (target in VpnEngine.values()) {
+                val expected = if (active == target) {
+                    EngineSwitchPlan.SETTING_ONLY
+                } else {
+                    EngineSwitchPlan.SWITCH_LIVE
+                }
+                assertEquals(
+                    "$active -> $target",
+                    expected,
+                    EngineSwitchPolicy.decideForEngine(VpnStatus.CONNECTED, active, target),
+                )
+                assertEquals(
+                    EngineSwitchPlan.SETTING_ONLY,
+                    EngineSwitchPolicy.decideForEngine(VpnStatus.DISCONNECTED, active, target),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun unsupportedProtocolRejected() {
+        val d = SubParser.parseConfig("tuic://onlyuuid@example.com:443")
+        // No password pair -> mihomo cannot run it.
+        assertTrue(d == null || MihomoConfigBuilder.buildProxy(d, "n") == null)
+        assertNull(SubParser.parseConfig("unknown://x@example.com:443"))
+    }
+}

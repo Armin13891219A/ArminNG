@@ -140,13 +140,22 @@ internal object EngineSwitchPolicy {
      * else is a selection change for the next connect.
      */
     fun decide(status: VpnStatus, activeProtocol: String?, target: VpnEngine): EngineSwitchPlan {
+        val active = if (activeProtocol == "firefox") VpnEngine.FIREFOX else VpnEngine.XRAY
+        return decideForEngine(status, active, target)
+    }
+
+    /**
+     * Three-engine form. The active engine must be the real one: Xray and
+     * mihomo nodes share protocol names, so protocol-based inference would
+     * call an XRAY->MIHOMO switch "same engine" and silently keep the old
+     * core running.
+     */
+    fun decideForEngine(status: VpnStatus, activeEngine: VpnEngine?, target: VpnEngine): EngineSwitchPlan {
         val live = status == VpnStatus.CONNECTED ||
             status == VpnStatus.CONNECTING ||
             status == VpnStatus.RECONNECTING
         if (!live) return EngineSwitchPlan.SETTING_ONLY
-        val activeIsFirefox = activeProtocol == "firefox"
-        val targetIsFirefox = target == VpnEngine.FIREFOX
-        return if (activeIsFirefox == targetIsFirefox) {
+        return if (activeEngine == target) {
             EngineSwitchPlan.SETTING_ONLY
         } else {
             EngineSwitchPlan.SWITCH_LIVE

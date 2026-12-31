@@ -347,11 +347,12 @@ private fun VpnCockpitView(
                 app.subscanner.android.ui.components.SlidingGlassSegmentedControl(
                     options = listOf(
                         app.subscanner.android.core.VpnEngine.XRAY to s.engineXray,
+                        app.subscanner.android.core.VpnEngine.MIHOMO to s.engineMihomo,
                         app.subscanner.android.core.VpnEngine.FIREFOX to s.engineFirefox,
                     ),
                     selected = cfg.vpnEngine,
                     onSelect = onSwitchEngine,
-                    modifier = Modifier.width(204.dp),
+                    modifier = Modifier.width(306.dp),
                     height = 38.dp,
                     fontSize = 11.5.sp,
                     useLiveBackdrop = true,
@@ -363,11 +364,12 @@ private fun VpnCockpitView(
                 CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
                     val tags = buildList {
                         if (isFirefox) add("MASQUE")
+                        if (cfg.vpnEngine == app.subscanner.android.core.VpnEngine.MIHOMO) add("MIHOMO")
                         add(routeShort)
                         add(if (cfg.customDohUrl.isNotBlank()) "DoH" else cfg.dnsPreset.label)
                         add("MTU ${cfg.vpnMtu}")
                         if (cfg.blockQuic) add("noQUIC")
-                        if (cfg.tlsFragment && !isFirefox) add("FRAG")
+                        if (cfg.tlsFragment && cfg.vpnEngine == app.subscanner.android.core.VpnEngine.XRAY) add("FRAG")
                     }.joinToString("  ·  ")
                     Text(
                         text = tags,

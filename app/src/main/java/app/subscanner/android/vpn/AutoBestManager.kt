@@ -56,9 +56,10 @@ object AutoBestManager {
             return
         }
 
-        // Auto-best is about scanned Xray configs; make the engine explicit
-        // instead of silently connecting through Firefox.
-        if (ScanManager.state.value.settings.vpnEngine != VpnEngine.XRAY) {
+        // Auto-best is about scanned node configs; Firefox has no nodes, so
+        // make the engine explicit instead of silently connecting through
+        // it. A MIHOMO selection is a node engine and is kept as-is.
+        if (ScanManager.state.value.settings.vpnEngine == VpnEngine.FIREFOX) {
             ScanManager.updateSettings { it.copy(vpnEngine = VpnEngine.XRAY) }
         }
 

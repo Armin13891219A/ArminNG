@@ -34,3 +34,7 @@ keystore.properties
 .DS_Store
 Thumbs.db
 *.log
+
+# mihomo core binary: fetched pinned+verified by tools/fetch_mihomo.sh, never committed
+app/src/main/jniLibs/*/libmihomo.so
+app/libs/libv2ray.aar

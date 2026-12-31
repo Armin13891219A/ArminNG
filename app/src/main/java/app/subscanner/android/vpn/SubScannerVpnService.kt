@@ -85,6 +85,17 @@ class SubScannerVpnService : VpnService() {
     @Volatile
     private var firefoxPoweredOn = false
 
+    /** mihomo daemon for the VPN bridge (null until first mihomo connect). */
+    @Volatile
+    private var mihomoCore: app.subscanner.android.mihomo.MihomoCoreManager? = null
+
+    @Volatile
+    private var mihomoRunning = false
+
+    /** Engine running the current tunnel; mirrors VpnUiState.activeEngine. */
+    @Volatile
+    private var activeEngine: app.subscanner.android.core.VpnEngine? = null
+
     @Volatile
     private var consecutiveHealthFails = 0
 
@@ -320,6 +331,7 @@ class SubScannerVpnService : VpnService() {
         speedTestJob?.cancel()
         speedTestJob = null
         connectingNode = node
+        stopMihomo()
         // Engine switch / reload: the previous engine's core must stop
         // before the new one starts (Firefox power-on can take seconds,
         // and traffic must not keep flowing through the old engine while
@@ -383,6 +395,66 @@ class SubScannerVpnService : VpnService() {
                 bridgeConfigJson = XrayConfigBuilder.buildSocksBridgeVpnConfig(
                     socksHost = socksEndpoint.first,
                     socksPort = socksEndpoint.second,
+                    mtu = safeMtu,
+                    routingMode = settings.routingMode,
+                    dnsPreset = settings.dnsPreset,
+                    customDohUrl = settings.customDohUrl,
+                    bypassDomains = settings.bypassDomains,
+                    blockQuic = settings.blockQuic,
+                    enableLocalProxy = settings.enableLocalProxy,
+                    speedTestPort = VpnManager.speedTestEndpoint.port,
+                    speedTestUser = VpnManager.speedTestEndpoint.username,
+                    speedTestPass = VpnManager.speedTestEndpoint.password,
+                    localSocksPort = localSocks,
+                    localHttpPort = localHttp,
+                )
+            } else if (app.subscanner.android.core.EngineSupport.effectiveEngine(
+                    settings.vpnEngine, node.details,
+                ) == app.subscanner.android.core.VpnEngine.MIHOMO
+            ) {
+                if (firefoxPoweredOn) {
+                    powerOffFirefoxIfNeeded()
+                    if (!generation.isCurrent(gen)) return
+                }
+                VpnManager.logVpn(
+                    "Starting mihomo engine (${node.details.protocol})…",
+                    LogLevel.INFO,
+                )
+                val socksPort = allocateEphemeralPort()
+                val config = if (socksPort > 0) {
+                    app.subscanner.android.core.MihomoConfigBuilder.buildConfig(
+                        entries = listOf(socksPort to node.details),
+                        dnsPreset = settings.dnsPreset,
+                        customDohUrl = settings.customDohUrl,
+                    )
+                } else {
+                    null
+                }
+                if (config == null) {
+                    stopVpnLocked(gen, "Unsupported config for mihomo")
+                    return
+                }
+                val core = mihomoCore
+                    ?: app.subscanner.android.mihomo.MihomoCoreManager(this, "vpn")
+                        .also { mihomoCore = it }
+                val started = withContext(Dispatchers.IO) {
+                    core.start(config, listOf(socksPort))
+                }
+                if (!generation.isCurrent(gen)) {
+                    core.stop()
+                    return
+                }
+                if (!started) {
+                    stopVpnLocked(
+                        gen,
+                        core.lastError.ifBlank { "mihomo engine failed to start" },
+                    )
+                    return
+                }
+                mihomoRunning = true
+                bridgeConfigJson = XrayConfigBuilder.buildSocksBridgeVpnConfig(
+                    socksHost = "127.0.0.1",
+                    socksPort = socksPort,
                     mtu = safeMtu,
                     routingMode = settings.routingMode,
                     dnsPreset = settings.dnsPreset,
@@ -472,10 +544,14 @@ class SubScannerVpnService : VpnService() {
             activeNode = effectiveNode
             connectingNode = null
             consecutiveHealthFails = 0
+            activeEngine = app.subscanner.android.core.EngineSupport.effectiveEngine(
+                settings.vpnEngine, effectiveNode.details,
+            )
             val now = System.currentTimeMillis()
             VpnManager.updateState {
                 it.copy(
                     status = VpnStatus.CONNECTED,
+                    activeEngine = activeEngine,
                     activeNode = effectiveNode,
                     pingMs = readyMs.toInt(),
                     isTestingPing = false,
@@ -493,6 +569,7 @@ class SubScannerVpnService : VpnService() {
             requestTileRefresh()
             val flags = buildList {
                 if (effectiveNode.details.protocol == "firefox") add("FIREFOX")
+                if (activeEngine == app.subscanner.android.core.VpnEngine.MIHOMO) add("MIHOMO")
                 add(settings.routingMode.name)
                 add(settings.dnsPreset.label)
                 add("MTU:$safeMtu")
@@ -568,10 +645,19 @@ class SubScannerVpnService : VpnService() {
             VpnManager.logVpn("Auto-switch is off in Settings — staying on the chosen config", LogLevel.INFO)
             return
         }
+        val settingsNow = ScanManager.state.value.settings
+        val nextEngine = app.subscanner.android.core.EngineSupport.effectiveEngine(
+            settingsNow.vpnEngine, next.details,
+        )
         val firefoxInvolved = next.details.protocol == "firefox" ||
             activeNode?.details?.protocol == "firefox" ||
             connectingNode?.details?.protocol == "firefox"
-        if (firefoxInvolved || vpnInterface == null) {
+        // The fast path only restarts the Xray controller on the existing
+        // TUN; any engine change (or a mihomo node on either side) needs
+        // the full establish so the daemon lifecycle stays correct.
+        val engineChange = nextEngine != activeEngine ||
+            nextEngine == app.subscanner.android.core.VpnEngine.MIHOMO
+        if (firefoxInvolved || engineChange || vpnInterface == null) {
             establishAndStartLocked(gen, next)
             return
         }
@@ -754,6 +840,13 @@ class SubScannerVpnService : VpnService() {
         }
     }
 
+    private fun stopMihomo() {
+        if (mihomoRunning) {
+            mihomoRunning = false
+            runCatching { mihomoCore?.stop() }
+        }
+    }
+
     private fun closeTun() {
         val pfd = vpnInterface
         vpnInterface = null
@@ -775,6 +868,8 @@ class SubScannerVpnService : VpnService() {
         monitorJob?.cancel()
         monitorJob = null
         stopCore()
+        stopMihomo()
+        activeEngine = null
         closeTun()
         activeNode = null
         connectingNode = null
@@ -820,6 +915,8 @@ class SubScannerVpnService : VpnService() {
         speedTestJob?.cancel()
         monitorJob?.cancel()
         stopCore()
+        stopMihomo()
+        activeEngine = null
         closeTun()
         activeNode = null
         connectingNode = null

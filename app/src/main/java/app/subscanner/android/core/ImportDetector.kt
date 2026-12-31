@@ -23,7 +23,7 @@ enum class ImportKind {
     /** Config links embedded in mixed/prose text. */
     PLAIN_LIST,
 
-    /** WireGuard `.conf` profile — detected, but not a supported protocol. */
+    /** WireGuard / AmneziaWG `.conf` profile (runs on the mihomo engine). */
     WIREGUARD_CONF,
 
     /** OpenVPN `.ovpn` profile — detected, but not a supported protocol. */
@@ -53,10 +53,8 @@ data class ImportDetection(
  */
 object ImportDetector {
 
-    const val WIREGUARD_REASON =
-        "WireGuard .conf profiles are not supported (supported: VLESS, VMess, Trojan, Shadowsocks, Hysteria2)"
     const val OPENVPN_REASON =
-        "OpenVPN .ovpn profiles are not supported (supported: VLESS, VMess, Trojan, Shadowsocks, Hysteria2)"
+        "OpenVPN .ovpn profiles are not supported (supported: VLESS, VMess, Trojan, Shadowsocks, Hysteria2, TUIC, AnyTLS, WireGuard, SSR, Mieru)"
 
     private val WIREGUARD_SECTION_REGEX = Regex("(?im)^\\s*\\[(Interface|Peer)]\\s*$")
     private val WIREGUARD_KEY_REGEX = Regex("(?im)^\\s*(PrivateKey|PublicKey|AllowedIPs|Endpoint)\\s*=")
@@ -65,7 +63,7 @@ object ImportDetector {
     )
     private val OPENVPN_INLINE_REGEX = Regex("(?i)<(ca|cert|key|tls-auth|tls-crypt)>")
     private val URL_ENCODED_SCHEME_REGEX = Regex(
-        "(?:vless|vmess|trojan|ss|hy2|hysteria2)%3A%2F%2F",
+        "(?:vless|vmess|trojan|ss|hy2|hysteria2|tuic|anytls|ssr|mieru|mierus|wireguard|wg|awg|socks5|socks)%3A%2F%2F",
         RegexOption.IGNORE_CASE,
     )
 
@@ -87,7 +85,15 @@ object ImportDetector {
         // Recognized-but-unsupported VPN profiles first: their bodies can
         // contain hostnames/URLs that must not be mistaken for subscriptions.
         if (isWireGuardConf(text, hint)) {
-            return ImportDetection(ImportKind.WIREGUARD_CONF, unsupportedReason = WIREGUARD_REASON)
+            val uri = SubParser.parseWireGuardConfToUri(text)
+            return if (uri != null) {
+                ImportDetection(ImportKind.WIREGUARD_CONF, configLines = listOf(uri))
+            } else {
+                ImportDetection(
+                    ImportKind.WIREGUARD_CONF,
+                    unsupportedReason = "WireGuard .conf is missing PrivateKey, PublicKey or Endpoint",
+                )
+            }
         }
         if (isOpenVpnProfile(text, hint)) {
             return ImportDetection(ImportKind.OPENVPN_PROFILE, unsupportedReason = OPENVPN_REASON)

@@ -24,6 +24,9 @@ import app.subscanner.android.core.SubFetcher
 import app.subscanner.android.core.SubParser
 import app.subscanner.android.core.ThemeMode
 import app.subscanner.android.core.VerifiedNode
+import app.subscanner.android.core.EngineSupport
+import app.subscanner.android.core.MihomoEngine
+import app.subscanner.android.core.VpnEngine
 import app.subscanner.android.core.XrayEngine
 import app.subscanner.android.core.mapVerifiedNodesToSources
 import kotlinx.coroutines.CancellationException
@@ -121,6 +124,9 @@ object ScanManager {
     private val fetcher = SubFetcher()
     private val xrayEngine = XrayEngine()
     private val pinProbeEngine = XrayEngine()
+    // mihomo scanner cores, created in init (need a Context for the binary path)
+    @Volatile private var mihomoEngine: MihomoEngine? = null
+    @Volatile private var pinMihomoEngine: MihomoEngine? = null
     // Serializes all pin/sub/file batches on pinProbeEngine so overlapping probes
     // cannot overwrite XrayEngine.activeController or race each other's loops.
     private val pinProbeMutex = Mutex()
@@ -206,6 +212,8 @@ object ScanManager {
         lastScanFile = File(appCtx.filesDir, "last_scan_results.json")
         xrayEngine.init(appCtx.filesDir.absolutePath)
         pinProbeEngine.init(appCtx.filesDir.absolutePath)
+        mihomoEngine = MihomoEngine(appCtx)
+        pinMihomoEngine = MihomoEngine(appCtx)
 
         var initConcurrency = p.getInt(KEY_CONCURRENCY, 100)
         var initTimeout = p.getInt(KEY_TIMEOUT, 3)
@@ -356,6 +364,64 @@ object ScanManager {
         }
     }
 
+    /**
+     * Routes a probe batch to the engine that can actually run each node:
+     * mihomo-only protocols always go to mihomo; shared protocols go to
+     * mihomo when it is the selected engine, else Xray. Nothing is
+     * silently skipped — every candidate is tested by a real core.
+     */
+    private suspend fun testBatchRouted(
+        candidates: List<ParsedNode>,
+        timeoutSec: Int,
+        isCancelled: () -> Boolean,
+        onDiagnostic: ((String, LogLevel) -> Unit)? = null,
+        errorBudget: java.util.concurrent.atomic.AtomicInteger? = null,
+        onNodeVerified: ((VerifiedNode) -> Unit)? = null,
+        onNodeDone: (() -> Unit)? = null,
+        pinProbe: Boolean = false,
+    ): List<VerifiedNode> {
+        val settings = _state.value.settings
+        val (mihomoNodes, xrayNodes) = candidates.partition { node ->
+            EngineSupport.effectiveEngine(settings.vpnEngine, node.details) == VpnEngine.MIHOMO
+        }
+        val out = ArrayList<VerifiedNode>()
+        if (xrayNodes.isNotEmpty()) {
+            val engine = if (pinProbe) pinProbeEngine else xrayEngine
+            out += engine.testBatch(
+                candidates = xrayNodes,
+                timeoutSec = timeoutSec,
+                allowInsecure = false,
+                isCancelled = isCancelled,
+                onDiagnostic = onDiagnostic,
+                errorBudget = errorBudget,
+                onNodeVerified = onNodeVerified,
+                onNodeDone = onNodeDone,
+                delayMode = settings.delayTestMode,
+                delayType = settings.delayTestType,
+            )
+        }
+        if (mihomoNodes.isNotEmpty()) {
+            val engine = if (pinProbe) pinMihomoEngine else mihomoEngine
+            if (engine == null) {
+                repeat(mihomoNodes.size) { onNodeDone?.invoke() }
+                onDiagnostic?.invoke("mihomo engine unavailable (not initialized)", LogLevel.ERR)
+            } else {
+                out += engine.testBatch(
+                    candidates = mihomoNodes,
+                    timeoutSec = timeoutSec,
+                    isCancelled = isCancelled,
+                    onDiagnostic = onDiagnostic,
+                    errorBudget = errorBudget,
+                    onNodeVerified = onNodeVerified,
+                    onNodeDone = onNodeDone,
+                    delayMode = settings.delayTestMode,
+                    delayType = settings.delayTestType,
+                )
+            }
+        }
+        return out
+    }
+
     fun logExternal(message: String, level: LogLevel = LogLevel.INFO) {
         appendLog(message, level)
     }
@@ -436,14 +502,12 @@ object ScanManager {
             try {
                 val parsed = ParsedNode(rawConfig = target.rawConfig, details = details)
                 val verified = pinProbeMutex.withLock {
-                    pinProbeEngine.testBatch(
+                    testBatchRouted(
                         candidates = listOf(parsed),
                         timeoutSec = maxOf(_state.value.settings.timeoutSec, 7),
-                        allowInsecure = false,
                         isCancelled = { false },
                         onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
-                        delayMode = _state.value.settings.delayTestMode,
-                        delayType = _state.value.settings.delayTestType,
+                        pinProbe = true,
                     ).firstOrNull()
                 }
 
@@ -527,14 +591,12 @@ object ScanManager {
                 val batchSize = _state.value.settings.batchTestConcurrency.coerceIn(1, 32)
                 pinProbeMutex.withLock {
                     for (chunk in parseable.map { it.second }.chunked(batchSize)) {
-                        pinProbeEngine.testBatch(
+                        testBatchRouted(
                             candidates = chunk,
                             timeoutSec = timeoutSec,
-                            allowInsecure = false,
                             isCancelled = { false },
                             onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
-                            delayMode = _state.value.settings.delayTestMode,
-                            delayType = _state.value.settings.delayTestType,
+                            pinProbe = true,
                             onNodeVerified = { v ->
                                 val key = idByDedup[v.details.dedupKey()] ?: v.details.dedupKey()
                                 verifiedByKey[key] = v
@@ -945,14 +1007,12 @@ object ScanManager {
                 pinProbeMutex.withLock {
                     for (chunk in parseable.chunked(batchSize)) {
                         if (probeGen != probeGenerations[id]?.get()) break
-                        pinProbeEngine.testBatch(
+                        testBatchRouted(
                             candidates = chunk,
                             timeoutSec = timeoutSec,
-                            allowInsecure = false,
                             isCancelled = { probeGen != probeGenerations[id]?.get() },
                             onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
-                            delayMode = _state.value.settings.delayTestMode,
-                            delayType = _state.value.settings.delayTestType,
+                            pinProbe = true,
                             onNodeVerified = { v ->
                                 if (probeGen == probeGenerations[id]?.get()) {
                                     val key = v.details.dedupKey()
@@ -1440,6 +1500,7 @@ object ScanManager {
     private fun cancelAllSourceProbes() {
         probeGenerations.values.forEach { it.incrementAndGet() }
         pinProbeEngine.stopActive()
+        pinMihomoEngine?.stopActive()
         _state.update { it.copy(probingSubIds = emptySet()) }
     }
 
@@ -1520,6 +1581,7 @@ object ScanManager {
             job = scanJob
             scanJob = null
             xrayEngine.stopActive()
+            mihomoEngine?.stopActive()
             cancelAllSourceProbes()
             val hadResults = _state.value.countries.isNotEmpty()
             _state.update {
@@ -1858,7 +1920,7 @@ object ScanManager {
                         val hostKey = node.details.host.trim().trim('[', ']')
                         val ip = dnsCache[hostKey] ?: resolveHostIpv4(hostKey, dnsCache)
                         val result = if (ip.isNotEmpty()) {
-                            val ping = if (node.details.protocol == "hysteria2") {
+                            val ping = if (EngineSupport.isUdpNative(node.details)) {
                                 Int.MAX_VALUE
                             } else {
                                 tcpConnectPingMs(ip, node.details.port, timeoutMs = TCP_TIMEOUT_MS)
@@ -1936,15 +1998,12 @@ object ScanManager {
 
         for (batch in batches) {
             if (!isScanActive(gen)) return
-            val okNodes = xrayEngine.testBatch(
+            val okNodes = testBatchRouted(
                 candidates = batch,
                 timeoutSec = settings.timeoutSec,
-                allowInsecure = false,
                 isCancelled = { !isScanActive(gen) },
                 onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
                 errorBudget = errorBudget,
-                delayMode = settings.delayTestMode,
-                delayType = settings.delayTestType,
                 onNodeVerified = { verified ->
                     val snapshotGroups = synchronized(verifiedLock) {
                         verifiedAll.add(verified)

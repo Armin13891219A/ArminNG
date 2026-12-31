@@ -25,7 +25,7 @@ Most config lists are full of dead nodes, and most "ping" numbers are fiction. A
 - ✅ **Verified, not guessed** — exit IP and country are probed from inside the tunnel
 - ✅ **Honest delay** — median warm HTTPS TTFB through the tunnel, no fake 1 ms ping
 - 🚀 **New in 1.2.0** — real in-tunnel speed test and a Material You widget
-- ✅ **Two engines** — Xray-core + Firefox VPN / Fastly MASQUE, with auto-failover
+- ✅ **Three engines** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE, with auto-failover
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer fingerprint
 - ✅ **Persian & English** — full FA/EN UI with Vazirmatn and Material You
 
@@ -61,8 +61,8 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 - 📌 Pin, copy, and connect straight from the config list
 
 ### 🔌 VPN connection
-- 🛠️ Protocols: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2**
-- 🔀 Second engine: **Firefox VPN / Fastly MASQUE**
+- 🛠️ Protocols: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2** · **TUIC** · **AnyTLS** · **WireGuard/AmneziaWG** · **SSR** · **Mieru** (mihomo engine)
+- 🔀 Engines: **Xray** · **mihomo** (MetaCubeX) · **Firefox VPN / Fastly MASQUE**
 - 🔄 Auto-failover when the active node drops
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass
 - 🌐 DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU setting
@@ -168,6 +168,8 @@ Contributions are welcome 🎉 Read [CONTRIBUTING.md](CONTRIBUTING.md) first, an
 ## 📜 License
 
 Licensed under [GPL-3.0](LICENSE) ⚖️
+
+The mihomo engine uses the upstream [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), built from pinned source by `tools/build_mihomo.sh` with trim tags (`no_tailscale,no_zerotier,no_easytier,no_naive`) that drop embedded stacks the app cannot reach; its source is available from that repository at the pinned version.
 
 ---
 

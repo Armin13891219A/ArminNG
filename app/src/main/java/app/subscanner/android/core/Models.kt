@@ -62,6 +62,18 @@ data class NodeDetails(
     val obfs: String = "",
     val obfsPassword: String = "",
     val portHopping: String = "",
+    /** Username for protocols with a user/pass pair (TUIC uses uuid+password; Mieru/SOCKS use this). */
+    val username: String = "",
+    /** TLS certificate verification opt-out carried by the config itself (skip-cert-verify / insecure=1). */
+    val skipCertVerify: Boolean = false,
+    /**
+     * Protocol-specific fields that do not fit the shared shape above
+     * (WireGuard keys, TUIC congestion, SSR protocol/obfs params, Mieru
+     * transport, AnyTLS idle-session, ...). Keys are the mihomo/Clash
+     * field names; values are strings, parsed by MihomoConfigBuilder.
+     * Part of dedup identity: different extras = different node.
+     */
+    val extras: Map<String, String> = emptyMap(),
 ) {
     /**
      * Identity of the *behavior* of this node: every field that changes how
@@ -101,6 +113,9 @@ data class NodeDetails(
             obfs.lowercase(),
             obfsPassword,
             portHopping,
+            username,
+            skipCertVerify.toString(),
+            extras.entries.sortedBy { it.key }.joinToString(",") { "${it.key}=${it.value}" },
         ).joinToString("|")
     }
 }
@@ -160,6 +175,8 @@ enum class SplitTunnelMode {
 enum class VpnEngine {
     XRAY,
     FIREFOX,
+    /** mihomo core (MetaCubeX) as a third, node-based engine. */
+    MIHOMO,
 }
 
 /**
@@ -262,6 +279,12 @@ enum class VpnStatus {
 
 data class VpnUiState(
     val status: VpnStatus = VpnStatus.DISCONNECTED,
+    /**
+     * Engine actually running the tunnel. Protocol strings cannot tell
+     * Xray and mihomo nodes apart (both carry vless/trojan/...), so the
+     * active engine is tracked explicitly; null when disconnected.
+     */
+    val activeEngine: VpnEngine? = null,
     val activeNode: VerifiedNode? = null,
     val pingMs: Int = 0,
     val isTestingPing: Boolean = false,
