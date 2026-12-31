@@ -224,6 +224,71 @@ class MihomoEngineTests {
         }
     }
 
+    /**
+     * Regression (1.3.8 device failure): mihomo parses the config as YAML.
+     * org.json escapes the sequence `</` as `<\/` (an XSS guard), but `\/`
+     * is not a YAML escape — the core died with
+     * "Parse config error: yaml: found unknown escape character".
+     * The emitted config must be YAML-safe JSON: no `\/` anywhere, and
+     * every nasty string must round-trip byte-exact.
+     */
+    @Test
+    fun configEscapingIsYamlSafe() {
+        val nastyPath = "/</ws>\\d+\\s\\w\"quoted\"\nline2\t🇩🇪:x"
+        val d = app.subscanner.android.core.NodeDetails(
+            protocol = "vless",
+            host = "example.com",
+            port = 443,
+            uuid = "11111111-2222-3333-4444-555555555555",
+            net = "ws",
+            security = "tls",
+            sni = "sni</example>.com",
+            hostHeader = "host\\d\\s\\w.example.com",
+            path = nastyPath,
+            fp = "chrome",
+            alpn = "h2,http/1.1",
+        )
+        val json = MihomoConfigBuilder.buildConfig(listOf(31001 to d))!!
+        assertFalse("config must not contain the YAML-invalid escape \\/", json.contains("\\/"))
+        val proxy = JSONObject(json).getJSONArray("proxies").getJSONObject(0)
+        assertEquals("sni</example>.com", proxy.getString("servername"))
+        val wsOpts = proxy.getJSONObject("ws-opts")
+        assertEquals(nastyPath, wsOpts.getString("path"))
+        assertEquals(
+            "host\\d\\s\\w.example.com",
+            wsOpts.getJSONObject("headers").getString("Host"),
+        )
+    }
+
+    @Test
+    fun configEscapingCoversPasswordsAndControlChars() {
+        val pw = "p</a>ss\\word\"'\r\n🇩🇪"
+        val d = app.subscanner.android.core.NodeDetails(
+            protocol = "trojan",
+            host = "example.com",
+            port = 443,
+            password = pw,
+            security = "tls",
+            sni = "example.com",
+        )
+        val json = MihomoConfigBuilder.buildConfig(
+            listOf(31001 to d),
+            customDohUrl = "https://example.com/dns-query?x=</y>",
+        )!!
+        assertFalse(json.contains("\\/"))
+        // No raw control characters inside the emitted document.
+        assertTrue(json.none { it.code < 0x20 })
+        val root = JSONObject(json)
+        assertEquals(
+            pw,
+            root.getJSONArray("proxies").getJSONObject(0).getString("password"),
+        )
+        assertEquals(
+            "https://example.com/dns-query?x=</y>",
+            root.getJSONObject("dns").getJSONArray("nameserver").getString(0),
+        )
+    }
+
     @Test
     fun unsupportedProtocolRejected() {
         val d = SubParser.parseConfig("tuic://onlyuuid@example.com:443")

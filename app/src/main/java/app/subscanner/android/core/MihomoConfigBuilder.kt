@@ -49,8 +49,13 @@ object EngineSupport {
 /**
  * Builds mihomo (MetaCubeX) configs from [NodeDetails].
  *
- * The config is JSON — mihomo's YAML parser accepts JSON — so no YAML
- * emitter/escaping bugs. Shape mirrors how the scanner and the VPN bridge
+ * The config is JSON — mihomo's YAML parser accepts JSON — but it must be
+ * serialized by [toYamlSafeJson], NOT [JSONObject.toString]: org.json
+ * escapes the sequence `</` as `<\/` (an XSS guard), and `\/` is not a
+ * valid YAML escape, so any node field containing `</` (path, host, SNI,
+ * password, DoH URL, ...) made the core die at startup with
+ * "Parse config error: yaml: found unknown escape character" (1.3.8
+ * device failure). Shape mirrors how the scanner and the VPN bridge
  * use the core:
  *  - one `proxies` entry per node,
  *  - one loopback SOCKS `listeners` entry per node, pinned to that proxy
@@ -103,7 +108,95 @@ object MihomoConfigBuilder {
                     .put("nameserver", JSONArray().put(doh).put(dnsPreset.ip))
                     .put("default-nameserver", JSONArray().put(dnsPreset.ip).put("8.8.8.8")),
             )
-        return root.toString()
+        return toYamlSafeJson(root)
+    }
+
+    /**
+     * Serializes [value] (JSONObject / JSONArray / String / Number /
+     * Boolean / null) as JSON that is also valid YAML — mihomo parses the
+     * config file with a YAML parser, so every string escape emitted here
+     * must exist in YAML's double-quoted scalar escape set. In particular
+     * `/` is never escaped (org.json's `<\/` broke the core; see class
+     * doc), and control / line-break characters use `\uXXXX`, which both
+     * JSON and YAML accept.
+     */
+    internal fun toYamlSafeJson(value: Any?): String {
+        val sb = StringBuilder()
+        writeJsonValue(sb, value)
+        return sb.toString()
+    }
+
+    private fun writeJsonValue(sb: StringBuilder, value: Any?) {
+        when (value) {
+            null, JSONObject.NULL -> sb.append("null")
+            is JSONObject -> {
+                sb.append('{')
+                var first = true
+                val keys = value.keys()
+                while (keys.hasNext()) {
+                    val key = keys.next()
+                    if (!first) sb.append(',')
+                    first = false
+                    writeJsonString(sb, key)
+                    sb.append(':')
+                    writeJsonValue(sb, value.opt(key))
+                }
+                sb.append('}')
+            }
+            is JSONArray -> {
+                sb.append('[')
+                for (i in 0 until value.length()) {
+                    if (i > 0) sb.append(',')
+                    writeJsonValue(sb, value.opt(i))
+                }
+                sb.append(']')
+            }
+            is String -> writeJsonString(sb, value)
+            is Boolean -> sb.append(if (value) "true" else "false")
+            is Number -> sb.append(value.toString())
+            else -> writeJsonString(sb, value.toString())
+        }
+    }
+
+    private fun writeJsonString(sb: StringBuilder, s: String) {
+        sb.append('"')
+        var i = 0
+        while (i < s.length) {
+            val c = s[i]
+            when (c) {
+                '"' -> sb.append("\\\"")
+                '\\' -> sb.append("\\\\")
+                '\b' -> sb.append("\\b")
+                '' -> sb.append("\\f")
+                '\n' -> sb.append("\\n")
+                '\r' -> sb.append("\\r")
+                '\t' -> sb.append("\\t")
+                else -> {
+                    val code = c.code
+                    when {
+                        // Valid surrogate pair (emoji etc.): raw UTF-8 is
+                        // fine in both JSON and YAML.
+                        c.isHighSurrogate() && i + 1 < s.length &&
+                            s[i + 1].isLowSurrogate() -> {
+                            sb.append(c).append(s[i + 1])
+                            i++
+                        }
+                        // Control chars, DEL, NEL and the Unicode
+                        // line/paragraph separators are not allowed raw in
+                        // a YAML double-quoted scalar; a lone surrogate
+                        // would corrupt the UTF-8 output.
+                        code < 0x20 || code == 0x7f || code == 0x85 ||
+                            code == 0x2028 || code == 0x2029 ||
+                            c.isHighSurrogate() || c.isLowSurrogate() ->
+                            sb.append("\\u")
+                                .append(code.toString(16).padStart(4, '0'))
+                        else -> sb.append(c)
+                    }
+                }
+            }
+            i++
+        }
+        sb.append('"')
     }
 
     /** One mihomo proxy object, or null when the node cannot run on mihomo. */
