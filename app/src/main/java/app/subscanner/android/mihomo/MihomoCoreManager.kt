@@ -41,6 +41,11 @@ class MihomoCoreManager(context: Context, private val instanceName: String) {
     @Volatile
     var onLogLine: ((String) -> Unit)? = null
 
+    /** Last real dial failure reported by the core, "" when none yet. */
+    @Volatile
+    var lastDialError: String = ""
+        private set
+
     private val logTail = ArrayDeque<String>()
     private var logThread: Thread? = null
 
@@ -57,6 +62,7 @@ class MihomoCoreManager(context: Context, private val instanceName: String) {
     fun start(configJson: String, socksPorts: List<Int>, timeoutMs: Long = 8_000L): Boolean {
         stop()
         lastError = ""
+        lastDialError = ""
         val binary = binaryFile()
         if (!binary.exists()) {
             lastError = "mihomo core missing from this build (libmihomo.so)"
@@ -159,6 +165,7 @@ class MihomoCoreManager(context: Context, private val instanceName: String) {
                         logTail.addLast(line)
                         while (logTail.size > 40) logTail.removeFirst()
                     }
+                    MihomoLogParser.dialErrorOf(line)?.let { lastDialError = it }
                     runCatching { onLogLine?.invoke(line) }
                 }
             }

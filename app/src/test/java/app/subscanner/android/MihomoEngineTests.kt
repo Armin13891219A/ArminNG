@@ -296,4 +296,55 @@ class MihomoEngineTests {
         assertTrue(d == null || MihomoConfigBuilder.buildProxy(d, "n") == null)
         assertNull(SubParser.parseConfig("unknown://x@example.com:443"))
     }
+
+    @Test
+    fun fakeSniVcnMapsToNameCertVerify() {
+        // 1.3.9 device failure: SNI graphs.4cdn.de, cert for *.google.com,
+        // link carries vcn=www.google.com. Xray maps vcn to
+        // verifyPeerCertByName; mihomo needs name-cert-verify or every
+        // dial dies with an x509 name mismatch.
+        val d = SubParser.parseConfig(
+            "vless://11111111-1111-1111-1111-111111111111@node.example.ir:8080" +
+                "?encryption=none&security=tls&type=tcp&sni=graphs.4cdn.de" +
+                "&vcn=www.google.com&fp=chrome",
+        )!!
+        assertEquals("www.google.com", d.vcn)
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("graphs.4cdn.de", proxy.getString("servername"))
+        assertEquals("www.google.com", proxy.getString("name-cert-verify"))
+        // Trojan carries it too.
+        val t = SubParser.parseConfig(
+            "trojan://secret@node.example.ir:443?security=tls&type=tcp" +
+                "&sni=graphs.4cdn.de&vcn=www.google.com",
+        )!!
+        assertEquals(
+            "www.google.com",
+            MihomoConfigBuilder.buildProxy(t, "n")!!.getString("name-cert-verify"),
+        )
+    }
+
+    @Test
+    fun clashImportKeepsNameCertVerifyAndFingerprint() {
+        val yaml = """
+            proxies:
+              - name: fake-sni
+                type: vless
+                server: node.example.ir
+                port: 8080
+                uuid: 11111111-1111-1111-1111-111111111111
+                tls: true
+                servername: graphs.4cdn.de
+                name-cert-verify: www.google.com
+                fingerprint: aabbcc
+                skip-cert-verify: true
+        """.trimIndent()
+        val lines = SubParser.extractConfigLines(yaml)
+        assertEquals(1, lines.size)
+        val d = SubParser.parseConfig(lines.first())!!
+        assertEquals("www.google.com", d.vcn)
+        assertEquals("aabbcc", d.pcs)
+        assertTrue(d.skipCertVerify)
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("www.google.com", proxy.getString("name-cert-verify"))
+    }
 }

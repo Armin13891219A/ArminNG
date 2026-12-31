@@ -807,6 +807,10 @@ object SubParser {
         val fp = str(m, "client-fingerprint", "fp")
         val alpn = strList(m, "alpn").joinToString(",")
         val pcs = str(m, "fingerprint")
+        // Fake-SNI cert-verify name (mihomo name-cert-verify == link vcn);
+        // dropping it breaks such nodes on mihomo with an x509 name error.
+        val vcn = str(m, "name-cert-verify")
+        val skipCertVerify = str(m, "skip-cert-verify").equals("true", ignoreCase = true)
 
         val wsOpts = subMap(m, "ws-opts")
         val wsHeaders = subMap(wsOpts, "headers")
@@ -847,6 +851,9 @@ object SubParser {
                     if (pbk.isNotEmpty()) add("pbk=${urlEncode(pbk)}")
                     if (sid.isNotEmpty()) add("sid=${urlEncode(sid)}")
                     if (spx.isNotEmpty()) add("spx=${urlEncode(spx)}")
+                    if (pcs.isNotEmpty()) add("pcs=${urlEncode(pcs)}")
+                    if (vcn.isNotEmpty()) add("vcn=${urlEncode(vcn)}")
+                    if (skipCertVerify) add("insecure=1")
                     str(m, "flow").takeIf { it.isNotEmpty() }?.let { add("flow=${urlEncode(it)}") }
                     if (wsHost.isNotEmpty()) add("host=${urlEncode(wsHost)}")
                     if (net in setOf("ws", "xhttp", "httpupgrade")) add("path=${urlEncode(path)}")
@@ -886,6 +893,9 @@ object SubParser {
                     if (pbk.isNotEmpty()) add("pbk=${urlEncode(pbk)}")
                     if (sid.isNotEmpty()) add("sid=${urlEncode(sid)}")
                     if (spx.isNotEmpty()) add("spx=${urlEncode(spx)}")
+                    if (pcs.isNotEmpty()) add("pcs=${urlEncode(pcs)}")
+                    if (vcn.isNotEmpty()) add("vcn=${urlEncode(vcn)}")
+                    if (skipCertVerify) add("insecure=1")
                     if (wsHost.isNotEmpty()) add("host=${urlEncode(wsHost)}")
                     if (net in setOf("ws", "xhttp", "httpupgrade")) add("path=${urlEncode(path)}")
                     if (net == "grpc" && serviceName.isNotEmpty()) add("serviceName=${urlEncode(serviceName)}")

@@ -73,10 +73,11 @@ class MihomoEngine(context: Context) {
         // Forward the core's own error/warning lines to scanner
         // diagnostics (budget-capped) so a fatal startup line is
         // visible instead of a bare "core start failed".
+        val logDeduper = app.subscanner.android.mihomo.MihomoLogDeduper()
         core.onLogLine = { line ->
             val level = MihomoLogParser.levelOf(line)
             if (level == "fatal" || level == "error" || level == "warning" || level == "warn") {
-                val msg = MihomoLogParser.messageOf(line)
+                val msg = MihomoLogParser.messageOf(line)?.let { logDeduper.offer(it) }
                 if (!msg.isNullOrBlank() && onDiagnostic != null &&
                     (errorBudget == null || errorBudget.getAndDecrement() > 0)
                 ) {

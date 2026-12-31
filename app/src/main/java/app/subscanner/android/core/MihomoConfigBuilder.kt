@@ -231,6 +231,15 @@ object MihomoConfigBuilder {
                 alpnList()?.let { p.put("alpn", it) }
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
                 putIf("fingerprint", d.pcs)
+                // Fake-SNI nodes: SNI is a cover name (e.g. graphs.4cdn.de)
+                // while the presented cert is for another name carried in
+                // the link's vcn param. Xray maps it to
+                // verifyPeerCertByName; mihomo's equivalent is
+                // name-cert-verify. Dropping it made every dial die with
+                // "x509: certificate is valid for *.google.com, ... not
+                // graphs.4cdn.de" while Xray connected fine (1.3.9
+                // device failure).
+                putIf("name-cert-verify", d.vcn)
             }
             if (d.security.equals("reality", ignoreCase = true)) {
                 if (d.pbk.isBlank()) return
@@ -343,6 +352,7 @@ object MihomoConfigBuilder {
                 putIf("sni", d.sni.ifBlank { d.host })
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
                 putIf("fingerprint", d.pcs)
+                putIf("name-cert-verify", d.vcn)
                 putIf("obfs", d.obfs)
                 putIf("obfs-password", d.obfsPassword)
                 putIf("ports", d.portHopping)
@@ -357,6 +367,7 @@ object MihomoConfigBuilder {
                 p.put("alpn", alpnList() ?: JSONArray().put("h3"))
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
                 putIf("fingerprint", d.pcs)
+                putIf("name-cert-verify", d.vcn)
                 putExtra("congestion-controller")
                 putExtra("udp-relay-mode")
                 putExtra("reduce-rtt")
@@ -372,6 +383,7 @@ object MihomoConfigBuilder {
                 alpnList()?.let { p.put("alpn", it) }
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
                 putIf("fingerprint", d.pcs)
+                putIf("name-cert-verify", d.vcn)
                 putExtra("idle-session-check-interval")
                 putExtra("idle-session-timeout")
                 putExtra("min-idle-session")
@@ -443,6 +455,7 @@ object MihomoConfigBuilder {
                     p.put("tls", true)
                     putIf("sni", d.sni.ifBlank { d.host })
                     if (d.skipCertVerify) p.put("skip-cert-verify", true)
+                    putIf("name-cert-verify", d.vcn)
                 }
             }
             else -> return null

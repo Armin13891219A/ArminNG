@@ -20,6 +20,19 @@ object MihomoLogParser {
         return level == "fatal" || level == "error"
     }
 
+    /**
+     * The honest dial failure from a `[TCP] dial ... error: ...` warning
+     * line (the part after "error: "), or null. Tunnel-readiness failures
+     * surface this instead of a generic "did not become ready".
+     */
+    fun dialErrorOf(line: String): String? {
+        val msg = messageOf(line) ?: return null
+        if (!msg.contains("] dial ") && !msg.startsWith("dial ")) return null
+        val idx = msg.indexOf(" error: ")
+        if (idx < 0) return null
+        return msg.substring(idx + " error: ".length).trim().ifBlank { null }
+    }
+
     /** The msg="..." payload with logrus escapes undone, or null. */
     fun messageOf(line: String): String? {
         val raw = MSG_RE.find(line)?.groupValues?.get(1) ?: return null

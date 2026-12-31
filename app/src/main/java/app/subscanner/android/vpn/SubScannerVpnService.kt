@@ -92,6 +92,9 @@ class SubScannerVpnService : VpnService() {
     @Volatile
     private var mihomoRunning = false
 
+    /** Suppresses identical repeated mihomo dial-error log lines. */
+    private val mihomoLogDeduper = app.subscanner.android.mihomo.MihomoLogDeduper()
+
     /** Engine running the current tunnel; mirrors VpnUiState.activeEngine. */
     @Volatile
     private var activeEngine: app.subscanner.android.core.VpnEngine? = null
@@ -437,8 +440,10 @@ class SubScannerVpnService : VpnService() {
                 val core = mihomoCore
                     ?: app.subscanner.android.mihomo.MihomoCoreManager(this, "vpn")
                         .also { mihomoCore = it }
+                mihomoLogDeduper.reset()
                 core.onLogLine = { line ->
                     val msg = app.subscanner.android.mihomo.MihomoLogParser.messageOf(line)
+                        ?.let { mihomoLogDeduper.offer(it) }
                     if (!msg.isNullOrBlank()) {
                         VpnManager.logVpn(
                             "mihomo: $msg",
@@ -550,7 +555,18 @@ class SubScannerVpnService : VpnService() {
             if (!generation.isCurrent(gen)) return
             if (readyMs == null) {
                 VpnManager.logVpn("Tunnel did not become ready in time", LogLevel.ERR)
-                stopVpnLocked(gen, "Tunnel did not become ready — try again or pick another config")
+                // Surface the core's real dial failure when mihomo gave
+                // one (e.g. an x509 name mismatch) instead of only the
+                // generic message.
+                val dialErr = if (mihomoRunning) mihomoCore?.lastDialError.orEmpty() else ""
+                stopVpnLocked(
+                    gen,
+                    if (dialErr.isNotBlank()) {
+                        "Tunnel did not become ready — mihomo: ${dialErr.take(160)}"
+                    } else {
+                        "Tunnel did not become ready — try again or pick another config"
+                    },
+                )
                 return
             }
 
