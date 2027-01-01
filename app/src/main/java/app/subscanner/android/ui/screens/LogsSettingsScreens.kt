@@ -303,6 +303,7 @@ fun SettingsScreen(
     onOpenBatterySettings: () -> Unit,
     onCheckUpdate: () -> Unit,
     onInstallUpdate: () -> Unit,
+    onDownloadFullUpdate: () -> Unit = {},
     onOpenReleasesPage: () -> Unit,
     onExportBackup: () -> Unit,
     onImportBackup: () -> Unit,
@@ -1204,6 +1205,49 @@ fun SettingsScreen(
                                                     onClick = onInstallUpdate,
                                                     containerColor = c.accent,
                                                     contentColor = c.accentInk,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                            }
+                                        }
+                                        is UpdateUiState.DeltaFailed -> {
+                                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                                Text(
+                                                    text = s.deltaUpdate.failedTitle,
+                                                    fontFamily = VazirmatnFontFamily,
+                                                    color = c.statusRed,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    lineHeight = 18.sp,
+                                                )
+                                                Text(
+                                                    text = s.deltaUpdate.failedReason(updateState.reason),
+                                                    fontFamily = VazirmatnFontFamily,
+                                                    color = c.inkSecondary,
+                                                    fontSize = 12.sp,
+                                                    lineHeight = 18.sp,
+                                                )
+                                                Text(
+                                                    text = s.deltaUpdate.fullNotStarted,
+                                                    fontFamily = VazirmatnFontFamily,
+                                                    color = c.inkMuted,
+                                                    fontSize = 11.5.sp,
+                                                    lineHeight = 17.sp,
+                                                )
+                                                PrimaryPillButton(
+                                                    text = s.deltaUpdate.retryDelta,
+                                                    onClick = onInstallUpdate,
+                                                    containerColor = c.accent,
+                                                    contentColor = c.accentInk,
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                )
+                                                val fullMb = "%.1f MB".format(
+                                                    updateState.artifact.sizeBytes / (1024f * 1024f),
+                                                )
+                                                PrimaryPillButton(
+                                                    text = s.deltaUpdate.downloadFull(fullMb),
+                                                    onClick = onDownloadFullUpdate,
+                                                    containerColor = c.surfaceElevated,
+                                                    contentColor = c.inkPrimary,
                                                     modifier = Modifier.fillMaxWidth(),
                                                 )
                                             }

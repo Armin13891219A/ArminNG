@@ -22,9 +22,9 @@ import java.net.Socket
  * [GeoProbe] — a node is verified only on an actual exit-IP success,
  * never on the core merely starting.
  */
-class MihomoEngine(context: Context) {
+class MihomoEngine(context: Context, instanceName: String = "scan") {
 
-    private val core = MihomoCoreManager(context, "scan")
+    private val core = MihomoCoreManager(context, instanceName)
 
     @Volatile
     private var activeCore: MihomoCoreManager? = null

@@ -4,7 +4,6 @@ import app.subscanner.android.core.FeedChannel
 import app.subscanner.android.core.FeedChannelFilter
 import app.subscanner.android.core.FeedMessage
 import app.subscanner.android.core.FeedPostSearch
-import app.subscanner.android.core.SubAutoUpdateInterval
 import app.subscanner.android.scan.AutoScanPolicy
 import app.subscanner.android.scan.ScanFetchFallback
 import org.junit.Assert.assertEquals
@@ -14,14 +13,13 @@ import org.junit.Test
 
 class Release147Tests {
 
-    // -- every-entry auto-scan (1.4.8 policy, now an option) ------------
+    // -- entry scan is unconditional (debounce/running only) ----------
 
     @Test
     fun autoScanOnFirstEntry() {
         assertTrue(
-            AutoScanPolicy.shouldAutoScan(
-                nowMs = 1_000_000L, interval = SubAutoUpdateInterval.EVERY_ENTRY,
-                lastAutoUpdateAtMs = 0L, lastEntryScanStartedAtMs = 0L, isRunning = false,
+            AutoScanPolicy.shouldScanOnEntry(
+                nowMs = 1_000_000L, lastEntryScanStartedAtMs = 0L, isRunning = false,
             ),
         )
     }
@@ -29,15 +27,13 @@ class Release147Tests {
     @Test
     fun autoScanSkippedWhileRunning() {
         assertFalse(
-            AutoScanPolicy.shouldAutoScan(
-                nowMs = 1_000_000L, interval = SubAutoUpdateInterval.EVERY_ENTRY,
-                lastAutoUpdateAtMs = 0L, lastEntryScanStartedAtMs = 0L, isRunning = true,
+            AutoScanPolicy.shouldScanOnEntry(
+                nowMs = 1_000_000L, lastEntryScanStartedAtMs = 0L, isRunning = true,
             ),
         )
         assertFalse(
-            AutoScanPolicy.shouldAutoScan(
-                nowMs = 10_000_000L, interval = SubAutoUpdateInterval.DAILY,
-                lastAutoUpdateAtMs = 1L, lastEntryScanStartedAtMs = 1L, isRunning = true,
+            AutoScanPolicy.shouldScanOnEntry(
+                nowMs = 10_000_000L, lastEntryScanStartedAtMs = 1L, isRunning = true,
             ),
         )
     }
@@ -46,30 +42,22 @@ class Release147Tests {
     fun autoScanDebouncesOnlyRapidReentry() {
         val started = 1_000_000L
         assertFalse(
-            AutoScanPolicy.shouldAutoScan(
+            AutoScanPolicy.shouldScanOnEntry(
                 nowMs = started + AutoScanPolicy.ENTRY_DEBOUNCE_MS - 1L,
-                interval = SubAutoUpdateInterval.EVERY_ENTRY,
-                lastAutoUpdateAtMs = started,
                 lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),
         )
-        // Exactly at the debounce boundary a genuine re-entry scans again,
-        // and any later entry always does (no 30-minute staleness window).
         assertTrue(
-            AutoScanPolicy.shouldAutoScan(
+            AutoScanPolicy.shouldScanOnEntry(
                 nowMs = started + AutoScanPolicy.ENTRY_DEBOUNCE_MS,
-                interval = SubAutoUpdateInterval.EVERY_ENTRY,
-                lastAutoUpdateAtMs = started,
                 lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),
         )
         assertTrue(
-            AutoScanPolicy.shouldAutoScan(
+            AutoScanPolicy.shouldScanOnEntry(
                 nowMs = started + 5L * 60L * 1000L,
-                interval = SubAutoUpdateInterval.EVERY_ENTRY,
-                lastAutoUpdateAtMs = started,
                 lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),

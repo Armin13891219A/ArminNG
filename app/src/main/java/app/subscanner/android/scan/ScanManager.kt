@@ -121,7 +121,9 @@ object ScanManager {
     private const val MAX_LOGS = 260
     private const val MAX_IMPORT_BYTES = 6 * 1024 * 1024
     private const val MAX_PRIVATE_SUB_CONFIGS = 500
-    private const val TCP_TIMEOUT_MS = 950
+    // Ordering hint only (never a filter): generous enough for slow-but-alive
+    // nodes to answer, and failures still continue to real engine probing.
+    private const val TCP_TIMEOUT_MS = 3000
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fetcher = SubFetcher()
@@ -133,6 +135,10 @@ object ScanManager {
     // Serializes all pin/sub/file batches on pinProbeEngine so overlapping probes
     // cannot overwrite XrayEngine.activeController or race each other's loops.
     private val pinProbeMutex = Mutex()
+    // One routed engine batch at a time across Scan All and manual
+    // pin/sub/file probes, so they never contend for CPU/network or
+    // distort each other's measured delay.
+    private val engineProbeMutex = Mutex()
 
     private val _state = MutableStateFlow(ScanUiState())
     val state: StateFlow<ScanUiState> = _state.asStateFlow()
@@ -221,7 +227,7 @@ object ScanManager {
         xrayEngine.init(appCtx.filesDir.absolutePath)
         pinProbeEngine.init(appCtx.filesDir.absolutePath)
         mihomoEngine = MihomoEngine(appCtx)
-        pinMihomoEngine = MihomoEngine(appCtx)
+        pinMihomoEngine = MihomoEngine(appCtx, "pin-scan")
 
         var initConcurrency = p.getInt(KEY_CONCURRENCY, 100)
         var initTimeout = p.getInt(KEY_TIMEOUT, 3)
@@ -406,6 +412,27 @@ object ScanManager {
      * silently skipped — every candidate is tested by a real core.
      */
     private suspend fun testBatchRouted(
+        candidates: List<ParsedNode>,
+        timeoutSec: Int,
+        isCancelled: () -> Boolean,
+        onDiagnostic: ((String, LogLevel) -> Unit)? = null,
+        errorBudget: java.util.concurrent.atomic.AtomicInteger? = null,
+        onNodeVerified: ((VerifiedNode) -> Unit)? = null,
+        onNodeDone: (() -> Unit)? = null,
+        pinProbe: Boolean = false,
+    ): List<VerifiedNode> = engineProbeMutex.withLock {
+        if (isCancelled()) {
+            repeat(candidates.size) { onNodeDone?.invoke() }
+            emptyList()
+        } else {
+            testBatchRoutedLocked(
+                candidates, timeoutSec, isCancelled, onDiagnostic,
+                errorBudget, onNodeVerified, onNodeDone, pinProbe,
+            )
+        }
+    }
+
+    private suspend fun testBatchRoutedLocked(
         candidates: List<ParsedNode>,
         timeoutSec: Int,
         isCancelled: () -> Boolean,
@@ -1103,10 +1130,12 @@ object ScanManager {
         displayName: String,
         onFinished: ((okCount: Int, totalCount: Int) -> Unit)? = null,
     ) {
-        val parseable = configs.mapNotNull { raw ->
-            val d = SubParser.parseConfig(raw) ?: return@mapNotNull null
-            ParsedNode(rawConfig = raw, details = d)
-        }
+        // Same candidate preparation as Scan All (parse + dedup + private-host
+        // policy + buildability), so manual and global scans test the same set.
+        val parseable = SubParser.deduplicate(
+            rawConfigs = configs,
+            skipPrivateHosts = _state.value.settings.skipPrivateHosts,
+        )
         val probeGen = probeGenerations
             .computeIfAbsent(id) { AtomicInteger(0) }.incrementAndGet()
         if (parseable.isEmpty()) {
@@ -1635,20 +1664,19 @@ object ScanManager {
     }
 
     /**
-     * On app entry, refresh subscription contents and scan only when
-     * the configured auto-update interval has elapsed since the last
-     * update (default daily; EVERY_ENTRY keeps the 1.4.8 behavior with
-     * its short debounce). Manual Scan All always runs and re-stamps
-     * the last-update time, so it also resets this clock.
+     * On every app entry, scan the configs already on the device.
+     * Only refreshing subscription contents is gated by the configured
+     * update interval (default daily). When an update is due, fetch
+     * first and then scan the refreshed configs; otherwise scan cached
+     * subscription configs plus local/pasted sources without fetching.
+     * Manual Scan All always updates, scans, and resets the update clock.
      */
     fun autoStartOnLaunch(context: Context) {
         init(context)
         synchronized(autoScanLock) {
             val nowMs = System.currentTimeMillis()
-            if (!AutoScanPolicy.shouldAutoScan(
+            if (!AutoScanPolicy.shouldScanOnEntry(
                     nowMs = nowMs,
-                    interval = _state.value.settings.subAutoUpdateInterval,
-                    lastAutoUpdateAtMs = prefs?.getLong(KEY_LAST_SUB_AUTO_UPDATE_AT, 0L) ?: 0L,
                     lastEntryScanStartedAtMs = lastEntryScanStartedAtMs,
                     isRunning = _state.value.isRunning,
                 )
@@ -1656,14 +1684,33 @@ object ScanManager {
             val links = _state.value.privateSubs.map { it.url }.distinct()
             val localFiles = _state.value.importedFiles
             if (links.isEmpty() && localFiles.isEmpty()) return
-            appendLog("Auto-update interval elapsed: updating subscriptions and starting Xray scan (keeping previous results visible)…", LogLevel.INFO)
+            val updateDue = AutoScanPolicy.shouldUpdateSubscriptions(
+                nowMs = nowMs,
+                interval = _state.value.settings.subAutoUpdateInterval,
+                lastAutoUpdateAtMs = prefs?.getLong(KEY_LAST_SUB_AUTO_UPDATE_AT, 0L) ?: 0L,
+            )
+            appendLog(
+                if (updateDue) {
+                    "App entry: subscription update interval elapsed; updating subscriptions, then scanning…"
+                } else {
+                    "App entry: scanning existing configs; subscription update interval has not elapsed."
+                },
+                LogLevel.INFO,
+            )
             // Single unified scan covers both Countries and every sub/file card.
             // startScan itself refuses a second concurrent run.
-            if (!startScan(context, preserveExistingResults = true)) return
+            if (!startScan(
+                    context,
+                    preserveExistingResults = true,
+                    updateSubscriptions = updateDue,
+                )
+            ) return
             lastEntryScanStartedAtMs = nowMs
-            // Refresh private sub quota/expiry metadata only (no duplicate ping queue).
-            _state.value.privateSubs.forEach { sub ->
-                refreshPrivateSub(sub.id)
+            if (updateDue) {
+                // Refresh private sub quota/expiry metadata only (no duplicate ping queue).
+                _state.value.privateSubs.forEach { sub ->
+                    refreshPrivateSub(sub.id)
+                }
             }
         }
     }
@@ -1672,6 +1719,7 @@ object ScanManager {
         context: Context,
         preserveExistingResults: Boolean = false,
         singleCycle: Boolean = false,
+        updateSubscriptions: Boolean = true,
         onFinished: ((Boolean) -> Unit)? = null,
     ): Boolean {
         init(context)
@@ -1700,9 +1748,12 @@ object ScanManager {
                 _state.update { it.copy(isRunning = true, probingSubIds = activeSourceIds) }
                 job = scope.launch(start = CoroutineStart.LAZY) {
                     runScanLoop(
-                        gen, context.applicationContext, links, localFiles,
+                        gen, context.applicationContext,
+                        if (updateSubscriptions) links else emptyList(),
+                        localFiles,
                         preserveExistingResults, singleCycle,
                         subsSnapshot,
+                        updateSubscriptions,
                     )
                 }
                 scanJob = job
@@ -1710,9 +1761,12 @@ object ScanManager {
         }
         val claimedJob = job
         if (gen != -1 && claimedJob != null) {
-            // Any real update+scan (manual Scan All included) resets
-            // the auto-update clock.
-            prefs?.edit()?.putLong(KEY_LAST_SUB_AUTO_UPDATE_AT, System.currentTimeMillis())?.apply()
+            // Only a scan that actually refreshes subscriptions (manual
+            // Scan All or a due entry update) resets the update clock.
+            // Entry scans of existing configs must not postpone updates.
+            if (updateSubscriptions) {
+                prefs?.edit()?.putLong(KEY_LAST_SUB_AUTO_UPDATE_AT, System.currentTimeMillis())?.apply()
+            }
         }
         if (gen == -1 || claimedJob == null) {
             appendLog("Add at least one subscription or .txt file.", LogLevel.WARN)
@@ -1771,6 +1825,7 @@ object ScanManager {
         preserveExistingResults: Boolean = false,
         singleCycle: Boolean = false,
         privateSubs: List<app.subscanner.android.core.PrivateSub> = emptyList(),
+        updateSubscriptions: Boolean = true,
     ) {
         val activeSourceIds = (privateSubs.map { it.id } + localFiles.map { it.id }).toSet()
         var cycle = 1
@@ -1809,6 +1864,7 @@ object ScanManager {
                         gen, appCtx, rawLinks, localFiles,
                         preserveExistingResults = keepOld,
                         privateSubs = privateSubs,
+                        updateSubscriptions = updateSubscriptions,
                     )
                 } finally {
                     if (gen == scanGeneration.get()) {
@@ -1863,6 +1919,7 @@ object ScanManager {
         localFiles: List<ImportedTextSource>,
         preserveExistingResults: Boolean = false,
         privateSubs: List<app.subscanner.android.core.PrivateSub> = emptyList(),
+        updateSubscriptions: Boolean = true,
     ) {
         val settings = _state.value.settings
         val rawUniqueLines = LinkedHashSet<String>()
@@ -1901,6 +1958,20 @@ object ScanManager {
                     }
                 }
             }
+        }
+        if (!updateSubscriptions) {
+            // Entry scan between subscription updates: use every sub's
+            // cached configs exactly as stored; do not resolve or fetch URLs.
+            for (sub in privateSubs) {
+                if (sub.cachedConfigs.isNotEmpty()) {
+                    rawUniqueLines.addAll(sub.cachedConfigs)
+                    recordSourceLines(sub.id, sub.cachedConfigs)
+                }
+            }
+            appendLog(
+                "Scanning ${privateSubs.sumOf { it.cachedConfigs.size }} cached subscription configs without updating subscriptions.",
+                LogLevel.INFO,
+            )
         }
         if (!isScanActive(gen)) return
 
@@ -2070,7 +2141,7 @@ object ScanManager {
                 stage = ScanStage.TCP,
             )
         }
-        appendLog("Parsed ${uniqueTargets.size} unique configs · Stage 1: TCP pre-check", LogLevel.OK)
+        appendLog("Parsed ${uniqueTargets.size} unique configs · Stage 1: TCP ordering hint (no filtering)", LogLevel.OK)
 
         if (uniqueTargets.isEmpty()) {
             if (preserveExistingResults) appendLog("No new configs parsed · previous results kept.", LogLevel.WARN)
@@ -2115,20 +2186,20 @@ object ScanManager {
             uniqueTargets.map { node ->
                 async(Dispatchers.IO) {
                     sem.withPermit {
-                        if (!isScanActive(gen)) return@withPermit null
+                        if (!isScanActive(gen)) return@withPermit node.copy(tcpPingMs = Int.MAX_VALUE)
                         val hostKey = node.details.host.trim().trim('[', ']')
                         val ip = dnsCache[hostKey] ?: resolveHostIpv4(hostKey, dnsCache)
-                        val result = if (ip.isNotEmpty()) {
-                            val ping = if (EngineSupport.isUdpNative(node.details)) {
-                                Int.MAX_VALUE
-                            } else {
-                                tcpConnectPingMs(ip, node.details.port, timeoutMs = TCP_TIMEOUT_MS)
-                            }
-                            if (ping != null) {
-                                reachableCount.incrementAndGet()
-                                node.copy(ip = ip, tcpPingMs = ping)
-                            } else null
-                        } else null
+                        // TCP/DNS is an ordering hint only. DNS failure,
+                        // TCP timeout/refusal and UDP-native nodes all
+                        // continue to the same real engine probe manual
+                        // per-sub ping uses; nothing is dropped here.
+                        val ping = when {
+                            ip.isEmpty() -> null
+                            EngineSupport.isUdpNative(node.details) -> Int.MAX_VALUE
+                            else -> tcpConnectPingMs(ip, node.details.port, timeoutMs = TCP_TIMEOUT_MS)
+                        }
+                        if (ping != null) reachableCount.incrementAndGet()
+                        val result = node.copy(ip = ip, tcpPingMs = ping ?: Int.MAX_VALUE)
 
                         val c = checkedCount.incrementAndGet()
                         if (c % 25 == 0 || c == total) {
@@ -2151,41 +2222,21 @@ object ScanManager {
                         result
                     }
                 }
-            }.awaitAll().filterNotNull().let { reachable ->
-                val known = reachable.filter { it.tcpPingMs != Int.MAX_VALUE }
-                    .sortedBy { it.tcpPingMs }
-                val unknown = reachable.filter { it.tcpPingMs == Int.MAX_VALUE }
-                if (unknown.isEmpty() || known.isEmpty()) {
-                    known + unknown
-                } else {
-                    val merged = ArrayList<ParsedNode>(reachable.size)
-                    val step = (known.size.toFloat() / unknown.size).coerceAtLeast(1f)
-                    var nextUnknownAt = step
-                    var ui = 0
-                    known.forEachIndexed { idx, node ->
-                        merged.add(node)
-                        while (ui < unknown.size && idx + 1 >= nextUnknownAt) {
-                            merged.add(unknown[ui++])
-                            nextUnknownAt += step
-                        }
-                    }
-                    while (ui < unknown.size) merged.add(unknown[ui++])
-                    merged
-                }
-            }
+            }.awaitAll().let { all -> ScanCandidateOrdering.orderByTcpHint(all) }
         }
 
         val tcpSec = (System.currentTimeMillis() - scanStartMs) / 1000L
-        appendLog("TCP done in ${tcpSec}s: ${candidates.size}/$total reachable · Stage 2: Xray verify", LogLevel.OK)
+        appendLog(
+            "TCP ordering hint done in ${tcpSec}s: ${reachableCount.get()}/$total responded; " +
+                "all ${candidates.size} candidates continue to engine verify · Stage 2: Xray verify",
+            LogLevel.OK,
+        )
         if (candidates.isEmpty() || !isScanActive(gen)) {
-            if (isScanActive(gen) && preserveExistingResults) {
-                appendLog("No reachable TCP hosts · previous results kept.", LogLevel.WARN)
-            }
             _state.update { it.copy(stage = if (!isScanActive(gen)) ScanStage.STOPPED else ScanStage.DONE, progress = 1f) }
             return
         }
 
-        _state.update { it.copy(stage = ScanStage.XRAY, progress = 0.50f, tcpReachable = candidates.size) }
+        _state.update { it.copy(stage = ScanStage.XRAY, progress = 0.50f, tcpReachable = reachableCount.get()) }
         val verifiedAll = ArrayList<VerifiedNode>()
         val verifiedLock = Any()
         val lastUiPushMs = java.util.concurrent.atomic.AtomicLong(0L)
@@ -2418,30 +2469,61 @@ object ScanManager {
     }
 }
 
-/** Pure sub auto-update policy (unit-tested). */
+/** Pure Scan All candidate ordering: TCP hint sorts, never filters. */
+object ScanCandidateOrdering {
+    fun orderByTcpHint(candidates: List<ParsedNode>): List<ParsedNode> {
+        val known = candidates.filter { it.tcpPingMs != Int.MAX_VALUE }
+            .sortedBy { it.tcpPingMs }
+        val unknown = candidates.filter { it.tcpPingMs == Int.MAX_VALUE }
+        if (unknown.isEmpty() || known.isEmpty()) return known + unknown
+        val merged = ArrayList<ParsedNode>(candidates.size)
+        val step = (known.size.toFloat() / unknown.size).coerceAtLeast(1f)
+        var nextUnknownAt = step
+        var ui = 0
+        known.forEachIndexed { idx, node ->
+            merged.add(node)
+            while (ui < unknown.size && idx + 1 >= nextUnknownAt) {
+                merged.add(unknown[ui++])
+                nextUnknownAt += step
+            }
+        }
+        while (ui < unknown.size) merged.add(unknown[ui++])
+        return merged
+    }
+}
+
+/** Pure entry scan / subscription-update policy (unit-tested). */
 object AutoScanPolicy {
     /** Absorbs duplicate entry callbacks and trivial rapid re-entries. */
     const val ENTRY_DEBOUNCE_MS: Long = 60L * 1000L
 
     /**
-     * Update+scan on app entry when the configured [interval] has
-     * elapsed since the last update ([lastAutoUpdateAtMs], persisted;
-     * 0 = never). EVERY_ENTRY keeps the 1.4.8 behavior: every entry
-     * scans unless one is running or an entry-triggered scan started
-     * less than [ENTRY_DEBOUNCE_MS] ago in this process.
+     * Scanning is unconditional on app entry: every genuine entry scans
+     * existing configs unless a scan is already running or an
+     * entry-triggered scan started less than [ENTRY_DEBOUNCE_MS] ago
+     * in this process (rotation / duplicate callbacks).
      */
-    fun shouldAutoScan(
+    fun shouldScanOnEntry(
         nowMs: Long,
-        interval: app.subscanner.android.core.SubAutoUpdateInterval,
-        lastAutoUpdateAtMs: Long,
         lastEntryScanStartedAtMs: Long,
         isRunning: Boolean,
     ): Boolean {
         if (isRunning) return false
-        if (interval == app.subscanner.android.core.SubAutoUpdateInterval.EVERY_ENTRY) {
-            if (lastEntryScanStartedAtMs <= 0L) return true
-            return nowMs - lastEntryScanStartedAtMs >= ENTRY_DEBOUNCE_MS
-        }
+        if (lastEntryScanStartedAtMs <= 0L) return true
+        return nowMs - lastEntryScanStartedAtMs >= ENTRY_DEBOUNCE_MS
+    }
+
+    /**
+     * Only subscription refresh is interval-gated. [lastAutoUpdateAtMs]
+     * is persisted (0 = never updated); EVERY_ENTRY refreshes on each
+     * entry scan. A due update is always followed by that entry scan.
+     */
+    fun shouldUpdateSubscriptions(
+        nowMs: Long,
+        interval: app.subscanner.android.core.SubAutoUpdateInterval,
+        lastAutoUpdateAtMs: Long,
+    ): Boolean {
+        if (interval == app.subscanner.android.core.SubAutoUpdateInterval.EVERY_ENTRY) return true
         if (lastAutoUpdateAtMs <= 0L) return true
         return nowMs - lastAutoUpdateAtMs >= interval.intervalMs
     }

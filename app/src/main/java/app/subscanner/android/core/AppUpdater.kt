@@ -118,6 +118,15 @@ sealed class UpdateUiState {
         val needsUnknownSources: Boolean = false,
         val source: UpdateSource = UpdateSource.GITHUB,
     ) : UpdateUiState()
+    /** Delta failed; full APK must never start without explicit user confirmation. */
+    data class DeltaFailed(
+        val reason: String,
+        val manifest: UpdateManifest,
+        val abi: String,
+        val artifact: ApkArtifact,
+        val delta: DeltaArtifact,
+        val source: UpdateSource = UpdateSource.GITHUB,
+    ) : UpdateUiState()
     data class Failed(
         val message: String,
         val manifest: UpdateManifest? = null,
@@ -837,7 +846,7 @@ object AppUpdater {
         }
     }
 
-    fun downloadAndInstall(context: Context) {
+    fun downloadAndInstall(context: Context, allowFullFallback: Boolean = false) {
         val current = _state.value
         val appCtx = context.applicationContext
 
@@ -877,6 +886,15 @@ object AppUpdater {
                 delta = current.delta
                 preferredSource = current.source
             }
+            is UpdateUiState.DeltaFailed -> {
+                manifest = current.manifest
+                abi = current.abi
+                artifact = current.artifact
+                // Explicit full-download confirmation bypasses delta;
+                // a plain retry keeps the delta and tries it again.
+                delta = if (allowFullFallback) null else current.delta
+                preferredSource = current.source
+            }
             else -> return
         }
 
@@ -898,8 +916,9 @@ object AppUpdater {
             try {
                 var builtFromDelta = false
                 var deliveredSource = preferredSource
+                var deltaFailureReason: String? = null
                 if (delta != null) {
-                    val patchSource = downloadFileWithProgress(
+                    val patchResult = downloadFileWithProgress(
                         githubUrl = delta.url,
                         driveUrl = driveFallbackUrlForDelta(abi, delta),
                         preferredSource = preferredSource,
@@ -912,12 +931,13 @@ object AppUpdater {
                         delta = delta,
                         isDelta = true,
                     )
+                    val patchSource = patchResult.source
                     if (patchSource != null) {
                         deliveredSource = patchSource
                         _state.value = UpdateUiState.Verifying(
                             manifest, abi, artifact, isDelta = true, source = patchSource,
                         )
-                        val patched = runCatching {
+                        val patchOutcome = runCatching {
                             DeltaPatcher.applyPatch(
                                 baseFile = File(appCtx.applicationInfo.sourceDir),
                                 patchFile = partFile,
@@ -925,20 +945,46 @@ object AppUpdater {
                                 expectedBaseSha256 = delta.baseSha256,
                                 expectedTargetSha256 = artifact.sha256,
                             )
-                        }.isSuccess
+                        }
                         partFile.delete()
-                        if (patched && verifyApkArchive(appCtx, finalFile, manifest.versionCode, installedCode) == null) {
+                        val verifyErr = if (patchOutcome.isSuccess) {
+                            verifyApkArchive(appCtx, finalFile, manifest.versionCode, installedCode)
+                        } else {
+                            null
+                        }
+                        if (patchOutcome.isSuccess && verifyErr == null) {
                             builtFromDelta = true
                         } else {
+                            deltaFailureReason = verifyErr
+                                ?: patchOutcome.exceptionOrNull()?.message
+                                ?: patchOutcome.exceptionOrNull()?.javaClass?.simpleName
+                                ?: "Delta patch verification failed"
                             finalFile.delete()
                         }
                     } else {
+                        deltaFailureReason = patchResult.failureMessage
+                            ?: "Delta download failed"
                         partFile.delete()
                     }
                 }
 
+                if (delta != null && !builtFromDelta) {
+                    // Never silently fall back to a ~51 MB full download.
+                    // Surface the exact delta failure and wait for the
+                    // user to retry delta or explicitly confirm full.
+                    _state.value = UpdateUiState.DeltaFailed(
+                        reason = deltaFailureReason ?: "Delta update failed",
+                        manifest = manifest,
+                        abi = abi,
+                        artifact = artifact,
+                        delta = delta,
+                        source = deliveredSource,
+                    )
+                    return@launch
+                }
+
                 if (!builtFromDelta) {
-                    val fullSource = downloadFileWithProgress(
+                    val fullResult = downloadFileWithProgress(
                         githubUrl = artifact.url,
                         driveUrl = driveFallbackUrlForApk(abi, artifact),
                         preferredSource = preferredSource,
@@ -951,6 +997,7 @@ object AppUpdater {
                         delta = delta,
                         isDelta = false,
                     )
+                    val fullSource = fullResult.source
                     if (fullSource == null) {
                         partFile.delete()
                         return@launch
@@ -1015,6 +1062,11 @@ object AppUpdater {
         }
     }
 
+    private data class DownloadFileResult(
+        val source: UpdateSource? = null,
+        val failureMessage: String? = null,
+    )
+
     private sealed class DownloadAttemptOutcome {
         data object Success : DownloadAttemptOutcome()
         data class Failed(
@@ -1036,7 +1088,7 @@ object AppUpdater {
         artifact: ApkArtifact,
         delta: DeltaArtifact?,
         isDelta: Boolean,
-    ): UpdateSource? {
+    ): DownloadFileResult {
         val attempts = orderedDownloadUrls(githubUrl, driveUrl, preferredSource)
         if (attempts.isEmpty()) {
             if (!isDelta) {
@@ -1044,7 +1096,7 @@ object AppUpdater {
                     "Invalid download URL", manifest, abi, artifact, delta, preferredSource,
                 )
             }
-            return null
+            return DownloadFileResult(failureMessage = "Invalid download URL")
         }
         var lastFailure: DownloadAttemptOutcome.Failed? = null
         var firstAbortedForSlowness = false
@@ -1063,7 +1115,7 @@ object AppUpdater {
                 artifact = artifact,
                 isDelta = isDelta,
             )) {
-                DownloadAttemptOutcome.Success -> return source
+                DownloadAttemptOutcome.Success -> return DownloadFileResult(source = source)
                 is DownloadAttemptOutcome.Failed -> {
                     if (index == 0) firstAbortedForSlowness = outcome.abortedForSlowness
                     lastFailure = outcome
@@ -1093,7 +1145,7 @@ object AppUpdater {
                 artifact = artifact,
                 isDelta = isDelta,
             )) {
-                DownloadAttemptOutcome.Success -> return source
+                DownloadAttemptOutcome.Success -> return DownloadFileResult(source = source)
                 is DownloadAttemptOutcome.Failed -> {
                     lastFailure = outcome
                     dest.delete()
@@ -1106,7 +1158,9 @@ object AppUpdater {
                 manifest, abi, artifact, delta, attempts.last().first,
             )
         }
-        return null
+        return DownloadFileResult(
+            failureMessage = lastFailure?.message ?: "Download failed",
+        )
     }
 
     private suspend fun downloadAttempt(

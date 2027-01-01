@@ -197,6 +197,14 @@ data class ConfigStrings(
 /** Sub auto-update interval strings (1.5.0), nested for the same
  * constructor-register-limit reason as [TelegramStrings]. */
 @Immutable
+data class DeltaUpdateStrings(
+    val failedTitle: String,
+    val failedReason: (String) -> String,
+    val retryDelta: String,
+    val downloadFull: (String) -> String,
+    val fullNotStarted: String,
+)
+
 data class SubUpdateStrings(
     val label: String,
     val desc: String,
@@ -469,6 +477,7 @@ data class Strings(
     val telegram: TelegramStrings,
     val configs: ConfigStrings,
     val subUpdate: SubUpdateStrings,
+    val deltaUpdate: DeltaUpdateStrings,
 ) {
     companion object {
         val En = Strings(
@@ -916,14 +925,21 @@ data class Strings(
                 configDeleted = "Config deleted",
             ),
             subUpdate = SubUpdateStrings(
-                label = "Subscription auto-update",
-                desc = "On app entry, subscriptions update and scan only after this interval. Manual Scan All always works.",
+                label = "Subscription update interval",
+                desc = "Scanning runs automatically on every app entry. This interval only controls how often subscription contents are refreshed; a due refresh is followed by a scan. Manual Scan All always refreshes and scans.",
                 everyEntry = "Every entry",
                 hourly = "1h",
                 every3h = "3h",
                 every6h = "6h",
                 every12h = "12h",
                 daily = "Daily",
+            ),
+            deltaUpdate = DeltaUpdateStrings(
+                failedTitle = "Delta update failed — full download was not started",
+                failedReason = { reason -> "Reason: $reason" },
+                retryDelta = "Retry delta",
+                downloadFull = { size -> "Download full APK ($size)" },
+                fullNotStarted = "Choose retry, or explicitly confirm the full download.",
             ),
         )
 
@@ -1372,14 +1388,21 @@ data class Strings(
                 configDeleted = "کانفیگ حذف شد",
             ),
             subUpdate = SubUpdateStrings(
-                label = "آپدیت خودکار ساب‌ها",
-                desc = "با ورود به اپ، ساب‌ها فقط بعد از گذشتن این بازه آپدیت و اسکن می‌شن. اسکن دستی همیشه کار می‌کنه.",
+                label = "بازهٔ آپدیت ساب",
+                desc = "اسکن با هر ورود خودکار انجام می‌شود. این بازه فقط زمان آپدیت محتوای ساب‌ها را مشخص می‌کند؛ وقتی آپدیت انجام شود، بعدش اسکن هم انجام می‌شود. اسکن دستی همیشه آپدیت و اسکن می‌کند.",
                 everyEntry = "هر ورود",
                 hourly = "۱ ساعت",
                 every3h = "۳ ساعت",
                 every6h = "۶ ساعت",
                 every12h = "۱۲ ساعت",
                 daily = "روزانه",
+            ),
+            deltaUpdate = DeltaUpdateStrings(
+                failedTitle = "آپدیت دلتا ناموفق بود — دانلود کامل شروع نشد",
+                failedReason = { reason -> "علت: $reason" },
+                retryDelta = "تلاش دوبارهٔ دلتا",
+                downloadFull = { size -> "دانلود فایل کامل ($size)" },
+                fullNotStarted = "دوباره دلتا را امتحان کن یا دانلود کامل را خودت تأیید کن.",
             ),
         )
 

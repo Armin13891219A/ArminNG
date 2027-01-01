@@ -793,6 +793,9 @@ private fun SubScannerRoot(
                     onInstallUpdate = {
                         AppUpdater.downloadAndInstall(context)
                     },
+                    onDownloadFullUpdate = {
+                        AppUpdater.downloadAndInstall(context, allowFullFallback = true)
+                    },
                     onOpenReleasesPage = {
                         runCatching {
                             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(AppUpdater.RELEASES_URL))

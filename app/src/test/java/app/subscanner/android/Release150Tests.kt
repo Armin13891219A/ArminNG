@@ -188,7 +188,7 @@ class Release150Tests {
     }
 
     @Test
-    fun `interval not elapsed skips, elapsed scans`() {
+    fun `update interval gates refresh only, entry scan still runs`() {
         val last = 10_000_000_000L
         for (interval in listOf(
             SubAutoUpdateInterval.HOURLY, SubAutoUpdateInterval.EVERY_3H,
@@ -196,36 +196,39 @@ class Release150Tests {
             SubAutoUpdateInterval.DAILY,
         )) {
             assertFalse(
-                AutoScanPolicy.shouldAutoScan(
+                AutoScanPolicy.shouldUpdateSubscriptions(
                     nowMs = last + interval.intervalMs - 1L, interval = interval,
-                    lastAutoUpdateAtMs = last, lastEntryScanStartedAtMs = 0L,
-                    isRunning = false,
+                    lastAutoUpdateAtMs = last,
+                ),
+            )
+            // Even before the update interval elapses, entry scans existing configs.
+            assertTrue(
+                AutoScanPolicy.shouldScanOnEntry(
+                    nowMs = last + interval.intervalMs - 1L,
+                    lastEntryScanStartedAtMs = 0L, isRunning = false,
                 ),
             )
             assertTrue(
-                AutoScanPolicy.shouldAutoScan(
+                AutoScanPolicy.shouldUpdateSubscriptions(
                     nowMs = last + interval.intervalMs, interval = interval,
-                    lastAutoUpdateAtMs = last, lastEntryScanStartedAtMs = 0L,
-                    isRunning = false,
+                    lastAutoUpdateAtMs = last,
                 ),
             )
         }
     }
 
     @Test
-    fun `never updated scans, running never scans`() {
+    fun `never updated refreshes and every-entry always refreshes`() {
         assertTrue(
-            AutoScanPolicy.shouldAutoScan(
+            AutoScanPolicy.shouldUpdateSubscriptions(
                 nowMs = 1_000L, interval = SubAutoUpdateInterval.DAILY,
-                lastAutoUpdateAtMs = 0L, lastEntryScanStartedAtMs = 0L,
-                isRunning = false,
+                lastAutoUpdateAtMs = 0L,
             ),
         )
-        assertFalse(
-            AutoScanPolicy.shouldAutoScan(
-                nowMs = Long.MAX_VALUE / 2, interval = SubAutoUpdateInterval.HOURLY,
-                lastAutoUpdateAtMs = 1L, lastEntryScanStartedAtMs = 0L,
-                isRunning = true,
+        assertTrue(
+            AutoScanPolicy.shouldUpdateSubscriptions(
+                nowMs = 1_000L, interval = SubAutoUpdateInterval.EVERY_ENTRY,
+                lastAutoUpdateAtMs = 999L,
             ),
         )
     }

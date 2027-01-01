@@ -1,3 +1,21 @@
+# ArminNg v1.5.6 (versionCode 70)
+
+Automatic entry scan, interval-gated subscription update:
+
+- **Scan always runs on app entry:** entering ArminNg now scans the
+  configs already stored on the device every time (with only the
+  existing 60-second rapid-re-entry/rotation debounce and no second
+  concurrent scan). The subscription update interval no longer
+  suppresses scanning.
+- **Only subscription refresh is interval-gated:** «بازهٔ آپدیت ساب»
+  in VPN settings controls how often subscription contents are
+  fetched again (every entry, 1/3/6/12 hours, or daily; daily is
+  still the default). Between refreshes, entry scans use each
+  subscription's cached configs plus local/pasted sources and do not
+  fetch subscription URLs or postpone the next refresh. When a
+  refresh is due, subscriptions update first and the refreshed
+  configs are scanned. Manual Scan All always refreshes and scans.
+
 # ArminNg v1.5.5 (versionCode 69)
 
 Multi-version delta updates + inline media player:

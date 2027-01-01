@@ -185,9 +185,10 @@ enum class VpnEngine {
  * the honest typical delay); [COLD] = the very first request's TTFB, which
  * includes GeoIP lookup time and reads higher but matches a cold page load.
  */
-/** How often entering the app auto-updates subscriptions + scans.
- *  1.5.0: default is DAILY (was every entry in 1.4.8); configurable
- *  in VPN settings. EVERY_ENTRY keeps the 1.4.8 behavior. */
+/** How often entering the app refreshes subscription contents.
+ *  Scanning existing configs is always automatic on entry and is not
+ *  controlled by this interval. Default DAILY; configurable in VPN
+ *  settings. */
 enum class SubAutoUpdateInterval(val intervalMs: Long) {
     EVERY_ENTRY(0L),
     HOURLY(1L * 60L * 60L * 1000L),
