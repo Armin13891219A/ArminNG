@@ -211,6 +211,14 @@ data class TelegramFeedState(
     val stats: FeedStats? = null,
     val daemonVersion: String = "",
     val lastRefreshAtMs: Long = 0L,
+    /** Transport carrying the feed: "direct" | "system" | "doh" | "". */
+    val transport: String = "",
+    /** FeedAvatarKey -> cached avatar file path. */
+    val avatars: Map<String, String> = emptyMap(),
+    /** Post text size in sp (display setting). */
+    val postFontSizeSp: Float = 13.5f,
+    /** Post bubble style: "card" | "flat" | "accent". */
+    val bubbleStyle: String = "card",
 ) {
     val selectedProfile: FeedProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -556,6 +564,240 @@ object FeedTextParser {
     }
 }
 
+/** One styled run of post text. [link] is the tap target when set. */
+data class RichSegment(
+    val text: String,
+    val bold: Boolean = false,
+    val italic: Boolean = false,
+    val code: Boolean = false,
+    val codeBlock: Boolean = false,
+    val strike: Boolean = false,
+    val link: String? = null,
+    val mention: Boolean = false,
+    val hashtag: Boolean = false,
+)
+
+/**
+ * Pure rich-text parser for post bodies, unit-tested.
+ *
+ * What the feed server actually emits (census over 209 real posts,
+ * 2027-01-01): markdown links `[text](url)` for Telegram text-link
+ * entities (123), bare URLs (184), @mentions (112), #hashtags (60,
+ * incl. Persian), www. links (8); no bold/italic/code markers in the
+ * sample. Those are still parsed (**bold**, __italic__, ~~strike~~,
+ * `code`, ```blocks```) so imported profiles / future server versions
+ * render correctly. Media/reply markers are stripped earlier by
+ * [FeedTextParser]; this parser only sees the clean body.
+ */
+object FeedRichText {
+    private val urlRegex = Regex("""https?://[^\s<>\[\](){}"']+""")
+    private val wwwRegex = Regex("""www\.[^\s<>\[\](){}"']+""")
+    private val mentionRegex = Regex("""@[A-Za-z][A-Za-z0-9_]{2,}""")
+    private val hashtagRegex = Regex("""#[\p{L}\p{N}_]+""")
+
+    fun parse(body: String): List<RichSegment> {
+        val out = ArrayList<RichSegment>()
+        parseInto(body, RichSegment(""), out)
+        return out.filter { it.text.isNotEmpty() }
+    }
+
+    /** Plain rendered text (markers removed) — search highlight base. */
+    fun plainText(body: String): String =
+        parse(body).joinToString("") { it.text }
+
+    private fun parseInto(
+        text: String,
+        base: RichSegment,
+        out: MutableList<RichSegment>,
+    ) {
+        var i = 0
+        val plain = StringBuilder()
+        fun flush() {
+            if (plain.isNotEmpty()) {
+                out += base.copy(text = plain.toString())
+                plain.clear()
+            }
+        }
+        while (i < text.length) {
+            val rest = text.substring(i)
+            when {
+                // Code block ```...``` (content verbatim, no nesting).
+                rest.startsWith("```") -> {
+                    val end = rest.indexOf("```", 3)
+                    if (end > 3) {
+                        flush()
+                        out += base.copy(
+                            text = rest.substring(3, end).trim('\n'),
+                            code = true,
+                            codeBlock = true,
+                        )
+                        i += end + 3
+                        continue
+                    }
+                }
+                // Inline code `...`
+                rest.startsWith("`") -> {
+                    val end = rest.indexOf('`', 1)
+                    if (end > 1 && !rest.substring(1, end).contains('\n')) {
+                        flush()
+                        out += base.copy(text = rest.substring(1, end), code = true)
+                        i += end + 1
+                        continue
+                    }
+                }
+                // Markdown link [text](url)
+                rest.startsWith("[") -> {
+                    val close = rest.indexOf("](")
+                    if (close > 1) {
+                        val urlEnd = rest.indexOf(')', close + 2)
+                        if (urlEnd > close + 2) {
+                            val url = rest.substring(close + 2, urlEnd).trim()
+                            if (url.startsWith("http://") || url.startsWith("https://")) {
+                                flush()
+                                parseInto(
+                                    rest.substring(1, close),
+                                    base.copy(link = url),
+                                    out,
+                                )
+                                i += urlEnd + 1
+                                continue
+                            }
+                        }
+                    }
+                }
+                // Bold **...**
+                rest.startsWith("**") -> {
+                    val end = rest.indexOf("**", 2)
+                    if (end > 2) {
+                        flush()
+                        parseInto(rest.substring(2, end), base.copy(bold = true), out)
+                        i += end + 2
+                        continue
+                    }
+                }
+                // Italic __...__
+                rest.startsWith("__") -> {
+                    val end = rest.indexOf("__", 2)
+                    if (end > 2) {
+                        flush()
+                        parseInto(rest.substring(2, end), base.copy(italic = true), out)
+                        i += end + 2
+                        continue
+                    }
+                }
+                // Strike ~~...~~
+                rest.startsWith("~~") -> {
+                    val end = rest.indexOf("~~", 2)
+                    if (end > 2) {
+                        flush()
+                        parseInto(rest.substring(2, end), base.copy(strike = true), out)
+                        i += end + 2
+                        continue
+                    }
+                }
+                else -> {
+                    val url = urlRegex.matchAt(rest, 0)
+                        ?: wwwRegex.matchAt(rest, 0)
+                    if (url != null && base.link == null) {
+                        val trimmed = trimUrlTail(url.value)
+                        if (trimmed.length >= 8) {
+                            flush()
+                            val href = if (trimmed.startsWith("www.")) {
+                                "https://$trimmed"
+                            } else {
+                                trimmed
+                            }
+                            out += base.copy(text = trimmed, link = href)
+                            i += trimmed.length
+                            continue
+                        }
+                    }
+                    // Mention/hashtag only at a word boundary so
+                    // emails and mid-word # stay plain.
+                    val boundary = i == 0 ||
+                        text[i - 1].isWhitespace() || text[i - 1] in "([«\"'"
+                    if (boundary && base.link == null) {
+                        val mention = mentionRegex.matchAt(rest, 0)
+                        if (mention != null) {
+                            flush()
+                            val name = mention.value.removePrefix("@")
+                            out += base.copy(
+                                text = mention.value,
+                                link = "https://t.me/$name",
+                                mention = true,
+                            )
+                            i += mention.value.length
+                            continue
+                        }
+                        val tag = hashtagRegex.matchAt(rest, 0)
+                        if (tag != null && tag.value.any { it.isLetter() }) {
+                            flush()
+                            out += base.copy(text = tag.value, hashtag = true)
+                            i += tag.value.length
+                            continue
+                        }
+                    }
+                }
+            }
+            plain.append(text[i])
+            i++
+        }
+        flush()
+    }
+
+    /** Drops sentence punctuation glued to a bare URL's tail. */
+    private fun trimUrlTail(url: String): String {
+        var end = url.length
+        while (end > 0 && url[end - 1] in ".,;:!?،؛؟…»\"'") end--
+        // Unbalanced closing paren belongs to the sentence, not URL.
+        while (end > 0 && url[end - 1] == ')' &&
+            url.substring(0, end).count { it == '(' } <
+            url.substring(0, end).count { it == ')' }
+        ) {
+            end--
+        }
+        return url.substring(0, end)
+    }
+}
+
+/** Normalized avatar lookup key for a channel/entry username. */
+object FeedAvatarKey {
+    fun of(name: String): String =
+        name.trim().removePrefix("@").substringAfterLast(':')
+            .lowercase().filter { it.isLetterOrDigit() || it == '_' }
+}
+
+/** Pure downloaded-media matching for the channel gallery. */
+object FeedGallery {
+    /**
+     * File names (in telegram_media, "<crcHex>_<name>") that belong to
+     * image-like posts of [messages], newest post first, deduped.
+     */
+    fun downloadedImages(
+        messages: List<FeedMessage>,
+        fileNames: List<String>,
+    ): List<String> {
+        val byPrefix = fileNames.groupBy { it.substringBefore('_') }
+        val seen = HashSet<String>()
+        val out = ArrayList<String>()
+        for (msg in messages.sortedByDescending { it.id }) {
+            val parsed = FeedTextParser.parse(msg.text)
+            val kind = parsed.media ?: continue
+            if (kind != FeedMediaKind.IMAGE && kind != FeedMediaKind.STICKER &&
+                kind != FeedMediaKind.GIF
+            ) {
+                continue
+            }
+            if (parsed.mediaCrc32 == 0L) continue
+            val prefix = parsed.mediaCrc32.toString(16)
+            for (name in byPrefix[prefix].orEmpty()) {
+                if (seen.add(name)) out += name
+            }
+        }
+        return out
+    }
+}
+
 /** Relative-time buckets; the UI localizes them (FA/EN). */
 sealed class RelativeTime {
     data object Now : RelativeTime()
@@ -836,6 +1078,8 @@ object TelegramFeedRepository {
     private const val KEY_PINNED = "feed_pinned_channels"
     private const val KEY_BOOKMARKS = "feed_bookmarks"
     private const val KEY_NOTIFIED = "feed_notified_last_msg"
+    private const val KEY_FONT_SIZE = "feed_post_font_size"
+    private const val KEY_BUBBLE_STYLE = "feed_bubble_style"
     private const val NOTIFICATION_CHANNEL_ID = "telegram_feed_new_posts"
     private const val NOTIFICATION_ID = 4107
 
@@ -881,6 +1125,53 @@ object TelegramFeedRepository {
     /** TelegramScreen visibility hook for notification suppression. */
     fun setTelegramTabOpen(open: Boolean) {
         telegramTabOpen = open
+    }
+
+    /** Post display settings (persisted). */
+    fun setPostFontSize(sp: Float) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putFloat(KEY_FONT_SIZE, sp).apply()
+        _state.update { it.copy(postFontSizeSp = sp) }
+    }
+
+    fun setBubbleStyle(style: String) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_BUBBLE_STYLE, style).apply()
+        _state.update { it.copy(bubbleStyle = style) }
+    }
+
+    /**
+     * The network's recursive DNS servers, for the daemon's system
+     * transport. Collected from non-VPN networks (our own TUN would
+     * report tunnel DNS, which the excluded app process cannot use);
+     * falls back to the active network. Empty when unknown.
+     */
+    private fun systemDnsServers(): List<String> {
+        val ctx = appContext ?: return emptyList()
+        return runCatching {
+            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE)
+                as android.net.ConnectivityManager
+            val servers = LinkedHashSet<String>()
+            for (network in cm.allNetworks) {
+                val caps = cm.getNetworkCapabilities(network) ?: continue
+                if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_VPN)) {
+                    continue
+                }
+                cm.getLinkProperties(network)?.dnsServers?.forEach { addr ->
+                    addr.hostAddress?.let { servers += it }
+                }
+            }
+            if (servers.isEmpty()) {
+                cm.activeNetwork?.let { network ->
+                    cm.getLinkProperties(network)?.dnsServers?.forEach { addr ->
+                        addr.hostAddress?.let { servers += it }
+                    }
+                }
+            }
+            servers.toList()
+        }.getOrDefault(emptyList())
     }
 
     /**
@@ -1383,14 +1674,20 @@ object TelegramFeedRepository {
                         error = null,
                         channels = channels,
                         lastRefreshAtMs = System.currentTimeMillis(),
+                        transport = meta.optString("transport")
+                            .ifBlank { it.transport },
                     )
                 }
                 saveCache(profile)
                 maybeNotifyNewPosts(previousChannels, channels)
                 refreshStats()
                 prefetchTopChannels(profile)
+                fetchAvatars(profile)
             } catch (e: FeedDaemonException) {
-                if (e.error is FeedError.DaemonDied) initializedProfileId = null
+                // Force re-init on the next refresh: the network may
+                // have changed under us (VPN toggled), and init is
+                // where fresh system-DNS servers are handed over.
+                initializedProfileId = null
                 _state.update {
                     it.copy(loading = false, refreshing = false, error = e.error)
                 }
@@ -1492,6 +1789,115 @@ object TelegramFeedRepository {
         }
     }
 
+    private var avatarJob: kotlinx.coroutines.Job? = null
+
+    private fun avatarDir(ctx: Context): File =
+        File(ctx.filesDir, "telegram_avatars").apply { mkdirs() }
+
+    /** Rebuilds the avatar map from cached files on disk. */
+    private fun scanAvatars() {
+        val ctx = appContext ?: return
+        scope.launch {
+            val found = withContext(Dispatchers.IO) {
+                runCatching {
+                    avatarDir(ctx).listFiles()
+                        .orEmpty()
+                        .filter { it.isFile && it.length() > 0L }
+                        .associate {
+                            it.name.substringBeforeLast('_') to it.absolutePath
+                        }
+                }.getOrDefault(emptyMap())
+            }
+            if (found.isNotEmpty()) {
+                _state.update { it.copy(avatars = found + it.avatars) }
+            }
+        }
+    }
+
+    /**
+     * Downloads channel profile pictures in the background: directory
+     * from the daemon (ProfilePicsChannel), avatar bytes via the same
+     * media path as post media, cached on disk by username+crc so a
+     * changed avatar re-downloads and an unchanged one never does.
+     * Sequential and capped — avatars must never starve post fetches.
+     */
+    private fun fetchAvatars(profile: FeedProfile) {
+        if (avatarJob?.isActive == true) return
+        val ctx = appContext ?: return
+        avatarJob = scope.launch {
+            runCatching {
+                ensureInitialized(profile)
+                val result = daemon().request(
+                    "profilePics",
+                    timeoutMs = 90_000L,
+                )
+                val arr = result.optJSONArray("entries") ?: JSONArray()
+                val byKey = HashMap<String, JSONObject>()
+                for (i in 0 until arr.length()) {
+                    val e = arr.optJSONObject(i) ?: continue
+                    byKey[FeedAvatarKey.of(e.optString("username"))] = e
+                }
+                if (byKey.isEmpty()) return@launch
+                val dir = avatarDir(ctx)
+                var downloaded = 0
+                for (channel in _state.value.visibleChannels.take(40)) {
+                    if (_state.value.selectedProfileId != profile.id) return@launch
+                    val key = FeedAvatarKey.of(channel.name)
+                    val entry = byKey[key] ?: continue
+                    val crc = entry.optLong("crc32", 0L)
+                    val size = entry.optLong("size", 0L)
+                    if (crc == 0L || size <= 0L || size > 2L * 1024 * 1024) continue
+                    val dest = File(dir, "${key}_${crc.toString(16)}.img")
+                    if (dest.isFile && dest.length() == size) {
+                        if (_state.value.avatars[key] != dest.absolutePath) {
+                            _state.update {
+                                it.copy(avatars = it.avatars + (key to dest.absolutePath))
+                            }
+                        }
+                        continue
+                    }
+                    if (downloaded >= 40) break
+                    val ok = runCatching {
+                        ensureInitialized(profile)
+                        val res = daemon().request(
+                            "media",
+                            JSONObject().apply {
+                                put("channel", entry.optInt("mediaChannel", 0))
+                                put("blocks", entry.optInt("blocks", 0))
+                                put("crc32", crc)
+                                put("size", size)
+                                put("path", dest.absolutePath)
+                            },
+                            timeoutMs = 180_000L,
+                        )
+                        res.optLong("bytes", 0L) == size && dest.length() == size
+                    }.getOrDefault(false)
+                    if (ok) {
+                        downloaded++
+                        _state.update {
+                            it.copy(avatars = it.avatars + (key to dest.absolutePath))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Downloaded image files for one channel's gallery, newest first. */
+    fun downloadedMediaFiles(channelName: String): List<File> {
+        val ctx = appContext ?: return emptyList()
+        val dir = File(ctx.filesDir, "telegram_media")
+        val names = runCatching {
+            dir.listFiles().orEmpty()
+                .filter { it.isFile && it.length() > 0L }
+                .map { it.name }
+        }.getOrDefault(emptyList())
+        val messages = _state.value.messages[channelName].orEmpty()
+        return FeedGallery.downloadedImages(messages, names)
+            .map { File(dir, it) }
+            .filter { it.isFile }
+    }
+
     private suspend fun ensureInitialized(profile: FeedProfile) {
         if (initializedProfileId == profile.id && daemon().isAlive) return
         val resolvers = (profile.resolvers + bankResolvers).distinct()
@@ -1505,6 +1911,11 @@ object TelegramFeedRepository {
                 put("extraDomains", JSONArray(profile.extraDomains))
                 put("resolvers", JSONArray(resolvers))
                 put("seedResolvers", JSONArray(seeds))
+                // Fallback transports: network recursive DNS first,
+                // then the daemon's default DoH endpoints. This is
+                // what keeps the feed alive with the VPN off on
+                // networks that block direct UDP/53 to the bank.
+                put("systemDns", JSONArray(systemDnsServers()))
                 put("qps", QPS)
                 put("timeoutSec", TIMEOUT_SEC)
                 put("scatter", SCATTER)
@@ -1537,6 +1948,8 @@ object TelegramFeedRepository {
                         errors = result.optLong("errors", 0L),
                         resolvers = resolvers,
                     ),
+                    transport = result.optString("transport")
+                        .ifBlank { it.transport },
                 )
             }
         }
@@ -1557,6 +1970,8 @@ object TelegramFeedRepository {
                 seen = seen,
                 profiles = imported,
                 selectedProfileId = savedSelected,
+                postFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 13.5f),
+                bubbleStyle = prefs.getString(KEY_BUBBLE_STYLE, "card") ?: "card",
                 hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
                 pinnedChannels = savedSelected?.let { id -> loadPinned(id) } ?: emptyList(),
                 bookmarks = savedSelected?.let { id ->
@@ -1568,6 +1983,7 @@ object TelegramFeedRepository {
         // we already know it; defaults arrive with hello, then the
         // refresh path re-saves — load what we can right now).
         _state.value.selectedProfile?.let { loadCacheFor(it) }
+        scanAvatars()
     }
 
     private fun loadImported(ctx: Context): List<FeedProfile> {
@@ -1665,6 +2081,10 @@ object TelegramFeedRepository {
                     tmp.writeText(root.toString(), Charsets.UTF_8)
                     tmp.renameTo(file)
                 }
+            }
+            // Home-screen headlines widget reads this cache.
+            runCatching {
+                app.subscanner.android.widget.TelegramWidget.refresh(ctx)
             }
         }
     }

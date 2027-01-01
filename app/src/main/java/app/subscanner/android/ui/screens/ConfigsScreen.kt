@@ -107,6 +107,7 @@ fun ConfigsScreen(
     onScanQr: () -> Unit,
     onRemoveImportedFile: (String) -> Unit,
     onProbeImportedFile: (String) -> Unit,
+    onDeletePastedConfig: (String) -> Unit = {},
     onScanNow: () -> Unit,
 ) {
     val c = LocalSubColors.current
@@ -356,11 +357,15 @@ fun ConfigsScreen(
                         modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AviationChip(text = if (file.origin == "paste") "SUB" else "TXT", highlighted = true)
+                        AviationChip(text = if (file.isPastedSection) "PASTE" else if (file.origin == "paste") "SUB" else "TXT", highlighted = true)
                         Spacer(Modifier.width(9.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = file.displayName,
+                                text = if (file.isPastedSection && file.customName.isBlank()) {
+                                    s.configs.pastedSection
+                                } else {
+                                    file.displayName
+                                },
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkPrimary,
                                 fontSize = 13.5.sp,
@@ -725,12 +730,20 @@ fun ConfigsScreen(
     val selectedFile = state.importedFiles.firstOrNull { it.id == selectedSubId }
     if (selectedSub != null || selectedFile != null) {
         SubDetailSheet(
-            title = selectedSub?.name?.ifBlank { selectedSub.url } ?: selectedFile!!.displayName,
+            title = selectedSub?.name?.ifBlank { selectedSub.url }
+                ?: if (selectedFile!!.isPastedSection && selectedFile.customName.isBlank()) {
+                    s.configs.pastedSection
+                } else {
+                    selectedFile.displayName
+                },
             badge = when {
                 selectedSub != null -> "VIP"
-                selectedFile!!.origin == "paste" -> "SUB"
+                selectedFile!!.isPastedSection -> "PASTE"
+                selectedFile.origin == "paste" -> "SUB"
                 else -> "TXT"
             },
+            isPastedSection = selectedFile?.isPastedSection == true,
+            onDeleteConfig = onDeletePastedConfig,
             configs = selectedSub?.cachedConfigs ?: selectedFile!!.cachedConfigs,
             results = state.privateSubNodeResults[selectedSubId].orEmpty(),
             isProbing = selectedSubId in state.probingSubIds,
@@ -1222,6 +1235,8 @@ private fun SubDetailSheet(
     onConnectNode: (VerifiedNode) -> Unit,
     onTogglePin: (VerifiedNode) -> Unit,
     onCopyRaw: (String) -> Unit,
+    isPastedSection: Boolean = false,
+    onDeleteConfig: (String) -> Unit = {},
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -1509,6 +1524,17 @@ private fun SubDetailSheet(
                                         .padding(6.dp),
                                 ) {
                                     CopyIcon(color = c.inkMuted, size = 15.dp)
+                                }
+                                if (isPastedSection) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(c.statusRed.copy(alpha = 0.10f))
+                                            .clickable { onDeleteConfig(raw) }
+                                            .padding(6.dp),
+                                    ) {
+                                        TrashIcon(color = c.statusRed, size = 15.dp)
+                                    }
                                 }
                             }
                         }

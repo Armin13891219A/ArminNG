@@ -4,6 +4,7 @@ import app.subscanner.android.core.FeedChannel
 import app.subscanner.android.core.FeedChannelFilter
 import app.subscanner.android.core.FeedMessage
 import app.subscanner.android.core.FeedPostSearch
+import app.subscanner.android.core.SubAutoUpdateInterval
 import app.subscanner.android.scan.AutoScanPolicy
 import app.subscanner.android.scan.ScanFetchFallback
 import org.junit.Assert.assertEquals
@@ -13,13 +14,14 @@ import org.junit.Test
 
 class Release147Tests {
 
-    // -- every-entry auto-scan (1.4.8 policy) -------------------------
+    // -- every-entry auto-scan (1.4.8 policy, now an option) ------------
 
     @Test
     fun autoScanOnFirstEntry() {
         assertTrue(
             AutoScanPolicy.shouldAutoScan(
-                nowMs = 1_000_000L, lastEntryScanStartedAtMs = 0L, isRunning = false,
+                nowMs = 1_000_000L, interval = SubAutoUpdateInterval.EVERY_ENTRY,
+                lastAutoUpdateAtMs = 0L, lastEntryScanStartedAtMs = 0L, isRunning = false,
             ),
         )
     }
@@ -28,12 +30,14 @@ class Release147Tests {
     fun autoScanSkippedWhileRunning() {
         assertFalse(
             AutoScanPolicy.shouldAutoScan(
-                nowMs = 1_000_000L, lastEntryScanStartedAtMs = 0L, isRunning = true,
+                nowMs = 1_000_000L, interval = SubAutoUpdateInterval.EVERY_ENTRY,
+                lastAutoUpdateAtMs = 0L, lastEntryScanStartedAtMs = 0L, isRunning = true,
             ),
         )
         assertFalse(
             AutoScanPolicy.shouldAutoScan(
-                nowMs = 10_000_000L, lastEntryScanStartedAtMs = 1L, isRunning = true,
+                nowMs = 10_000_000L, interval = SubAutoUpdateInterval.DAILY,
+                lastAutoUpdateAtMs = 1L, lastEntryScanStartedAtMs = 1L, isRunning = true,
             ),
         )
     }
@@ -44,6 +48,8 @@ class Release147Tests {
         assertFalse(
             AutoScanPolicy.shouldAutoScan(
                 nowMs = started + AutoScanPolicy.ENTRY_DEBOUNCE_MS - 1L,
+                interval = SubAutoUpdateInterval.EVERY_ENTRY,
+                lastAutoUpdateAtMs = started,
                 lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),
@@ -53,6 +59,8 @@ class Release147Tests {
         assertTrue(
             AutoScanPolicy.shouldAutoScan(
                 nowMs = started + AutoScanPolicy.ENTRY_DEBOUNCE_MS,
+                interval = SubAutoUpdateInterval.EVERY_ENTRY,
+                lastAutoUpdateAtMs = started,
                 lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),
@@ -60,6 +68,8 @@ class Release147Tests {
         assertTrue(
             AutoScanPolicy.shouldAutoScan(
                 nowMs = started + 5L * 60L * 1000L,
+                interval = SubAutoUpdateInterval.EVERY_ENTRY,
+                lastAutoUpdateAtMs = started,
                 lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),

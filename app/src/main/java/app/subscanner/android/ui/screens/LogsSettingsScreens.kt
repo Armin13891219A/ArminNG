@@ -674,6 +674,45 @@ fun SettingsScreen(
                                     onSelect = { m -> onUpdateSettings { it.copy(idleDisconnectMin = m) } },
                                 )
 
+                                Spacer(Modifier.height(14.dp))
+                                Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+                                Spacer(Modifier.height(12.dp))
+                                Text(
+                                    s.subUpdate.label,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.inkSecondary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                SegmentedPicker(
+                                    options = listOf(
+                                        app.subscanner.android.core.SubAutoUpdateInterval.EVERY_ENTRY to s.subUpdate.everyEntry,
+                                        app.subscanner.android.core.SubAutoUpdateInterval.HOURLY to s.subUpdate.hourly,
+                                        app.subscanner.android.core.SubAutoUpdateInterval.EVERY_3H to s.subUpdate.every3h,
+                                    ),
+                                    selected = cfg.subAutoUpdateInterval,
+                                    onSelect = { m -> onUpdateSettings { it.copy(subAutoUpdateInterval = m) } },
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                SegmentedPicker(
+                                    options = listOf(
+                                        app.subscanner.android.core.SubAutoUpdateInterval.EVERY_6H to s.subUpdate.every6h,
+                                        app.subscanner.android.core.SubAutoUpdateInterval.EVERY_12H to s.subUpdate.every12h,
+                                        app.subscanner.android.core.SubAutoUpdateInterval.DAILY to s.subUpdate.daily,
+                                    ),
+                                    selected = cfg.subAutoUpdateInterval,
+                                    onSelect = { m -> onUpdateSettings { it.copy(subAutoUpdateInterval = m) } },
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = s.subUpdate.desc,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.inkMuted,
+                                    fontSize = 11.5.sp,
+                                    lineHeight = 18.sp,
+                                )
+
                                 Spacer(Modifier.height(12.dp))
                                 SettingsTextField(
                                     label = s.bypassDomainsLabel,

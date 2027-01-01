@@ -49,6 +49,7 @@ func logLine(msg string) {
 
 type daemon struct {
 	fetcher  *client.Fetcher
+	checker  *client.ResolverChecker
 	cancel   context.CancelFunc
 	ctx      context.Context
 	scanDone atomic.Bool
@@ -56,6 +57,9 @@ type daemon struct {
 	// (titles change rarely) so metadata refresh never waits on them.
 	titlesCache   map[string]string
 	titlesFetched time.Time
+	// Cached profile-pic directory, same policy as titles.
+	picsCache   []client.ProfilePicEntry
+	picsFetched time.Time
 }
 
 func (d *daemon) stopFetcher() {
@@ -64,16 +68,23 @@ func (d *daemon) stopFetcher() {
 		d.cancel = nil
 	}
 	d.fetcher = nil
+	d.checker = nil
 	d.ctx = nil
 }
 
 type initParams struct {
-	Domain       string   `json:"domain"`
-	Key          string   `json:"key"`
-	ServerKey    string   `json:"serverKey"`
-	ExtraDomains []string `json:"extraDomains"`
-	Resolvers    []string `json:"resolvers"`
+	Domain        string   `json:"domain"`
+	Key           string   `json:"key"`
+	ServerKey     string   `json:"serverKey"`
+	ExtraDomains  []string `json:"extraDomains"`
+	Resolvers     []string `json:"resolvers"`
 	SeedResolvers []string `json:"seedResolvers"`
+	// SystemDns: the network's recursive resolvers (from Android
+	// ConnectivityManager), the second transport when direct UDP/53
+	// to the bank is blocked. DohEndpoints overrides the default
+	// DoH list; nil keeps defaults, [""] disables DoH.
+	SystemDns    []string `json:"systemDns"`
+	DohEndpoints []string `json:"dohEndpoints"`
 	QPS          float64  `json:"qps"`
 	TimeoutSec   int      `json:"timeoutSec"`
 	Scatter      int      `json:"scatter"`
@@ -115,10 +126,16 @@ func (d *daemon) init(p initParams) error {
 	}
 	f.SetScatter(scatter)
 	f.SetLogFunc(logLine)
+	// Fallback transports: system recursive DNS, then DoH. Registered
+	// before the checker starts so they are probed first (see
+	// client/transport.go).
+	f.SetFallbackEndpoints(p.SystemDns, p.DohEndpoints)
 
 	d.stopFetcher()
 	d.titlesCache = nil
 	d.titlesFetched = time.Time{}
+	d.picsCache = nil
+	d.picsFetched = time.Time{}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.ctx, d.cancel, d.fetcher = ctx, cancel, f
 	f.Start(ctx)
@@ -148,12 +165,42 @@ func (d *daemon) init(p initParams) error {
 	checker := client.NewResolverChecker(f, time.Duration(timeout)*time.Second)
 	checker.SetLogFunc(logLine)
 	checker.SetAutoScan(true)
+	d.checker = checker
 	d.scanDone.Store(false)
 	checker.SetOnScanDone(func(healthy []string) { d.scanDone.Store(true) })
 	checker.SetOnFirstHealthy(func(healthy []string) {
-		if len(f.Resolvers()) == 0 {
+		// Activate immediately when nothing is active yet, and
+		// upgrade a lower-tier pool (system/DoH, activated by the
+		// fallback pre-probe) as soon as a better tier proves
+		// healthy. Never downgrade a working direct pool.
+		rank := func(addrs []string) int {
+			best := 3
+			for _, addr := range addrs {
+				switch client.TransportOf(addr) {
+				case client.TransportDirect:
+					return 0
+				case client.TransportSystem:
+					if best > 1 {
+						best = 1
+					}
+				case client.TransportDoH:
+					if best > 2 {
+						best = 2
+					}
+				}
+			}
+			return best
+		}
+		if rank(healthy) < rank(f.Resolvers()) {
 			f.SetActiveResolvers(healthy)
 		}
+	})
+	// Mid-session degradation (e.g. VPN toggled off, direct UDP dies):
+	// fallbacks are already promoted into the pool by the fetcher;
+	// re-scan so pool composition catches up with the new network.
+	f.SetOnDegraded(func() {
+		logLine("transport degraded: re-scanning resolvers and fallbacks")
+		checker.CheckNow(ctx)
 	})
 	checker.StartAndNotify(ctx, nil)
 	return nil
@@ -291,7 +338,58 @@ func (d *daemon) handle(req request) (any, error) {
 			"nextFetch":   meta.NextFetch,
 			"channels":    channels,
 			"titlesCount": len(titles),
+			"transport":   d.fetcher.CurrentTransport(),
 		}, nil
+
+	case "profilePics":
+		if d.fetcher == nil {
+			return nil, fmt.Errorf("profilePics: not initialized")
+		}
+		if err := d.waitActive(120*time.Second, 1, 0); err != nil {
+			return nil, err
+		}
+		// Directory is cached like titles: avatars change rarely and
+		// this must never block the tab. Only entries reachable over
+		// DNS are returned; avatar bytes come via the media method
+		// (channel=mediaChannel, blocks, crc32, size, path).
+		entries := d.picsCache
+		if entries == nil || time.Since(d.picsFetched) > 30*time.Minute {
+			picsCtx, cancelPics := context.WithTimeout(d.ctx, 45*time.Second)
+			dir, err := d.fetcher.FetchProfilePicDirectory(picsCtx)
+			cancelPics()
+			if err != nil {
+				if entries == nil {
+					return nil, err
+				}
+			} else {
+				entries = dir.Entries
+				d.picsCache = entries
+				d.picsFetched = time.Now()
+			}
+		}
+		type picEntry struct {
+			Username     string `json:"username"`
+			MediaChannel int    `json:"mediaChannel"`
+			Blocks       int    `json:"blocks"`
+			Size         uint32 `json:"size"`
+			CRC32        uint32 `json:"crc32"`
+			Mime         string `json:"mime"`
+		}
+		out := []picEntry{}
+		for _, e := range entries {
+			if e.DNSChannel == 0 || e.DNSBlocks == 0 || e.Size == 0 {
+				continue
+			}
+			out = append(out, picEntry{
+				Username:     e.Username,
+				MediaChannel: int(e.DNSChannel),
+				Blocks:       int(e.DNSBlocks),
+				Size:         e.Size,
+				CRC32:        e.CRC,
+				Mime:         e.MimeString(),
+			})
+		}
+		return map[string]any{"entries": out, "total": len(entries)}, nil
 
 	case "channel":
 		if d.fetcher == nil {
@@ -380,6 +478,7 @@ func (d *daemon) handle(req request) (any, error) {
 			"responses": responses,
 			"errors":    errs,
 			"resolvers": d.fetcher.ResolverScoreboard(),
+			"transport": d.fetcher.CurrentTransport(),
 		}, nil
 
 	case "shutdown":

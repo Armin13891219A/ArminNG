@@ -28,7 +28,9 @@ import app.subscanner.android.core.EngineSupport
 import app.subscanner.android.core.MihomoEngine
 import app.subscanner.android.core.VpnEngine
 import app.subscanner.android.core.XrayEngine
+import app.subscanner.android.core.PASTED_SOURCE_ID
 import app.subscanner.android.core.mapVerifiedNodesToSources
+import app.subscanner.android.core.mergePastedSources
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -114,11 +116,12 @@ object ScanManager {
     private const val KEY_DELAY_TEST_MODE = "delay_test_mode"
     private const val KEY_DELAY_TEST_TYPE = "delay_test_type"
     private const val KEY_BATCH_TEST_CONCURRENCY = "batch_test_concurrency"
+    private const val KEY_SUB_AUTO_UPDATE_INTERVAL = "sub_auto_update_interval"
+    private const val KEY_LAST_SUB_AUTO_UPDATE_AT = "last_sub_auto_update_at_ms"
     private const val MAX_LOGS = 260
     private const val MAX_IMPORT_BYTES = 6 * 1024 * 1024
     private const val MAX_PRIVATE_SUB_CONFIGS = 500
     private const val TCP_TIMEOUT_MS = 950
-    private const val XRAY_BATCH_SIZE = 100
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val fetcher = SubFetcher()
@@ -322,6 +325,12 @@ object ScanManager {
                 DelayTestType.valueOf(p.getString(KEY_DELAY_TEST_TYPE, DelayTestType.HTTPS.name) ?: DelayTestType.HTTPS.name)
             }.getOrDefault(DelayTestType.HTTPS),
             batchTestConcurrency = p.getInt(KEY_BATCH_TEST_CONCURRENCY, 32),
+            subAutoUpdateInterval = runCatching {
+                app.subscanner.android.core.SubAutoUpdateInterval.valueOf(
+                    p.getString(KEY_SUB_AUTO_UPDATE_INTERVAL, app.subscanner.android.core.SubAutoUpdateInterval.DAILY.name)
+                        ?: app.subscanner.android.core.SubAutoUpdateInterval.DAILY.name,
+                )
+            }.getOrDefault(app.subscanner.android.core.SubAutoUpdateInterval.DAILY),
         ).normalized()
 
         val savedLinks = app.subscanner.android.core.migrateDefaultLinks(
@@ -336,7 +345,28 @@ object ScanManager {
                 SecureStore.putString(p, KEY_LINKS, "")
             }
         }
-        val imported = loadImportedFiles(p, impDir)
+        val loadedImported = loadImportedFiles(p, impDir)
+        // 1.5.0 migration: fold every paste-created section into the
+        // single «Pasted» section, configs unioned, nothing lost.
+        val (imported, foldedPasted) = mergePastedSources(loadedImported)
+        if (foldedPasted.isNotEmpty()) {
+            val merged = imported.first { it.id == PASTED_SOURCE_ID }
+            runCatching {
+                File(merged.filePath).writeText(
+                    merged.cachedConfigs.joinToString("\n"),
+                    Charsets.UTF_8,
+                )
+            }
+            saveImportedFiles(imported)
+            deleteImportedSourceFiles(
+                foldedPasted.filter { it.filePath != merged.filePath },
+            )
+            appendLog(
+                "Merged ${foldedPasted.size} pasted section(s) into one " +
+                    "(${merged.configCount} configs)",
+                LogLevel.OK,
+            )
+        }
         val pinned = loadPinnedNodes(p)
         val cachedScan = lastScanFile?.let { ResultsExporter.loadLastScan(it) }
         val version = xrayEngine.getVersion()
@@ -774,29 +804,95 @@ object ScanManager {
             return
         }
         scope.launch(Dispatchers.IO) {
+            // All manual pastes land in the ONE «Pasted» section
+            // (1.5.0) — never a new sub-like section per paste.
             val created = runCatching {
-                val id = UUID.randomUUID().toString()
-                val target = File(dir, "$id.txt")
-                target.writeText(extracted.joinToString("\n"), Charsets.UTF_8)
-                ImportedTextSource(
-                    id = id,
-                    fileName = name.trim().ifBlank { "Pasted configs" },
+                val existing = _state.value.importedFiles
+                    .firstOrNull { it.id == PASTED_SOURCE_ID }
+                val union = LinkedHashSet<String>()
+                existing?.let { union.addAll(it.cachedConfigs) }
+                union.addAll(extracted)
+                val configs = union.take(MAX_PRIVATE_SUB_CONFIGS)
+                val target = existing?.let { File(it.filePath) }
+                    ?: File(dir, "$PASTED_SOURCE_ID.txt")
+                target.writeText(configs.joinToString("\n"), Charsets.UTF_8)
+                (existing ?: ImportedTextSource(
+                    id = PASTED_SOURCE_ID,
+                    fileName = "Pasted configs",
                     filePath = target.absolutePath,
-                    configCount = extracted.size,
+                    configCount = configs.size,
                     addedAt = nowTimeString(),
-                    cachedConfigs = extracted.take(MAX_PRIVATE_SUB_CONFIGS),
                     origin = "paste",
+                )).copy(
+                    filePath = target.absolutePath,
+                    configCount = configs.size,
+                    cachedConfigs = configs,
                 )
             }.getOrNull()
             if (created != null) {
-                val next = _state.value.importedFiles + created
+                val next = _state.value.importedFiles
+                    .filterNot { it.id == PASTED_SOURCE_ID } + created
                 saveImportedFiles(next)
                 _state.update { it.copy(importedFiles = next) }
-                appendLog("Pasted ${created.configCount} configs as sub ${created.displayName}", LogLevel.OK)
+                appendLog(
+                    "Pasted ${extracted.size} configs into the Pasted section " +
+                        "(${created.configCount} total)",
+                    LogLevel.OK,
+                )
                 probeImportedFileConfigs(created.id)
             }
             withContext(Dispatchers.Main) { onDone?.invoke(created) }
         }
+    }
+
+    /**
+     * Deletes one config from the «Pasted» section (persisted to its
+     * file; the section itself disappears when it becomes empty).
+     */
+    fun removePastedConfig(rawConfig: String) {
+        val section = _state.value.importedFiles
+            .firstOrNull { it.id == PASTED_SOURCE_ID } ?: return
+        val remaining = section.cachedConfigs.filterNot { it == rawConfig }
+        if (remaining.size == section.cachedConfigs.size) return
+        val dedupKey = SubParser.parseConfig(rawConfig)?.dedupKey()
+        scope.launch(Dispatchers.IO) {
+            runCatching {
+                val target = File(section.filePath)
+                if (remaining.isEmpty()) {
+                    target.delete()
+                } else {
+                    target.writeText(remaining.joinToString("\n"), Charsets.UTF_8)
+                }
+            }
+        }
+        val next = if (remaining.isEmpty()) {
+            _state.value.importedFiles.filterNot { it.id == PASTED_SOURCE_ID }
+        } else {
+            _state.value.importedFiles.map {
+                if (it.id == PASTED_SOURCE_ID) {
+                    it.copy(
+                        configCount = remaining.size,
+                        cachedConfigs = remaining,
+                    )
+                } else {
+                    it
+                }
+            }
+        }
+        saveImportedFiles(next)
+        _state.update { st ->
+            val results = st.privateSubNodeResults[PASTED_SOURCE_ID]
+            st.copy(
+                importedFiles = next,
+                privateSubNodeResults = if (results != null && dedupKey != null) {
+                    st.privateSubNodeResults +
+                        (PASTED_SOURCE_ID to (results - dedupKey))
+                } else {
+                    st.privateSubNodeResults
+                },
+            )
+        }
+        appendLog("Removed one config from the Pasted section", LogLevel.INFO)
     }
 
     fun importRawText(
@@ -1443,6 +1539,7 @@ object ScanManager {
             ?.putString(KEY_DELAY_TEST_MODE, next.delayTestMode.name)
             ?.putString(KEY_DELAY_TEST_TYPE, next.delayTestType.name)
             ?.putInt(KEY_BATCH_TEST_CONCURRENCY, next.batchTestConcurrency)
+            ?.putString(KEY_SUB_AUTO_UPDATE_INTERVAL, next.subAutoUpdateInterval.name)
             ?.apply()
         _state.update { it.copy(settings = next) }
     }
@@ -1510,12 +1607,11 @@ object ScanManager {
     }
 
     /**
-     * Every genuine app entry immediately refreshes subscription
-     * contents and scans, so configs added to a sub since the last
-     * visit are picked up without waiting for a staleness window.
-     * The only suppression is a scan already running or another
-     * entry-triggered scan started within the short debounce window
-     * (which also absorbs duplicate lifecycle/composition callbacks).
+     * On app entry, refresh subscription contents and scan only when
+     * the configured auto-update interval has elapsed since the last
+     * update (default daily; EVERY_ENTRY keeps the 1.4.8 behavior with
+     * its short debounce). Manual Scan All always runs and re-stamps
+     * the last-update time, so it also resets this clock.
      */
     fun autoStartOnLaunch(context: Context) {
         init(context)
@@ -1523,6 +1619,8 @@ object ScanManager {
             val nowMs = System.currentTimeMillis()
             if (!AutoScanPolicy.shouldAutoScan(
                     nowMs = nowMs,
+                    interval = _state.value.settings.subAutoUpdateInterval,
+                    lastAutoUpdateAtMs = prefs?.getLong(KEY_LAST_SUB_AUTO_UPDATE_AT, 0L) ?: 0L,
                     lastEntryScanStartedAtMs = lastEntryScanStartedAtMs,
                     isRunning = _state.value.isRunning,
                 )
@@ -1530,7 +1628,7 @@ object ScanManager {
             val links = _state.value.privateSubs.map { it.url }.distinct()
             val localFiles = _state.value.importedFiles
             if (links.isEmpty() && localFiles.isEmpty()) return
-            appendLog("Updating subscriptions and starting Xray scan on app entry (keeping previous results visible)…", LogLevel.INFO)
+            appendLog("Auto-update interval elapsed: updating subscriptions and starting Xray scan (keeping previous results visible)…", LogLevel.INFO)
             // Single unified scan covers both Countries and every sub/file card.
             // startScan itself refuses a second concurrent run.
             if (!startScan(context, preserveExistingResults = true)) return
@@ -1583,6 +1681,11 @@ object ScanManager {
             }
         }
         val claimedJob = job
+        if (gen != -1 && claimedJob != null) {
+            // Any real update+scan (manual Scan All included) resets
+            // the auto-update clock.
+            prefs?.edit()?.putLong(KEY_LAST_SUB_AUTO_UPDATE_AT, System.currentTimeMillis())?.apply()
+        }
         if (gen == -1 || claimedJob == null) {
             appendLog("Add at least one subscription or .txt file.", LogLevel.WARN)
             onFinished?.invoke(false)
@@ -2059,7 +2162,16 @@ object ScanManager {
         val verifiedLock = Any()
         val lastUiPushMs = java.util.concurrent.atomic.AtomicLong(0L)
         val liveDoneCount = AtomicInteger(0)
-        val batchSize = settings.concurrency.coerceIn(40, XRAY_BATCH_SIZE)
+        // Ping accuracy alignment (1.5.0): per-sub ping felt more
+        // accurate than Scan All because it probes with a >=6s
+        // timeout in batches of batchTestConcurrency (default 32),
+        // while Scan All used the raw settings timeout (default 3s)
+        // in batches of up to 100 concurrent engine probes — heavy
+        // contention inflates measured delay and slow-but-alive nodes
+        // time out. Scan All now uses the same timeout floor and the
+        // same batch concurrency as the per-sub path.
+        val probeTimeoutSec = maxOf(settings.timeoutSec, 6)
+        val batchSize = settings.batchTestConcurrency.coerceIn(1, 32)
         val batches = candidates.chunked(batchSize)
         var doneCandidates = 0
         val errorBudget = AtomicInteger(8)
@@ -2068,7 +2180,7 @@ object ScanManager {
             if (!isScanActive(gen)) return
             val okNodes = testBatchRouted(
                 candidates = batch,
-                timeoutSec = settings.timeoutSec,
+                timeoutSec = probeTimeoutSec,
                 isCancelled = { !isScanActive(gen) },
                 onDiagnostic = { msg, lvl -> appendLog(msg, lvl) },
                 errorBudget = errorBudget,
@@ -2278,23 +2390,32 @@ object ScanManager {
     }
 }
 
-/** Pure every-entry auto-scan policy (unit-tested). */
+/** Pure sub auto-update policy (unit-tested). */
 object AutoScanPolicy {
     /** Absorbs duplicate entry callbacks and trivial rapid re-entries. */
     const val ENTRY_DEBOUNCE_MS: Long = 60L * 1000L
 
     /**
-     * Scan on every app entry unless one is already running or an
-     * entry-triggered scan started less than [ENTRY_DEBOUNCE_MS] ago.
+     * Update+scan on app entry when the configured [interval] has
+     * elapsed since the last update ([lastAutoUpdateAtMs], persisted;
+     * 0 = never). EVERY_ENTRY keeps the 1.4.8 behavior: every entry
+     * scans unless one is running or an entry-triggered scan started
+     * less than [ENTRY_DEBOUNCE_MS] ago in this process.
      */
     fun shouldAutoScan(
         nowMs: Long,
+        interval: app.subscanner.android.core.SubAutoUpdateInterval,
+        lastAutoUpdateAtMs: Long,
         lastEntryScanStartedAtMs: Long,
         isRunning: Boolean,
     ): Boolean {
         if (isRunning) return false
-        if (lastEntryScanStartedAtMs <= 0L) return true
-        return nowMs - lastEntryScanStartedAtMs >= ENTRY_DEBOUNCE_MS
+        if (interval == app.subscanner.android.core.SubAutoUpdateInterval.EVERY_ENTRY) {
+            if (lastEntryScanStartedAtMs <= 0L) return true
+            return nowMs - lastEntryScanStartedAtMs >= ENTRY_DEBOUNCE_MS
+        }
+        if (lastAutoUpdateAtMs <= 0L) return true
+        return nowMs - lastAutoUpdateAtMs >= interval.intervalMs
     }
 }
 

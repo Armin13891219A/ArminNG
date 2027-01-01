@@ -187,8 +187,52 @@ func (rc *ResolverChecker) CheckNow(ctx context.Context) bool {
 		rc.scanMu.Unlock()
 	}()
 
-	resolvers := rc.fetcher.AllResolvers()
+	all := rc.fetcher.AllResolvers()
+	if len(all) == 0 {
+		return true
+	}
+
+	// Fallback transports (system DNS / DoH) are probed FIRST, before
+	// the bank scan: they are few and fast, and on a network where
+	// direct UDP/53 to the bank is blocked they are the only way in —
+	// the user must not wait out a full bank scan (with its batch
+	// pauses) before the feed starts working. A healthy fallback is
+	// activated immediately via onFirstHealthy; the bank scan then
+	// continues and the final pool composition (composeActivePool)
+	// drops DoH again if any UDP transport proved healthy.
+	fallbacks, resolvers := partitionFallbacks(all)
+	var healthy []string
+	if len(fallbacks) > 0 {
+		var fbMu sync.Mutex
+		var fbWg sync.WaitGroup
+		for _, r := range fallbacks {
+			fbWg.Add(1)
+			go func(r string) {
+				defer fbWg.Done()
+				if rc.checkOne(scanCtx, r) {
+					fbMu.Lock()
+					healthy = append(healthy, r)
+					fbMu.Unlock()
+					rc.log("Fallback transport OK: %s (%s)", r, TransportOf(r))
+				} else {
+					rc.log("Fallback transport failed: %s (%s)", r, TransportOf(r))
+				}
+			}(r)
+		}
+		fbWg.Wait()
+		if scanCtx.Err() != nil {
+			rc.log("RESOLVER_SCAN cancelled")
+			return false
+		}
+		if len(healthy) > 0 && rc.onFirstHealthy != nil {
+			rc.onFirstHealthy(composeActivePool(healthy))
+		}
+	}
 	if len(resolvers) == 0 {
+		rc.fetcher.SetActiveResolvers(composeActivePool(healthy))
+		if rc.onScanDone != nil {
+			rc.onScanDone(healthy)
+		}
 		return true
 	}
 
@@ -201,9 +245,9 @@ func (rc *ResolverChecker) CheckNow(ctx context.Context) bool {
 	rc.log("RESOLVER_SCAN start %d", total)
 	rc.log("scanner started: probing %d resolvers (concurrency=%d, batch-pause every 50)", total, concurrency)
 
-	var healthy []string
 	var mu sync.Mutex
 	var done int
+	var bankHealthy int
 	wg := &sync.WaitGroup{}
 	sem := make(chan struct{}, concurrency)
 
@@ -236,13 +280,16 @@ func (rc *ResolverChecker) CheckNow(ctx context.Context) bool {
 			defer func() { <-sem }()
 
 			ok := rc.checkOne(scanCtx, r)
-			var firstHealthy []string // non-nil when this probe is the pass's first success
+			var firstHealthy []string // non-nil on the bank's first success this pass
 			mu.Lock()
 			if ok {
 				healthy = append(healthy, r)
+				bankHealthy++
 				rc.log("Resolver OK: %s", r)
-				if len(healthy) == 1 {
-					firstHealthy = append([]string(nil), healthy...) // copy: healthy keeps growing
+				if bankHealthy == 1 {
+					// Compose so a DoH-only pool activated by the
+					// fallback pre-probe is replaced by UDP now.
+					firstHealthy = composeActivePool(append([]string(nil), healthy...))
 				}
 			} else {
 				rc.log("Resolver failed: %s", r)
@@ -264,7 +311,10 @@ func (rc *ResolverChecker) CheckNow(ctx context.Context) bool {
 		return false // context cancelled — don't update resolver list
 	}
 
-	rc.fetcher.SetActiveResolvers(healthy)
+	active := composeActivePool(healthy)
+	rc.fetcher.SetActiveResolvers(active)
+	rc.log("transport pool composed: %d active (transport=%s), %d healthy of %d bank + %d fallback",
+		len(active), rc.fetcher.CurrentTransport(), len(healthy), len(resolvers), len(fallbacks))
 	if len(healthy) == 0 {
 		rc.log("Resolver check done: 0/%d healthy", len(resolvers))
 		rc.log("RESOLVER_SCAN done 0/%d", total)
@@ -302,7 +352,6 @@ func (rc *ResolverChecker) checkOne(ctx context.Context, resolver string) bool {
 	probeCtx, cancel := context.WithTimeout(ctx, rc.timeout)
 	defer cancel()
 
-	c := &dns.Client{Timeout: rc.timeout}
 	m := new(dns.Msg)
 	m.SetQuestion(dns.Fqdn(qname), dns.TypeTXT)
 	m.RecursionDesired = true
@@ -316,7 +365,9 @@ func (rc *ResolverChecker) checkOne(ctx context.Context, resolver string) bool {
 	ch := make(chan exResult, 1)
 	start := time.Now()
 	go func() {
-		r, _, e := c.ExchangeContext(probeCtx, m, resolver)
+		// Through the fetcher's exchange so system-DNS and DoH
+		// pseudo-addresses probe over their own transport.
+		r, _, e := rc.fetcher.exchangeFn(probeCtx, m, resolver)
 		ch <- exResult{r, time.Since(start), e}
 	}()
 

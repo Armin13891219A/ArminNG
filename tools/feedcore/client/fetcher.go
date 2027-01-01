@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand"
+	"net/http"
 	"sort"
 	"strings"
 	"sync"
@@ -123,6 +124,18 @@ type Fetcher struct {
 	// statsForward, when set, receives a copy of every RecordSuccess/RecordFailure
 	// call so child fetchers (e.g. chat) can feed results back to the parent.
 	statsForward func(resolver string, ok bool, latency time.Duration)
+
+	// Fallback transports (ArminNg addition; see transport.go):
+	// system-DNS and DoH pseudo-addresses registered at init, the
+	// degradation detector state, and the shared DoH HTTPS client.
+	fallbackEndpoints []string // guarded by mu
+	onDegraded        func()
+	consecFailures    atomic.Int32
+	lastSuccessUnix   atomic.Int64
+	lastPromoteUnix   atomic.Int64
+	lastTransport     atomic.Value // string
+	dohOnce           sync.Once
+	dohHTTP           *http.Client
 
 	// serverPubKey is the pinned server signing key (from the config's sk=).
 	// When non-nil, channel/metadata content is verified against the signed
@@ -319,19 +332,13 @@ func NewFetcher(domain, passphrase string, resolvers []string) (*Fetcher, error)
 		scatter: 4, // query 4 resolvers in parallel by default
 	}
 	f.domains = []string{f.domain}
-	f.exchangeFn = func(ctx context.Context, m *dns.Msg, addr string) (*dns.Msg, time.Duration, error) {
-		c := &dns.Client{Timeout: f.timeout, Net: "udp"}
-		// ExchangeContext sets a socket deadline but does not interrupt an
-		// already blocked read on cancellation. Each query owns its UDP socket.
-		conn, err := c.DialContext(ctx, addr)
-		if err != nil {
-			return nil, 0, err
-		}
-		defer conn.Close()
-		stop := context.AfterFunc(ctx, func() { conn.Close() })
-		defer stop()
-		return c.ExchangeWithConnContext(ctx, m, conn)
-	}
+	// Birth counts as the last-success epoch for the degradation
+	// detector, so a slow first resolver scan is not mistaken for a
+	// dead network (see transport.go).
+	f.lastSuccessUnix.Store(time.Now().Unix())
+	// One exchange entry point for all transports: direct UDP to the
+	// bank, UDP to system resolvers, and DoH (see transport.go).
+	f.exchangeFn = f.exchangeTransport
 	return f, nil
 }
 
@@ -670,6 +677,7 @@ func (f *Fetcher) RecordSuccess(resolver string, latency time.Duration) {
 	s := v.(*resolverStat)
 	atomic.AddInt64(&s.success, 1)
 	atomic.AddInt64(&s.totalMs, latency.Milliseconds())
+	f.noteQueryResult(resolver, true)
 	if f.statsForward != nil {
 		f.statsForward(resolver, true, latency)
 	}
@@ -683,6 +691,7 @@ func (f *Fetcher) RecordFailure(resolver string) {
 	v, _ := f.stats.LoadOrStore(resolver, &resolverStat{})
 	s := v.(*resolverStat)
 	atomic.AddInt64(&s.failure, 1)
+	f.noteQueryResult(resolver, false)
 	if f.statsForward != nil {
 		f.statsForward(resolver, false, 0)
 	}
@@ -891,6 +900,12 @@ func (f *Fetcher) runNoise(ctx context.Context) {
 			continue
 		}
 		resolver := resolvers[rand.Intn(len(resolvers))]
+		// Decoy queries only make sense as plain UDP; never send them
+		// over DoH, and unwrap the system-DNS pseudo-address.
+		if TransportOf(resolver) == TransportDoH {
+			continue
+		}
+		resolver = strings.TrimPrefix(resolver, systemPrefix)
 		if !strings.Contains(resolver, ":") {
 			resolver += ":53"
 		}

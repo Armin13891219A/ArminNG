@@ -711,6 +711,10 @@ private fun SubScannerRoot(
                     },
                     onScanQr = { qrScanOpen = true },
                     onRemoveImportedFile = ScanManager::removeImportedFile,
+                    onDeletePastedConfig = { raw ->
+                        ScanManager.removePastedConfig(raw)
+                        Toast.makeText(context, s.configs.configDeleted, Toast.LENGTH_SHORT).show()
+                    },
                     onProbeImportedFile = { id ->
                         ScanManager.probeImportedFileConfigs(id) { ok, total ->
                             Toast.makeText(context, s.scanPinnedDoneToast(ok, total), Toast.LENGTH_SHORT).show()

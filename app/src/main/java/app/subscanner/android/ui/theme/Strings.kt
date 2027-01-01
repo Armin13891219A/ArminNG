@@ -97,8 +97,44 @@ data class TelegramStrings(
     val bookmarkRemoved: String,
     val openChannel: String,
     val replyNotLoaded: String,
+    val transportDirect: String,
+    val transportSystem: String,
+    val transportDoh: String,
+    val postSelectText: String,
+    val selectingText: String,
+    val displaySettingsTitle: String,
+    val fontSizeLabel: String,
+    val bubbleStyleLabel: String,
+    val bubbleCard: String,
+    val bubbleFlat: String,
+    val bubbleAccent: String,
+    val galleryTitle: String,
+    val galleryEmpty: String,
 )
 
+/** Configs-section strings added in 1.5.0, nested for the same
+ * constructor-register-limit reason as [TelegramStrings]. */
+@Immutable
+data class ConfigStrings(
+    val pastedSection: String,
+    val deleteConfig: String,
+    val configDeleted: String,
+)
+
+
+/** Sub auto-update interval strings (1.5.0), nested for the same
+ * constructor-register-limit reason as [TelegramStrings]. */
+@Immutable
+data class SubUpdateStrings(
+    val label: String,
+    val desc: String,
+    val everyEntry: String,
+    val hourly: String,
+    val every3h: String,
+    val every6h: String,
+    val every12h: String,
+    val daily: String,
+)
 
 /** Firefox-sheet strings, nested as one field of [Strings] for the same
  * constructor-register-limit reason as [TelegramStrings]. */
@@ -359,6 +395,8 @@ data class Strings(
     val batchConcurrencyDesc: String,
     // Telegram tab strings live in the nested TelegramStrings below.
     val telegram: TelegramStrings,
+    val configs: ConfigStrings,
+    val subUpdate: SubUpdateStrings,
 ) {
     companion object {
         val En = Strings(
@@ -716,6 +754,34 @@ data class Strings(
                 bookmarkRemoved = "Bookmark removed",
                 openChannel = "Open channel",
                 replyNotLoaded = "Original message is not loaded",
+                transportDirect = "direct DNS",
+                transportSystem = "network DNS",
+                transportDoh = "DoH",
+                postSelectText = "Select text",
+                selectingText = "Selecting text — tap outside to exit",
+                displaySettingsTitle = "Post display",
+                fontSizeLabel = "Text size",
+                bubbleStyleLabel = "Bubble style",
+                bubbleCard = "Card",
+                bubbleFlat = "Flat",
+                bubbleAccent = "Accent",
+                galleryTitle = "Downloaded media",
+                galleryEmpty = "No downloaded photos in this channel yet. Tap a photo in a post to download it.",
+            ),
+            configs = ConfigStrings(
+                pastedSection = "Pasted",
+                deleteConfig = "Delete config",
+                configDeleted = "Config deleted",
+            ),
+            subUpdate = SubUpdateStrings(
+                label = "Subscription auto-update",
+                desc = "On app entry, subscriptions update and scan only after this interval. Manual Scan All always works.",
+                everyEntry = "Every entry",
+                hourly = "1h",
+                every3h = "3h",
+                every6h = "6h",
+                every12h = "12h",
+                daily = "Daily",
             ),
         )
 
@@ -1074,6 +1140,34 @@ data class Strings(
                 bookmarkRemoved = "بوکمارک برداشته شد",
                 openChannel = "باز کردن کانال",
                 replyNotLoaded = "پیام اصلی لود نشده",
+                transportDirect = "DNS مستقیم",
+                transportSystem = "DNS شبکه",
+                transportDoh = "DoH",
+                postSelectText = "انتخاب متن",
+                selectingText = "در حال انتخاب متن — بیرون پست بزن تا تموم بشه",
+                displaySettingsTitle = "نمایش پست‌ها",
+                fontSizeLabel = "اندازه متن",
+                bubbleStyleLabel = "استایل حباب",
+                bubbleCard = "کارتی",
+                bubbleFlat = "تخت",
+                bubbleAccent = "رنگی",
+                galleryTitle = "رسانه‌های دانلودشده",
+                galleryEmpty = "هنوز عکسی از این کانال دانلود نشده. روی عکس یه پست بزن تا دانلود بشه.",
+            ),
+            configs = ConfigStrings(
+                pastedSection = "پیست‌شده‌ها",
+                deleteConfig = "حذف کانفیگ",
+                configDeleted = "کانفیگ حذف شد",
+            ),
+            subUpdate = SubUpdateStrings(
+                label = "آپدیت خودکار ساب‌ها",
+                desc = "با ورود به اپ، ساب‌ها فقط بعد از گذشتن این بازه آپدیت و اسکن می‌شن. اسکن دستی همیشه کار می‌کنه.",
+                everyEntry = "هر ورود",
+                hourly = "۱ ساعت",
+                every3h = "۳ ساعت",
+                every6h = "۶ ساعت",
+                every12h = "۱۲ ساعت",
+                daily = "روزانه",
             ),
         )
 

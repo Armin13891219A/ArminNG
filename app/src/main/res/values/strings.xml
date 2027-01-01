@@ -1,4 +1,6 @@
 <resources>
     <string name="app_name">ArminNg</string>
     <string name="widget_description">ArminNg VPN — connect, best config, live status</string>
+    <string name="telegram_widget_label">ArminNg Telegram</string>
+    <string name="telegram_widget_description">Latest Telegram channel headlines over DNS</string>
 </resources>

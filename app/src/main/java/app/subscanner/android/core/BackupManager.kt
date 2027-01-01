@@ -255,6 +255,7 @@ object BackupManager {
             .put("delayTestMode", s.delayTestMode.name)
             .put("delayTestType", s.delayTestType.name)
             .put("batchTestConcurrency", s.batchTestConcurrency)
+            .put("subAutoUpdateInterval", s.subAutoUpdateInterval.name)
 
         val importedArr = JSONArray()
         for (file in p.importedFiles.take(MAX_IMPORTED_FILES)) {
@@ -388,6 +389,7 @@ object BackupManager {
             delayTestMode = enumOrDefault(sObj.optString("delayTestMode"), DelayTestMode.WARM),
             delayTestType = enumOrDefault(sObj.optString("delayTestType"), DelayTestType.HTTPS),
             batchTestConcurrency = sObj.optInt("batchTestConcurrency", 32),
+            subAutoUpdateInterval = enumOrDefault(sObj.optString("subAutoUpdateInterval"), SubAutoUpdateInterval.DAILY),
         ).normalized()
         return BackupPayload(linksText, subs, pins, settings, importedFiles)
     }

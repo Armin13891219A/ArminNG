@@ -185,6 +185,18 @@ enum class VpnEngine {
  * the honest typical delay); [COLD] = the very first request's TTFB, which
  * includes GeoIP lookup time and reads higher but matches a cold page load.
  */
+/** How often entering the app auto-updates subscriptions + scans.
+ *  1.5.0: default is DAILY (was every entry in 1.4.8); configurable
+ *  in VPN settings. EVERY_ENTRY keeps the 1.4.8 behavior. */
+enum class SubAutoUpdateInterval(val intervalMs: Long) {
+    EVERY_ENTRY(0L),
+    HOURLY(1L * 60L * 60L * 1000L),
+    EVERY_3H(3L * 60L * 60L * 1000L),
+    EVERY_6H(6L * 60L * 60L * 1000L),
+    EVERY_12H(12L * 60L * 60L * 1000L),
+    DAILY(24L * 60L * 60L * 1000L),
+}
+
 enum class DelayTestMode {
     WARM,
     COLD,
@@ -232,6 +244,7 @@ data class ScanSettings(
     val delayTestMode: DelayTestMode = DelayTestMode.WARM,
     val delayTestType: DelayTestType = DelayTestType.HTTPS,
     val batchTestConcurrency: Int = 32,
+    val subAutoUpdateInterval: SubAutoUpdateInterval = SubAutoUpdateInterval.DAILY,
 ) {
     /** Clamps every ranged field; the single place ranges are enforced. */
     fun normalized(): ScanSettings = copy(
@@ -337,6 +350,53 @@ data class ImportedTextSource(
     val origin: String = "txt",
 ) {
     val displayName: String get() = customName.ifBlank { fileName }
+    val isPastedSection: Boolean get() = id == PASTED_SOURCE_ID
+}
+
+/** Stable id of the single «Pasted» section (all manual pastes). */
+const val PASTED_SOURCE_ID = "pasted-configs"
+
+/**
+ * Merges every paste-created source into ONE «Pasted» section
+ * (Armin, 1.5.0: each paste used to open a new sub-like section).
+ * Configs are unioned in order, deduplicated; txt imports and their
+ * order are untouched. Returns the new list plus the sources that
+ * were folded away (their files can be deleted by the caller).
+ * Pure and unit-tested; safe to run on every load (idempotent).
+ */
+fun mergePastedSources(
+    files: List<ImportedTextSource>,
+): Pair<List<ImportedTextSource>, List<ImportedTextSource>> {
+    val pasted = files.filter { it.origin == "paste" }
+    if (pasted.isEmpty()) return files to emptyList()
+    if (pasted.size == 1 && pasted.single().id == PASTED_SOURCE_ID) {
+        return files to emptyList()
+    }
+    val mergedConfigs = LinkedHashSet<String>()
+    for (src in pasted) mergedConfigs.addAll(src.cachedConfigs)
+    val first = pasted.first()
+    val merged = first.copy(
+        id = PASTED_SOURCE_ID,
+        fileName = "Pasted configs",
+        configCount = mergedConfigs.size,
+        cachedConfigs = mergedConfigs.toList(),
+        customName = pasted.firstOrNull { it.customName.isNotBlank() }
+            ?.customName ?: "",
+        origin = "paste",
+    )
+    val out = ArrayList<ImportedTextSource>(files.size)
+    var placed = false
+    for (src in files) {
+        if (src.origin == "paste") {
+            if (!placed) {
+                out += merged
+                placed = true
+            }
+        } else {
+            out += src
+        }
+    }
+    return out to pasted
 }
 
 data class PrivateSub(
