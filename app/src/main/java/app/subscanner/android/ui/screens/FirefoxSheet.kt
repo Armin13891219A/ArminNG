@@ -167,8 +167,8 @@ fun FirefoxSheet(
     }
 
     val isFa = LocalLayoutDirection.current == LayoutDirection.Rtl
-    var tab by rememberSaveable { mutableStateOf(initialTab) }
-    var loginMode by rememberSaveable { mutableStateOf(FirefoxLoginMode.BROWSER) }
+    var tab by rememberSaveable(stateSaver = app.subscanner.android.ui.components.enumSaver(initialTab)) { mutableStateOf(initialTab) }
+    var loginMode by rememberSaveable(stateSaver = app.subscanner.android.ui.components.enumSaver(FirefoxLoginMode.BROWSER)) { mutableStateOf(FirefoxLoginMode.BROWSER) }
     var showBrowserDialog by remember { mutableStateOf(false) }
 
     var email by remember { mutableStateOf("") }
@@ -214,7 +214,7 @@ fun FirefoxSheet(
                 verifyCode = ""
                 statusMsg = ""
                 ScanManager.logExternal("Firefox account added successfully", LogLevel.OK)
-                Toast.makeText(ctx, s.firefoxSignInSuccess, Toast.LENGTH_SHORT).show()
+                Toast.makeText(ctx, s.firefox.signInSuccess, Toast.LENGTH_SHORT).show()
                 break
             } else if (polled.isFinished) {
                 val err = polled.error.ifBlank { polled.message }
@@ -225,7 +225,7 @@ fun FirefoxSheet(
                 showBrowserDialog = false
                 break
             } else if (showBrowserDialog) {
-                browserStatus = s.firefoxWaitingConfirm
+                browserStatus = s.firefox.waitingConfirm
             }
         }
     }
@@ -233,8 +233,8 @@ fun FirefoxSheet(
     val isOnline = fxState.hasAccount && fxState.coreReady
     val statusBadgeText = when {
         busy || (!fxState.coreReady && fxState.coreError.isEmpty()) -> "…"
-        isOnline -> s.firefoxOnlineBadge
-        fxState.coreReady -> s.firefoxOfflineBadge
+        isOnline -> s.firefox.onlineBadge
+        fxState.coreReady -> s.firefox.offlineBadge
         else -> "ERR"
     }
     val statusBadgeColor by animateColorAsState(
@@ -290,7 +290,7 @@ fun FirefoxSheet(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = s.firefoxAccountTitle,
+                            text = s.firefox.accountTitle,
                             fontFamily = VazirmatnFontFamily,
                             color = c.inkPrimary,
                             fontSize = 17.sp,
@@ -310,7 +310,7 @@ fun FirefoxSheet(
                             )
                             Text(
                                 text = if (fxState.coreReady && fxState.locations.isNotEmpty()) {
-                                    "$statusBadgeText · ${s.firefoxServersCount(fxState.locations.size)}"
+                                    "$statusBadgeText · ${s.firefox.serversCount(fxState.locations.size)}"
                                 } else {
                                     statusBadgeText
                                 },
@@ -338,8 +338,8 @@ fun FirefoxSheet(
 
             SlidingGlassSegmentedControl(
                 options = listOf(
-                    FirefoxSheetTab.ACCOUNTS to s.firefoxTabAccounts,
-                    FirefoxSheetTab.SERVERS to s.firefoxTabServers,
+                    FirefoxSheetTab.ACCOUNTS to s.firefox.tabAccounts,
+                    FirefoxSheetTab.SERVERS to s.firefox.tabServers,
                 ),
                 selected = tab,
                 onSelect = { tab = it },
@@ -364,7 +364,7 @@ fun FirefoxSheet(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = s.firefoxStarting,
+                            text = s.firefox.starting,
                             fontFamily = VazirmatnFontFamily,
                             color = c.inkSecondary,
                             fontSize = 12.sp,
@@ -417,7 +417,7 @@ fun FirefoxSheet(
                             border = BorderStroke(1.dp, c.hairline),
                         ) {
                             Text(
-                                text = s.firefoxRetryBtn,
+                                text = s.firefox.retryBtn,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkPrimary,
@@ -546,7 +546,7 @@ fun FirefoxSheet(
                                                 }
                                             }
                                             Text(
-                                                text = s.firefoxNoAccountHint,
+                                                text = s.firefox.noAccountHint,
                                                 fontFamily = VazirmatnFontFamily,
                                                 color = c.inkSecondary,
                                                 fontSize = 12.5.sp,
@@ -572,7 +572,7 @@ fun FirefoxSheet(
                                             verticalArrangement = Arrangement.spacedBy(10.dp),
                                         ) {
                                             Text(
-                                                text = pending.message.ifBlank { s.firefoxVerifyPrompt },
+                                                text = pending.message.ifBlank { s.firefox.verifyPrompt },
                                                 fontFamily = VazirmatnFontFamily,
                                                 color = c.accent,
                                                 fontSize = 13.sp,
@@ -595,7 +595,7 @@ fun FirefoxSheet(
                                             )
                                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                                 PrimaryPillButton(
-                                                    text = s.firefoxSubmitCode,
+                                                    text = s.firefox.submitCode,
                                                     containerColor = c.accent,
                                                     contentColor = c.accentInk,
                                                     onClick = {
@@ -626,7 +626,7 @@ fun FirefoxSheet(
                                                         modifier = Modifier.padding(horizontal = 18.dp),
                                                     ) {
                                                         Text(
-                                                            s.firefoxCancel,
+                                                            s.firefox.cancel,
                                                             fontFamily = VazirmatnFontFamily,
                                                             color = c.inkPrimary,
                                                             fontSize = 13.sp,
@@ -651,8 +651,8 @@ fun FirefoxSheet(
                                     ) {
                                         SlidingGlassSegmentedControl(
                                             options = listOf(
-                                                FirefoxLoginMode.BROWSER to s.firefoxLoginBrowser,
-                                                FirefoxLoginMode.DIRECT to s.firefoxLoginDirect,
+                                                FirefoxLoginMode.BROWSER to s.firefox.loginBrowser,
+                                                FirefoxLoginMode.DIRECT to s.firefox.loginDirect,
                                             ),
                                             selected = loginMode,
                                             onSelect = {
@@ -677,7 +677,7 @@ fun FirefoxSheet(
                                             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                                 if (currentMode == FirefoxLoginMode.BROWSER) {
                                                     Text(
-                                                        text = s.firefoxBrowserHint,
+                                                        text = s.firefox.browserHint,
                                                         fontFamily = VazirmatnFontFamily,
                                                         color = c.inkSecondary,
                                                         fontSize = 12.sp,
@@ -685,12 +685,12 @@ fun FirefoxSheet(
                                                     )
                                                     FxInputBox(
                                                         value = email,
-                                                        hint = s.firefoxEmailOptionalHint,
+                                                        hint = s.firefox.emailOptionalHint,
                                                         keyboardType = KeyboardType.Email,
                                                         onValueChange = { email = it },
                                                     )
                                                     PrimaryPillButton(
-                                                        text = s.firefoxLoginBtn,
+                                                        text = s.firefox.loginBtn,
                                                         containerColor = c.accent,
                                                         contentColor = c.accentInk,
                                                         onClick = {
@@ -712,19 +712,19 @@ fun FirefoxSheet(
                                                 } else {
                                                     FxInputBox(
                                                         value = email,
-                                                        hint = s.firefoxEmailLabel,
+                                                        hint = s.firefox.emailLabel,
                                                         keyboardType = KeyboardType.Email,
                                                         onValueChange = { email = it },
                                                     )
                                                     FxInputBox(
                                                         value = password,
-                                                        hint = s.firefoxPasswordLabel,
+                                                        hint = s.firefox.passwordLabel,
                                                         isPassword = true,
                                                         keyboardType = KeyboardType.Password,
                                                         onValueChange = { password = it },
                                                     )
                                                     PrimaryPillButton(
-                                                        text = s.firefoxSignInAction,
+                                                        text = s.firefox.signInAction,
                                                         containerColor = c.accent,
                                                         contentColor = c.accentInk,
                                                         onClick = {
@@ -769,7 +769,7 @@ fun FirefoxSheet(
 
                             item {
                                 Text(
-                                    text = s.firefoxNotice,
+                                    text = s.firefox.notice,
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.inkMuted,
                                     fontSize = 10.5.sp,
@@ -802,7 +802,7 @@ fun FirefoxSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = s.firefoxRecommended,
+                                        text = s.firefox.recommended,
                                         fontFamily = VazirmatnFontFamily,
                                         color = if (recSelected) c.accentInk else c.inkPrimary,
                                         fontSize = 12.sp,
@@ -828,7 +828,7 @@ fun FirefoxSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = s.firefoxFastest,
+                                        text = s.firefox.fastest,
                                         fontFamily = VazirmatnFontFamily,
                                         color = if (fastSelected) c.accentInk else c.inkPrimary,
                                         fontSize = 12.sp,
@@ -890,7 +890,7 @@ fun FirefoxSheet(
                                         size = 14.dp,
                                     )
                                     Text(
-                                        text = if (fxState.isPinging) s.firefoxPingAllBusy else s.firefoxPingAll,
+                                        text = if (fxState.isPinging) s.firefox.pingAllBusy else s.firefox.pingAll,
                                         fontFamily = VazirmatnFontFamily,
                                         color = if (fxState.isPinging) c.inkMuted else c.inkPrimary,
                                         fontSize = 11.5.sp,
@@ -947,7 +947,7 @@ fun FirefoxSheet(
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Text(
-                                        text = s.firefoxNoServersYet,
+                                        text = s.firefox.noServersYet,
                                         fontFamily = VazirmatnFontFamily,
                                         color = c.inkMuted,
                                         fontSize = 13.sp,
@@ -1003,18 +1003,18 @@ fun FirefoxSheet(
                 scope.launch {
                     val useEmail = FirefoxCoreManager.normalizeBrowserEmail(capturedEmail, email)
                     if (useEmail.isEmpty()) {
-                        browserError = s.firefoxEmailMissingError
-                        statusMsg = s.firefoxEmailMissingError
+                        browserError = s.firefox.emailMissingError
+                        statusMsg = s.firefox.emailMissingError
                         ScanManager.logExternal("Firefox login token captured but email missing", LogLevel.WARN)
                         return@launch
                     }
                     browserError = ""
-                    browserStatus = s.firefoxSessionCaptured
+                    browserStatus = s.firefox.sessionCaptured
                     ScanManager.logExternal("Firefox WebChannel session captured for $useEmail", LogLevel.OK)
                     FirefoxCoreManager.startBrowserSignIn(useEmail, sessionToken)
                         .onSuccess { started ->
                             signInState = started
-                            browserStatus = s.firefoxWaitingConfirm
+                            browserStatus = s.firefox.waitingConfirm
                             ScanManager.logExternal("Firefox browser sign-in started (id=${started.id.take(6)})", LogLevel.INFO)
                         }
                         .onFailure { err ->
@@ -1113,7 +1113,7 @@ fun FirefoxSheet(
                     color = c.surfaceElevated,
                 ) {
                     Text(
-                        text = s.firefoxCancel,
+                        text = s.firefox.cancel,
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
                         fontFamily = VazirmatnFontFamily,
                         color = c.inkPrimary,
@@ -1210,7 +1210,7 @@ private fun FirefoxAccountCard(
                                 )
                             } else {
                                 Text(
-                                    text = s.firefoxTapToUse,
+                                    text = s.firefox.tapToUse,
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.inkMuted,
                                     fontSize = 10.5.sp,
@@ -1222,7 +1222,7 @@ private fun FirefoxAccountCard(
                                     color = c.statusGreen.copy(alpha = if (c.isDark) 0.14f else 0.10f),
                                 ) {
                                     Text(
-                                        text = s.firefoxUnlimitedLabel,
+                                        text = s.firefox.unlimitedLabel,
                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                         fontFamily = VazirmatnFontFamily,
                                         color = c.statusGreen,
@@ -1303,7 +1303,7 @@ private fun FirefoxAccountCard(
                         )
                     }
                     Text(
-                        text = s.firefoxQuotaLeft(remGb),
+                        text = s.firefox.quotaLeft(remGb),
                         fontFamily = VazirmatnFontFamily,
                         color = c.inkMuted,
                         fontSize = 11.sp,
@@ -1570,7 +1570,7 @@ private fun FirefoxBrowserSignInDialog(
                                 }
                             }
                             Text(
-                                text = s.firefoxLoginBtn,
+                                text = s.firefox.loginBtn,
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkPrimary,
                                 fontSize = 15.sp,

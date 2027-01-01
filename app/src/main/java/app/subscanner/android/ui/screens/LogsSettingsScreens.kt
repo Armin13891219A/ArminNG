@@ -316,7 +316,7 @@ fun SettingsScreen(
     val reducedMotion = LocalReducedMotion.current
     val isFa = state.settings.language == AppLanguage.FA
     val cfg = state.settings
-    var settingsTab by rememberSaveable { mutableStateOf(SettingsTab.GENERAL) }
+    var settingsTab by rememberSaveable(stateSaver = app.subscanner.android.ui.components.enumSaver(SettingsTab.GENERAL)) { mutableStateOf(SettingsTab.GENERAL) }
 
     Column(
         modifier = Modifier
@@ -557,7 +557,7 @@ fun SettingsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(7.dp),
                                         ) {
                                             Text(
-                                                text = if (acc != null) acc.email.ifBlank { acc.name } else s.firefoxLoginBtn,
+                                                text = if (acc != null) acc.email.ifBlank { acc.name } else s.firefox.loginBtn,
                                                 fontFamily = if (acc != null) FontFamily.Monospace else VazirmatnFontFamily,
                                                 color = c.inkPrimary,
                                                 fontSize = if (acc != null) 13.sp else 14.sp,
@@ -572,7 +572,7 @@ fun SettingsScreen(
                                                     color = c.statusGreen.copy(alpha = if (c.isDark) 0.14f else 0.10f),
                                                 ) {
                                                     Text(
-                                                        text = s.firefoxUnlimitedLabel,
+                                                        text = s.firefox.unlimitedLabel,
                                                         modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
                                                         fontFamily = VazirmatnFontFamily,
                                                         color = c.statusGreen,
@@ -585,9 +585,9 @@ fun SettingsScreen(
                                         Text(
                                             text = if (acc != null && !acc.unlimited && acc.limitBytes > 0L) {
                                                 val remGb = "%.1f GB".format(acc.remainingBytes / (1024f * 1024f * 1024f))
-                                                "${s.firefoxQuotaLeft(remGb)} · ${s.firefoxSectionDesc}"
+                                                "${s.firefox.quotaLeft(remGb)} · ${s.firefox.sectionDesc}"
                                             } else {
-                                                s.firefoxSectionDesc
+                                                s.firefox.sectionDesc
                                             },
                                             fontFamily = VazirmatnFontFamily,
                                             color = c.inkMuted,
@@ -601,7 +601,7 @@ fun SettingsScreen(
                                 Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
                                 Spacer(Modifier.height(8.dp))
                                 Text(
-                                    text = s.firefoxNotice,
+                                    text = s.firefox.notice,
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.inkMuted,
                                     fontSize = 10.5.sp,

@@ -226,14 +226,14 @@ private fun TelegramChannelList(
             ) {
                 Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
                     Text(
-                        text = s.telegramTitle,
+                        text = s.telegram.title,
                         fontFamily = VazirmatnFontFamily,
                         color = c.inkPrimary,
                         fontSize = 24.sp,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = s.telegramSubtitle,
+                        text = s.telegram.subtitle,
                         fontFamily = VazirmatnFontFamily,
                         color = c.inkMuted,
                         fontSize = 11.5.sp,
@@ -275,7 +275,7 @@ private fun TelegramChannelList(
                     Box(modifier = Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text(
-                                text = s.telegramSearchHint,
+                                text = s.telegram.searchHint,
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkMuted,
                                 fontSize = 13.sp,
@@ -338,7 +338,7 @@ private fun TelegramChannelList(
                         .background(c.signalAmber),
                 )
                 Text(
-                    text = s.telegramCachedNote,
+                    text = s.telegram.cachedNote,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
                     fontSize = 12.sp,
@@ -346,7 +346,7 @@ private fun TelegramChannelList(
                     modifier = Modifier.weight(1f),
                 )
                 Text(
-                    text = s.telegramRetry,
+                    text = s.telegram.retry,
                     fontFamily = VazirmatnFontFamily,
                     color = c.accent,
                     fontSize = 12.sp,
@@ -383,7 +383,7 @@ private fun TelegramChannelList(
                                     amplitude = 2.2.dp,
                                 )
                                 Text(
-                                    text = s.telegramRefreshing,
+                                    text = s.telegram.refreshing,
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.inkMuted,
                                     fontSize = 12.sp,
@@ -403,16 +403,16 @@ private fun TelegramChannelList(
                         Spacer(Modifier.height(28.dp))
                         MinimalEmptyState(
                             title = if (state.error != null) {
-                                s.telegramErrorRemote
+                                s.telegram.errorRemote
                             } else {
-                                s.telegramEmptyTitle
+                                s.telegram.emptyTitle
                             },
                             subtitle = state.error?.let { errorText(it, s) }
-                                ?: s.telegramEmptySubtitle,
+                                ?: s.telegram.emptySubtitle,
                         )
                         Spacer(Modifier.height(14.dp))
                         PrimaryPillButton(
-                            text = s.telegramRetry,
+                            text = s.telegram.retry,
                             onClick = { TelegramFeedRepository.refresh() },
                             modifier = Modifier.widthIn(min = 150.dp),
                         )
@@ -422,8 +422,8 @@ private fun TelegramChannelList(
                     Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
                         Spacer(Modifier.height(28.dp))
                         MinimalEmptyState(
-                            title = s.telegramNoResultsTitle,
-                            subtitle = s.telegramNoResultsSubtitle,
+                            title = s.telegram.noResultsTitle,
+                            subtitle = s.telegram.noResultsSubtitle,
                         )
                     }
                 }
@@ -468,7 +468,7 @@ private fun TelegramChannelList(
             onImported = { profile ->
                 Toast.makeText(
                     context,
-                    s.telegramImportDone(profile.nickname),
+                    s.telegram.importDone(profile.nickname),
                     Toast.LENGTH_SHORT,
                 ).show()
             },
@@ -517,11 +517,11 @@ private fun TelegramStatusLine(state: TelegramFeedState, isFa: Boolean) {
         )
         Text(
             text = when {
-                state.loading || state.refreshing -> s.telegramRefreshing
+                state.loading || state.refreshing -> s.telegram.refreshing
                 profile != null && state.channels.isNotEmpty() ->
-                    "${profile.nickname} · ${s.telegramChannelsCount(state.channels.size)}"
+                    "${profile.nickname} · ${s.telegram.channelsCount(state.channels.size)}"
                 profile != null -> profile.nickname
-                else -> s.telegramSubtitle
+                else -> s.telegram.subtitle
             },
             fontFamily = VazirmatnFontFamily,
             color = c.inkSecondary,
@@ -533,7 +533,7 @@ private fun TelegramStatusLine(state: TelegramFeedState, isFa: Boolean) {
         )
         if (stats != null && stats.resolvers.isNotEmpty()) {
             Text(
-                text = "· " + s.telegramResolversHealthy(
+                text = "· " + s.telegram.resolversHealthy(
                     stats.healthyCount,
                     stats.resolvers.size,
                 ),
@@ -807,7 +807,7 @@ private fun TelegramChannelView(
                     amplitude = 2.2.dp,
                 )
                 Text(
-                    text = s.telegramLoadingPosts,
+                    text = s.telegram.loadingPosts,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkMuted,
                     fontSize = 11.5.sp,
@@ -830,13 +830,13 @@ private fun TelegramChannelView(
                     ) {
                         Spacer(Modifier.height(28.dp))
                         MinimalEmptyState(
-                            title = s.telegramNoPostsTitle,
+                            title = s.telegram.noPostsTitle,
                             subtitle = state.channelError?.let { errorText(it, s) }
-                                ?: s.telegramNoPostsSubtitle,
+                                ?: s.telegram.noPostsSubtitle,
                         )
                         Spacer(Modifier.height(14.dp))
                         PrimaryPillButton(
-                            text = s.telegramRetry,
+                            text = s.telegram.retry,
                             onClick = { TelegramFeedRepository.openChannel(channel) },
                             modifier = Modifier.widthIn(min = 150.dp),
                         )
@@ -913,7 +913,7 @@ private fun TelegramChannelView(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                                 ) {
                                     Text(
-                                        text = s.telegramCachedNote,
+                                        text = s.telegram.cachedNote,
                                         fontFamily = VazirmatnFontFamily,
                                         color = c.inkPrimary,
                                         fontSize = 12.sp,
@@ -921,7 +921,7 @@ private fun TelegramChannelView(
                                         modifier = Modifier.weight(1f),
                                     )
                                     Text(
-                                        text = s.telegramRetry,
+                                        text = s.telegram.retry,
                                         fontFamily = VazirmatnFontFamily,
                                         color = c.accent,
                                         fontSize = 12.sp,
@@ -951,8 +951,8 @@ private fun DateSeparator(timestampSec: Long, isFa: Boolean) {
         val nowSec = System.currentTimeMillis() / 1000L
         val zone = TimeZone.getDefault()
         when {
-            FeedTime.sameDay(timestampSec, nowSec, zone) -> s.telegramToday
-            FeedTime.sameDay(timestampSec, nowSec - 86_400L, zone) -> s.telegramYesterday
+            FeedTime.sameDay(timestampSec, nowSec, zone) -> s.telegram.today
+            FeedTime.sameDay(timestampSec, nowSec - 86_400L, zone) -> s.telegram.yesterday
             else -> SimpleDateFormat(
                 "d MMM yyyy",
                 if (isFa) Locale("fa") else Locale.ENGLISH,
@@ -1006,7 +1006,7 @@ private fun PostCard(message: FeedMessage, replyTarget: FeedMessage?, isFa: Bool
                     )
                     Column {
                         Text(
-                            text = s.telegramReplyLabel,
+                            text = s.telegram.replyLabel,
                             fontFamily = VazirmatnFontFamily,
                             color = c.accent,
                             fontSize = 10.5.sp,
@@ -1193,14 +1193,14 @@ private fun TelegramProfileSheet(
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    text = s.telegramProfileLabel,
+                    text = s.telegram.profileLabel,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = s.telegramSubtitle,
+                    text = s.telegram.subtitle,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkMuted,
                     fontSize = 12.sp,
@@ -1285,9 +1285,9 @@ private fun TelegramProfileSheet(
                             }
                             Text(
                                 text = if (profile.imported) {
-                                    s.telegramImportedProfile
+                                    s.telegram.importedProfile
                                 } else {
-                                    s.telegramDefaultProfile
+                                    s.telegram.defaultProfile
                                 },
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkMuted,
@@ -1318,14 +1318,14 @@ private fun TelegramProfileSheet(
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = s.telegramImportTitle,
+                    text = s.telegram.importTitle,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkPrimary,
                     fontSize = 14.5.sp,
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
-                    text = s.telegramImportDesc,
+                    text = s.telegram.importDesc,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkMuted,
                     fontSize = 12.sp,
@@ -1335,7 +1335,7 @@ private fun TelegramProfileSheet(
                     Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
                         if (importText.isEmpty()) {
                             Text(
-                                text = s.telegramImportHint,
+                                text = s.telegram.importHint,
                                 fontFamily = VazirmatnFontFamily,
                                 color = c.inkMuted,
                                 fontSize = 12.5.sp,
@@ -1370,7 +1370,7 @@ private fun TelegramProfileSheet(
                         fadeOut(tween(140)),
                 ) {
                     Text(
-                        text = s.telegramImportInvalid,
+                        text = s.telegram.importInvalid,
                         fontFamily = VazirmatnFontFamily,
                         color = c.statusRed,
                         fontSize = 12.sp,
@@ -1378,7 +1378,7 @@ private fun TelegramProfileSheet(
                     )
                 }
                 PrimaryPillButton(
-                    text = s.telegramImportBtn,
+                    text = s.telegram.importBtn,
                     onClick = {
                         val parsed = app.subscanner.android.core.FeedUriParser
                             .parse(importText)
@@ -1404,31 +1404,31 @@ private fun TelegramProfileSheet(
 // ---------------------------------------------------------------------
 
 private fun errorText(error: FeedError, s: Strings): String = when (error) {
-    is FeedError.DaemonMissing -> s.telegramErrorDaemonMissing
-    is FeedError.DaemonDied -> s.telegramErrorDaemonDied
-    is FeedError.Timeout -> s.telegramErrorTimeout
-    is FeedError.Remote -> s.telegramErrorRemote
+    is FeedError.DaemonMissing -> s.telegram.errorDaemonMissing
+    is FeedError.DaemonDied -> s.telegram.errorDaemonDied
+    is FeedError.Timeout -> s.telegram.errorTimeout
+    is FeedError.Remote -> s.telegram.errorRemote
 }
 
 private fun mediaLabel(kind: FeedMediaKind, s: Strings): String = when (kind) {
-    FeedMediaKind.IMAGE -> s.telegramMediaPhoto
-    FeedMediaKind.VIDEO -> s.telegramMediaVideo
-    FeedMediaKind.FILE -> s.telegramMediaFile
-    FeedMediaKind.AUDIO -> s.telegramMediaAudio
-    FeedMediaKind.STICKER -> s.telegramMediaSticker
-    FeedMediaKind.GIF -> s.telegramMediaGif
-    FeedMediaKind.POLL -> s.telegramMediaPoll
-    FeedMediaKind.CONTACT -> s.telegramMediaContact
-    FeedMediaKind.LOCATION -> s.telegramMediaLocation
+    FeedMediaKind.IMAGE -> s.telegram.mediaPhoto
+    FeedMediaKind.VIDEO -> s.telegram.mediaVideo
+    FeedMediaKind.FILE -> s.telegram.mediaFile
+    FeedMediaKind.AUDIO -> s.telegram.mediaAudio
+    FeedMediaKind.STICKER -> s.telegram.mediaSticker
+    FeedMediaKind.GIF -> s.telegram.mediaGif
+    FeedMediaKind.POLL -> s.telegram.mediaPoll
+    FeedMediaKind.CONTACT -> s.telegram.mediaContact
+    FeedMediaKind.LOCATION -> s.telegram.mediaLocation
 }
 
 private fun relativeLabel(timestampSec: Long, isFa: Boolean, s: Strings): String {
     val nowSec = System.currentTimeMillis() / 1000L
     return when (val rel = FeedTime.relative(timestampSec, nowSec)) {
-        is RelativeTime.Now -> s.telegramTimeNow
-        is RelativeTime.Minutes -> s.telegramTimeMinutes(rel.value)
-        is RelativeTime.Hours -> s.telegramTimeHours(rel.value)
-        is RelativeTime.Days -> s.telegramTimeDays(rel.value)
+        is RelativeTime.Now -> s.telegram.timeNow
+        is RelativeTime.Minutes -> s.telegram.timeMinutes(rel.value)
+        is RelativeTime.Hours -> s.telegram.timeHours(rel.value)
+        is RelativeTime.Days -> s.telegram.timeDays(rel.value)
         is RelativeTime.Absolute -> SimpleDateFormat(
             "d MMM",
             if (isFa) Locale("fa") else Locale.ENGLISH,

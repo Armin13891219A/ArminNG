@@ -46,6 +46,7 @@ import app.subscanner.android.scan.ScanManager
 import app.subscanner.android.ui.ExportHelper
 import app.subscanner.android.ui.components.AppTab
 import app.subscanner.android.ui.components.BottomNavBar
+import app.subscanner.android.ui.components.enumSaver
 import app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator
 import app.subscanner.android.ui.screens.ConfigsScreen
 import app.subscanner.android.ui.screens.CountryDetailSheet
@@ -71,9 +72,21 @@ class MainActivity : ComponentActivity() {
     private val pendingSharedText = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
+        // Drop retained saved state when the app version changed. Android
+        // keeps the task + savedInstanceState bundle across an in-app
+        // update, and bundles written by older (R8-obfuscated) builds can
+        // crash unparcelling on launch. Same-version rotation and
+        // process-death restore are unaffected.
+        val prefs = getSharedPreferences("subscanner_prefs", MODE_PRIVATE)
+        val lastSeenVersion = prefs.getInt("last_seen_version_code", -1)
+        val versionChanged = lastSeenVersion != BuildConfig.VERSION_CODE
+        if (versionChanged) {
+            prefs.edit().putInt("last_seen_version_code", BuildConfig.VERSION_CODE).apply()
+        }
+        val effectiveSavedState = if (versionChanged) null else savedInstanceState
+        super.onCreate(effectiveSavedState)
         enableEdgeToEdge()
-        if (savedInstanceState == null) {
+        if (effectiveSavedState == null) {
             pendingOpenTxtUri.value = extractIncomingTxtUri(intent)
             if (pendingOpenTxtUri.value == null) {
                 pendingSharedText.value = extractIncomingSharedText(intent)
@@ -161,12 +174,12 @@ private fun SubScannerRoot(
     val vpnState by VpnManager.state.collectAsStateWithLifecycle()
     val fxState by app.subscanner.android.firefox.FirefoxCoreManager.state.collectAsStateWithLifecycle()
 
-    var currentTab by rememberSaveable { mutableStateOf(AppTab.HOME) }
+    var currentTab by rememberSaveable(stateSaver = enumSaver(AppTab.HOME)) { mutableStateOf(AppTab.HOME) }
     var selectedCountryCode by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingSaveContent by remember { mutableStateOf<String?>(null) }
     var splitTunnelOpen by rememberSaveable { mutableStateOf(false) }
     var firefoxSheetOpen by rememberSaveable { mutableStateOf(false) }
-    var firefoxSheetTab by rememberSaveable { mutableStateOf(FirefoxSheetTab.ACCOUNTS) }
+    var firefoxSheetTab by rememberSaveable(stateSaver = enumSaver(FirefoxSheetTab.ACCOUNTS)) { mutableStateOf(FirefoxSheetTab.ACCOUNTS) }
     var pendingVpnNode by remember { mutableStateOf<VerifiedNode?>(null) }
     var pendingAutoBest by remember { mutableStateOf(false) }
     var backupDialogMode by rememberSaveable { mutableStateOf<String?>(null) } // "export" or "import"

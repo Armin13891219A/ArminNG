@@ -131,7 +131,7 @@ fun HomeScreen(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val reducedMotion = LocalReducedMotion.current
-    var mode by rememberSaveable { mutableStateOf(HomeMode.VPN) }
+    var mode by rememberSaveable(stateSaver = app.subscanner.android.ui.components.enumSaver(HomeMode.VPN)) { mutableStateOf(HomeMode.VPN) }
 
     val isConnected = vpnState.status == VpnStatus.CONNECTED
     val isBusy = vpnState.status == VpnStatus.CONNECTING || vpnState.status == VpnStatus.RECONNECTING
@@ -570,10 +570,10 @@ private fun VpnCockpitView(
                             Text(
                                 text = if (isFirefox) {
                                     when {
-                                        !fxState.hasAccount -> s.firefoxLoginBtn
-                                        fxState.selection == "fastest" -> "Firefox · ${s.firefoxFastest}"
+                                        !fxState.hasAccount -> s.firefox.loginBtn
+                                        fxState.selection == "fastest" -> "Firefox · ${s.firefox.fastest}"
                                         fxState.selectionName.isNotBlank() -> fxState.selectionName
-                                        else -> "Firefox · ${s.firefoxRecommended}"
+                                        else -> "Firefox · ${s.firefox.recommended}"
                                     }
                                 } else if (previewNode != null) {
                                     previewNode.country.ifBlank { previewNode.countryCode }
@@ -592,11 +592,11 @@ private fun VpnCockpitView(
                                 val subText = if (fxAcc != null) {
                                     val rem = if (!fxAcc.unlimited && fxAcc.limitBytes > 0L) {
                                         val gb = "%.1f GB".format(fxAcc.remainingBytes / (1024f * 1024f * 1024f))
-                                        " · ${s.firefoxQuotaLeft(gb)}"
+                                        " · ${s.firefox.quotaLeft(gb)}"
                                     } else ""
                                     "${fxAcc.email.ifBlank { fxAcc.name }}$rem"
                                 } else {
-                                    s.firefoxSwitchHint
+                                    s.firefox.switchHint
                                 }
                                 Text(
                                     text = subText,
