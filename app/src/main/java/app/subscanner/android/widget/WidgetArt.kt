@@ -94,14 +94,18 @@ object WidgetArt {
      * colors the app theme uses (ui/theme/Theme.kt). Surface/neutrals stay
      * on the system dynamic palette.
      */
-    fun palette(context: Context): Palette {
+    fun palette(context: Context, themeOverride: String? = null): Palette {
         val prefs = context.getSharedPreferences("subscanner_prefs", Context.MODE_PRIVATE)
         val systemNight = (context.resources.configuration.uiMode and
             Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val night = when (prefs.getString("theme_mode", "DARK")) {
-            "LIGHT" -> false
-            "SYSTEM" -> systemNight
-            else -> true // DARK (app default) and any unknown value
+        val night = when (themeOverride) {
+            "light" -> false
+            "dark" -> true
+            else -> when (prefs.getString("theme_mode", "DARK")) {
+                "LIGHT" -> false
+                "SYSTEM" -> systemNight
+                else -> true // DARK (app default) and any unknown value
+            }
         }
         fun sys(id: Int, fallback: Int): Int =
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getColor(id) else fallback
@@ -276,6 +280,42 @@ object WidgetArt {
         layout.draw(Canvas(bmp))
         synchronized(bitmapCache) { bitmapCache[cacheKey] = bmp }
         return bmp to (widthPx / (density * scale) to heightPx / (density * scale))
+    }
+
+    /**
+     * Single-line text bitmap ellipsized to [maxWidthDp] (1.5.1: the
+     * Telegram widget drew full-width headline bitmaps that overflowed
+     * and clipped on the home screen).
+     */
+    fun textBitmapFit(
+        context: Context,
+        text: String,
+        color: Int,
+        sizeSp: Float,
+        bold: Boolean = false,
+        maxWidthDp: Float,
+    ): Pair<Bitmap, Pair<Float, Float>> {
+        val density = context.resources.displayMetrics.density
+        val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color
+            textSize = sizeSp * density
+            typeface = typeface(
+                context,
+                if (bold) R.font.dastkhat_bold else R.font.dastkhat_medium,
+            )
+        }
+        val maxPx = maxWidthDp * density
+        val fitted = if (paint.measureText(text) <= maxPx) {
+            text
+        } else {
+            val ellipsis = "…"
+            var end = paint.breakText(
+                text, true, maxPx - paint.measureText(ellipsis), null,
+            )
+            if (end < 1) end = 1
+            text.substring(0, end).trimEnd() + ellipsis
+        }
+        return textBitmap(context, fitted, color, sizeSp, bold)
     }
 
     /** Signature wavy bar: sine stroke, filled part in state color, rest muted. */

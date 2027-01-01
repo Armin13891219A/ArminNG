@@ -10,6 +10,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"hash/crc32"
+	"io"
+	"net"
+	"net/http"
 	"os"
 	"strings"
 	"sync"
@@ -60,6 +64,13 @@ type daemon struct {
 	// Cached profile-pic directory, same policy as titles.
 	picsCache   []client.ProfilePicEntry
 	picsFetched time.Time
+	// Profile domain + passphrase, for the GitHub media relay
+	// (HMAC path segments + blob decryption key). Never logged.
+	domain string
+	key    string
+	// Cached relay discovery (GitHub repo), 1h TTL like upstream.
+	relayRepo    string
+	relayFetched time.Time
 }
 
 func (d *daemon) stopFetcher() {
@@ -132,6 +143,10 @@ func (d *daemon) init(p initParams) error {
 	f.SetFallbackEndpoints(p.SystemDns, p.DohEndpoints)
 
 	d.stopFetcher()
+	d.domain = strings.TrimSuffix(p.Domain, ".")
+	d.key = p.Key
+	d.relayRepo = ""
+	d.relayFetched = time.Time{}
 	d.titlesCache = nil
 	d.titlesFetched = time.Time{}
 	d.picsCache = nil
@@ -432,32 +447,62 @@ func (d *daemon) handle(req request) (any, error) {
 			return nil, fmt.Errorf("media: not initialized")
 		}
 		var p struct {
-			Channel int    `json:"channel"`
-			Blocks  int    `json:"blocks"`
-			CRC32   uint32 `json:"crc32"`
-			Size    int64  `json:"size"`
-			Path    string `json:"path"`
+			Channel     int    `json:"channel"`
+			Blocks      int    `json:"blocks"`
+			CRC32       uint32 `json:"crc32"`
+			Size        int64  `json:"size"`
+			RelayDNS    bool   `json:"relayDns"`
+			RelayGitHub bool   `json:"relayGitHub"`
+			Path        string `json:"path"`
 		}
 		if err := json.Unmarshal(req.Params, &p); err != nil {
 			return nil, fmt.Errorf("media: bad params: %w", err)
 		}
-		if p.Size > 20*1024*1024 {
-			return nil, fmt.Errorf("media: file too large (%d bytes, cap 20MB)", p.Size)
+		// GitHub relay carries up to ~30MB; DNS relay only <=100KB
+		// (server-side cap). 32MB ceiling for both.
+		if p.Size > 32*1024*1024 {
+			return nil, fmt.Errorf("media: file too large (%d bytes, cap 32MB)", p.Size)
 		}
-		if p.Path == "" || p.Blocks <= 0 {
-			return nil, fmt.Errorf("media: path and blocks are required")
+		if p.Path == "" {
+			return nil, fmt.Errorf("media: path is required")
 		}
-		if err := d.waitActive(240*time.Second, 8, 15*time.Second); err != nil {
-			return nil, err
+		dnsOK := p.Blocks > 0 && p.Channel > 0
+		if !dnsOK && !p.RelayGitHub {
+			return nil, fmt.Errorf("media: no relay available for this file")
 		}
-		data, err := d.fetcher.FetchMedia(d.ctx, uint16(p.Channel), uint16(p.Blocks), p.CRC32,
-			func(done, total int) {
-				emit(map[string]any{"progress": map[string]int{"done": done, "total": total}})
-			})
-		if err != nil {
-			return nil, err
+		progress := func(done, total int) {
+			emit(map[string]any{"progress": map[string]int{"done": done, "total": total}})
 		}
-		if int64(len(data)) > 20*1024*1024 {
+		var data []byte
+		var relayErr error
+		// GitHub relay first when flagged: it is the only path for
+		// >100KB media and far faster than DNS blocks for the rest.
+		if p.RelayGitHub && p.Size > 0 && p.CRC32 != 0 {
+			data, relayErr = d.fetchGitHubRelay(p.Size, p.CRC32, progress)
+			if relayErr != nil {
+				logLine("media: github relay failed, falling back: " + relayErr.Error())
+			}
+		}
+		if data == nil && dnsOK {
+			if err := d.waitActive(240*time.Second, 8, 15*time.Second); err != nil {
+				return nil, err
+			}
+			var err error
+			data, err = d.fetcher.FetchMedia(d.ctx, uint16(p.Channel), uint16(p.Blocks), p.CRC32, progress)
+			if err != nil {
+				if relayErr != nil {
+					return nil, fmt.Errorf("media: github relay: %v; dns relay: %w", relayErr, err)
+				}
+				return nil, err
+			}
+		}
+		if data == nil {
+			if relayErr != nil {
+				return nil, fmt.Errorf("media: github relay: %w", relayErr)
+			}
+			return nil, fmt.Errorf("media: no relay available for this file")
+		}
+		if int64(len(data)) > 32*1024*1024 {
 			return nil, fmt.Errorf("media: downloaded file too large (%d bytes)", len(data))
 		}
 		tmp := p.Path + ".tmp"
@@ -485,6 +530,145 @@ func (d *daemon) handle(req request) (any, error) {
 		return map[string]any{"ok": true}, nil
 	}
 	return nil, fmt.Errorf("unknown method %q", req.Method)
+}
+
+
+// fetchGitHubRelay downloads one media blob from the profile's GitHub
+// relay repo. Adapted from upstream thefeed internal/web/relay_info.go
+// (MIT, sartoopjj/thefeed @97372e4): repo discovered over DNS
+// (RelayInfoChannel), path segments HMAC'd with the passphrase, blob
+// is AES-256-GCM(nonce||ct||tag), verified by size + CRC32.
+func (d *daemon) fetchGitHubRelay(size int64, crc uint32, progress func(done, total int)) ([]byte, error) {
+	if d.domain == "" || d.key == "" {
+		return nil, fmt.Errorf("relay: profile domain/key unknown")
+	}
+	repo := d.relayRepo
+	if repo == "" || time.Since(d.relayFetched) > time.Hour {
+		if err := d.waitActive(120*time.Second, 1, 10*time.Second); err != nil {
+			return nil, err
+		}
+		ctx, cancel := context.WithTimeout(d.ctx, 60*time.Second)
+		info, err := d.fetcher.FetchRelayInfo(ctx)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("relay info: %w", err)
+		}
+		repo = info.GitHubRepo
+		d.relayRepo = repo
+		d.relayFetched = time.Now()
+	}
+	if repo == "" {
+		return nil, fmt.Errorf("relay: server has no GitHub relay")
+	}
+	relayKey, err := protocol.DeriveRelayKey(d.key)
+	if err != nil {
+		return nil, err
+	}
+	url := fmt.Sprintf("https://api.github.com/repos/%s/contents/%s/%s",
+		repo,
+		protocol.RelayDomainSegment(d.domain, d.key),
+		protocol.RelayObjectName(size, crc, d.key))
+	const aeadOverhead = protocol.NonceSize + 16
+	enc, err := fetchGitHubRaw(url, size+int64(aeadOverhead), func(read int64) {
+		// Report percent-scale progress (done/total bytes of plaintext).
+		done := read * size / (size + int64(aeadOverhead))
+		if done > size {
+			done = size
+		}
+		progress(int(done), int(size))
+	})
+	if err != nil {
+		d.relayRepo = ""
+		d.relayFetched = time.Time{}
+		return nil, err
+	}
+	body, err := protocol.DecryptRelayBlob(relayKey, enc)
+	if err != nil {
+		return nil, fmt.Errorf("relay decrypt: %w", err)
+	}
+	if int64(len(body)) != size || crc32.ChecksumIEEE(body) != crc {
+		return nil, fmt.Errorf("relay: hash/size mismatch")
+	}
+	progress(int(size), int(size))
+	return body, nil
+}
+
+var relayHTTPClient = &http.Client{
+	Timeout: 180 * time.Second,
+	Transport: &http.Transport{
+		DialContext: (&net.Dialer{
+			Timeout:   8 * time.Second,
+			KeepAlive: 30 * time.Second,
+		}).DialContext,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          4,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   8 * time.Second,
+		ResponseHeaderTimeout: 15 * time.Second,
+	},
+}
+
+func fetchGitHubRaw(url string, expectedSize int64, onProgress func(read int64)) ([]byte, error) {
+	req, err := http.NewRequest(http.MethodGet, url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "git-client/1.0")
+	req.Header.Set("Accept", "application/vnd.github.raw")
+	resp, err := relayHTTPClient.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode/100 != 2 {
+		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		if resp.StatusCode == http.StatusForbidden &&
+			resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, fmt.Errorf("github rate limit, try again later")
+		}
+		return nil, fmt.Errorf("github relay: %s — %s",
+			resp.Status, strings.TrimSpace(string(errBody)))
+	}
+	var src io.Reader = resp.Body
+	if onProgress != nil {
+		src = &progressReader{r: resp.Body, cb: onProgress}
+	}
+	target := resp.ContentLength
+	if target <= 0 {
+		target = expectedSize
+	}
+	if target > 0 && target <= expectedSize+1 {
+		body := make([]byte, target)
+		if _, err := io.ReadFull(src, body); err != nil {
+			return nil, err
+		}
+		return body, nil
+	}
+	body, err := io.ReadAll(io.LimitReader(src, expectedSize+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(body)) > expectedSize {
+		return nil, fmt.Errorf("github relay: body exceeds expected size")
+	}
+	return body, nil
+}
+
+type progressReader struct {
+	r    io.Reader
+	read int64
+	cb   func(read int64)
+}
+
+func (pr *progressReader) Read(p []byte) (int, error) {
+	n, err := pr.r.Read(p)
+	if n > 0 {
+		pr.read += int64(n)
+		if pr.cb != nil {
+			pr.cb(pr.read)
+		}
+	}
+	return n, err
 }
 
 func main() {

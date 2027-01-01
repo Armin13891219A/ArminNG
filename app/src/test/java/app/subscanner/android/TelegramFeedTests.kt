@@ -184,8 +184,9 @@ class TelegramFeedTests {
         assertTrue(parsed.mediaRelayDns)
         assertTrue(parsed.mediaDownloadable)
         assertEquals("کپشن", parsed.body)
-        // DNS relay off -> not downloadable.
+        // DNS relay off but GitHub relay on -> downloadable (1.5.1).
         val noDns = FeedTextParser.parse("[FILE]100:0,1:10000:3:abcd:x.pdf")
-        assertFalse(noDns.mediaDownloadable)
+        assertTrue(noDns.mediaDownloadable)
+        assertTrue(noDns.mediaRelayGitHub)
     }
 }

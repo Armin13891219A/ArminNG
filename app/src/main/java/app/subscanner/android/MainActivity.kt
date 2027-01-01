@@ -70,6 +70,9 @@ import kotlinx.coroutines.withContext
 /** Notification extra: open the Telegram tab. */
 const val EXTRA_OPEN_TELEGRAM = "app.subscanner.android.extra.OPEN_TELEGRAM"
 
+/** Widget extra: "timeline" or "channel:<name>" inside Telegram tab. */
+const val EXTRA_TELEGRAM_OPEN = "app.subscanner.android.extra.TELEGRAM_OPEN"
+
 class MainActivity : ComponentActivity() {
     private val pendingOpenTxtUri = mutableStateOf<Uri?>(null)
     private val pendingSharedText = mutableStateOf<String?>(null)
@@ -98,6 +101,10 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         pendingOpenTelegram.value =
             intent?.getBooleanExtra(EXTRA_OPEN_TELEGRAM, false) == true
+        intent?.getStringExtra(EXTRA_TELEGRAM_OPEN)?.let {
+            app.subscanner.android.core.TelegramFeedRepository
+                .pendingWidgetOpen = it
+        }
         if (effectiveSavedState == null) {
             pendingOpenTxtUri.value = extractIncomingTxtUri(intent)
             if (pendingOpenTxtUri.value == null) {
@@ -169,6 +176,10 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         if (intent.getBooleanExtra(EXTRA_OPEN_TELEGRAM, false)) {
             pendingOpenTelegram.value = true
+        }
+        intent.getStringExtra(EXTRA_TELEGRAM_OPEN)?.let {
+            app.subscanner.android.core.TelegramFeedRepository
+                .pendingWidgetOpen = it
         }
         val uri = extractIncomingTxtUri(intent)
         if (uri != null) {

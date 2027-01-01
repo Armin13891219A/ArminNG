@@ -219,6 +219,12 @@ data class TelegramFeedState(
     val postFontSizeSp: Float = 13.5f,
     /** Post bubble style: "card" | "flat" | "accent". */
     val bubbleStyle: String = "card",
+    /** Home-screen widget settings (persisted). */
+    val widgetSettings: TelegramWidgetSettings = TelegramWidgetSettings(),
+    /** Auto-download small photos (Armin: default OFF, 1.5.1). */
+    val autoDownloadPhotos: Boolean = false,
+    /** Auto-download cap in KB when enabled. */
+    val autoDownloadMaxKb: Int = 500,
 ) {
     val selectedProfile: FeedProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -574,14 +580,21 @@ data class ParsedFeedText(
     val mediaDnsBlocks: Int = 0,
     val mediaCrc32: Long = 0L,
     val mediaRelayDns: Boolean = false,
+    /** GitHub relay flag (flags[1]): server only puts <=100KB media on
+     *  the DNS relay; larger files live on the GitHub relay (1.5.1). */
+    val mediaRelayGitHub: Boolean = false,
+    /** Extra album items after the first marker line. */
+    val albumMedia: List<ParsedFeedText> = emptyList(),
     /** Message id this post replies to, when marked. */
     val replyToId: Long? = null,
     /** Clean caption/body text — never contains raw markers. */
     val body: String = "",
 ) {
     val mediaDownloadable: Boolean
-        get() = media != null && mediaRelayDns &&
-            mediaDnsChannel > 0 && mediaDnsBlocks > 0
+        get() = media != null && (
+            (mediaRelayDns && mediaDnsChannel > 0 && mediaDnsBlocks > 0) ||
+                (mediaRelayGitHub && mediaSizeBytes > 0L && mediaCrc32 != 0L)
+            )
 }
 
 object FeedTextParser {
@@ -618,29 +631,47 @@ object FeedTextParser {
             rest = if (nl >= 0) rest.substring(nl + 1) else ""
         }
 
+        // Album posts carry consecutive marker lines; parse them all so
+        // raw markers never leak into the caption (1.5.1).
+        val album = mutableListOf<ParsedFeedText>()
+        var first: ParsedFeedText? = null
+        while (true) {
+            val hit = mediaTags.entries.firstOrNull { rest.startsWith(it.key) }
+                ?: break
+            val (tag, kind) = hit.key to hit.value
+            val nl = rest.indexOf('\n')
+            val head = if (nl >= 0) rest.substring(tag.length, nl) else rest.substring(tag.length)
+            val caption = if (nl >= 0) rest.substring(nl + 1) else ""
+            val fields = head.trim().split(':')
+            val size = fields.getOrNull(0)?.toLongOrNull()
+            if (size == null || fields.size < 5) break
+            val flags = fields[1].split(',').map { it.trim() }
+            val item = ParsedFeedText(
+                media = kind,
+                mediaSizeBytes = size,
+                mediaFilename = fields.drop(5).joinToString(":").trim(),
+                mediaDnsChannel = fields.getOrNull(2)?.toIntOrNull() ?: 0,
+                mediaDnsBlocks = fields.getOrNull(3)?.toIntOrNull() ?: 0,
+                mediaCrc32 = fields.getOrNull(4)?.toLongOrNull(16) ?: 0L,
+                mediaRelayDns = flags.getOrNull(0) == "1",
+                mediaRelayGitHub = flags.getOrNull(1) == "1",
+            )
+            if (first == null) first = item else album += item
+            rest = caption
+        }
+        if (first != null) {
+            return first.copy(
+                albumMedia = album,
+                replyToId = replyToId,
+                body = rest.trim(),
+            )
+        }
         for ((tag, kind) in mediaTags) {
             if (!rest.startsWith(tag)) continue
             val nl = rest.indexOf('\n')
             val head = if (nl >= 0) rest.substring(tag.length, nl) else rest.substring(tag.length)
             val caption = if (nl >= 0) rest.substring(nl + 1) else ""
-            // Wire meta: <size>:<flags>:<dnsCh>:<dnsBlk>:<crc32hex>[:<filename>]
-            val fields = head.trim().split(':')
-            val size = fields.getOrNull(0)?.toLongOrNull()
-            return if (size != null && fields.size >= 5) {
-                // <size>:<f0,f1,...>:<dnsCh>:<dnsBlk>:<crc32hex>[:<filename>]
-                val flags = fields[1].split(',').map { it.trim() }
-                ParsedFeedText(
-                    media = kind,
-                    mediaSizeBytes = size,
-                    mediaFilename = fields.drop(5).joinToString(":").trim(),
-                    mediaDnsChannel = fields.getOrNull(2)?.toIntOrNull() ?: 0,
-                    mediaDnsBlocks = fields.getOrNull(3)?.toIntOrNull() ?: 0,
-                    mediaCrc32 = fields.getOrNull(4)?.toLongOrNull(16) ?: 0L,
-                    mediaRelayDns = flags.getOrNull(0) == "1",
-                    replyToId = replyToId,
-                    body = caption.trim(),
-                )
-            } else {
+            return run {
                 // Tag with free-text payload (poll question, contact, …):
                 // keep that text as part of the body, drop only the tag.
                 val inline = head.trim()
@@ -1156,6 +1187,59 @@ private class FeedDaemon(context: Context) {
 
 }
 
+/**
+ * Home-screen widget settings (1.5.1, Armin: widget had problems and
+ * needs real settings). Persisted in subscanner_prefs; the Glance
+ * widget reads them directly, the display sheet edits them.
+ */
+data class TelegramWidgetSettings(
+    /** "all" | "pinned" | "channel" */
+    val source: String = "all",
+    /** Channel name when source == "channel" (also tap target). */
+    val channelName: String = "",
+    /** Headlines to show, 1..6 (widget size may cap lower). */
+    val count: Int = 4,
+    /** "app" | "light" | "dark" */
+    val theme: String = "app",
+    /** Background opacity percent, 40..100. */
+    val opacityPercent: Int = 100,
+    /** Auto-refresh minutes; 0 = manual only. Android widget updates
+     *  are clamped to >=30min by the system regardless. */
+    val refreshMinutes: Int = 60,
+    /** "telegram" | "timeline" | "channel" */
+    val tapTarget: String = "telegram",
+) {
+    fun sanitized(): TelegramWidgetSettings = copy(
+        source = source.takeIf { it in setOf("all", "pinned", "channel") } ?: "all",
+        count = count.coerceIn(1, 6),
+        theme = theme.takeIf { it in setOf("app", "light", "dark") } ?: "app",
+        opacityPercent = opacityPercent.coerceIn(40, 100),
+        refreshMinutes = refreshMinutes.takeIf { it in setOf(0, 30, 60, 180, 360) } ?: 60,
+        tapTarget = tapTarget.takeIf {
+            it in setOf("telegram", "timeline", "channel")
+        } ?: "telegram",
+    )
+}
+
+/** Pure widget headline channel selection, unit-tested. */
+object FeedWidgetFilter {
+    fun channels(
+        channels: List<FeedChannel>,
+        hidden: Set<String>,
+        pinned: List<String>,
+        settings: TelegramWidgetSettings,
+    ): List<FeedChannel> {
+        val visible = FeedChannelFilter.visible(channels, hidden, pinned)
+        return when (settings.source) {
+            "pinned" -> visible.filter { it.name in pinned }
+                .ifEmpty { visible }
+            "channel" -> visible.filter { it.name == settings.channelName }
+                .ifEmpty { visible }
+            else -> visible
+        }
+    }
+}
+
 // ---------------------------------------------------------------------
 // Repository
 // ---------------------------------------------------------------------
@@ -1172,6 +1256,15 @@ object TelegramFeedRepository {
     private const val KEY_NOTIFIED = "feed_notified_last_msg"
     private const val KEY_FONT_SIZE = "feed_post_font_size"
     private const val KEY_BUBBLE_STYLE = "feed_bubble_style"
+    private const val KEY_WIDGET_SOURCE = "feed_widget_source"
+    private const val KEY_WIDGET_CHANNEL = "feed_widget_channel"
+    private const val KEY_WIDGET_COUNT = "feed_widget_count"
+    private const val KEY_WIDGET_THEME = "feed_widget_theme"
+    private const val KEY_WIDGET_OPACITY = "feed_widget_opacity"
+    private const val KEY_WIDGET_REFRESH_MIN = "feed_widget_refresh_min"
+    private const val KEY_WIDGET_TAP = "feed_widget_tap"
+    private const val KEY_AUTO_DL = "feed_auto_download_photos"
+    private const val KEY_AUTO_DL_KB = "feed_auto_download_max_kb"
     private const val NOTIFICATION_CHANNEL_ID = "telegram_feed_new_posts"
     private const val NOTIFICATION_ID = 4107
 
@@ -1227,12 +1320,53 @@ object TelegramFeedRepository {
         _state.update { it.copy(postFontSizeSp = sp) }
     }
 
+    /** Auto-download photos setting (persisted, default off). */
+    fun setAutoDownload(enabled: Boolean, maxKb: Int) {
+        val ctx = appContext ?: return
+        val cap = maxKb.coerceIn(50, 5120)
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putBoolean(KEY_AUTO_DL, enabled)
+            .putInt(KEY_AUTO_DL_KB, cap)
+            .apply()
+        _state.update {
+            it.copy(autoDownloadPhotos = enabled, autoDownloadMaxKb = cap)
+        }
+    }
+
     fun setBubbleStyle(style: String) {
         val ctx = appContext ?: return
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_BUBBLE_STYLE, style).apply()
         _state.update { it.copy(bubbleStyle = style) }
     }
+
+    /** Widget settings (persisted); widget redraws immediately. */
+    fun setWidgetSettings(settings: TelegramWidgetSettings) {
+        val ctx = appContext ?: return
+        val clean = settings.sanitized()
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit()
+            .putString(KEY_WIDGET_SOURCE, clean.source)
+            .putString(KEY_WIDGET_CHANNEL, clean.channelName)
+            .putInt(KEY_WIDGET_COUNT, clean.count)
+            .putString(KEY_WIDGET_THEME, clean.theme)
+            .putInt(KEY_WIDGET_OPACITY, clean.opacityPercent)
+            .putInt(KEY_WIDGET_REFRESH_MIN, clean.refreshMinutes)
+            .putString(KEY_WIDGET_TAP, clean.tapTarget)
+            .apply()
+        _state.update { it.copy(widgetSettings = clean) }
+        app.subscanner.android.widget.TelegramWidget.refresh(ctx)
+    }
+
+    /** Manual widget refresh from settings. */
+    fun refreshWidgetNow() {
+        val ctx = appContext ?: return
+        app.subscanner.android.widget.TelegramWidget.refresh(ctx)
+    }
+
+    /** Widget tap target waiting for TelegramScreen ("timeline" or
+     *  "channel:<name>"), consumed once. */
+    @Volatile
+    var pendingWidgetOpen: String? = null
 
     /**
      * The network's recursive DNS servers, for the daemon's system
@@ -1438,7 +1572,7 @@ object TelegramFeedRepository {
 
     /**
      * Download-on-tap media fetch over DNS. Writes to a cache file
-     * keyed by CRC32+filename; returns the file. Refuses >20MB.
+     * keyed by CRC32+filename; returns the file. Refuses >32MB (GitHub relay cap is ~30MB).
      * Progress is (done,total) blocks.
      */
     suspend fun downloadMedia(
@@ -1447,7 +1581,7 @@ object TelegramFeedRepository {
     ): File {
         val ctx = appContext ?: throw FeedDaemonException(FeedError.DaemonMissing)
         require(parsed.mediaDownloadable) { "media not downloadable" }
-        require(parsed.mediaSizeBytes <= 20L * 1024 * 1024) { "media too large" }
+        require(parsed.mediaSizeBytes <= 32L * 1024 * 1024) { "media too large" }
         val profile = _state.value.selectedProfile
             ?: throw FeedDaemonException(FeedError.DaemonMissing)
         val dir = File(ctx.filesDir, "telegram_media").apply { mkdirs() }
@@ -1471,6 +1605,8 @@ object TelegramFeedRepository {
                     put("blocks", parsed.mediaDnsBlocks)
                     put("crc32", parsed.mediaCrc32)
                     put("size", parsed.mediaSizeBytes)
+                    put("relayDns", parsed.mediaRelayDns)
+                    put("relayGitHub", parsed.mediaRelayGitHub)
                     put("path", dest.absolutePath)
                 },
                 timeoutMs = 600_000L,
@@ -2064,6 +2200,19 @@ object TelegramFeedRepository {
                 selectedProfileId = savedSelected,
                 postFontSizeSp = prefs.getFloat(KEY_FONT_SIZE, 13.5f),
                 bubbleStyle = prefs.getString(KEY_BUBBLE_STYLE, "card") ?: "card",
+                autoDownloadPhotos = prefs.getBoolean(KEY_AUTO_DL, false),
+                autoDownloadMaxKb = prefs.getInt(KEY_AUTO_DL_KB, 500)
+                    .coerceIn(50, 5120),
+                widgetSettings = TelegramWidgetSettings(
+                    source = prefs.getString(KEY_WIDGET_SOURCE, "all") ?: "all",
+                    channelName = prefs.getString(KEY_WIDGET_CHANNEL, "") ?: "",
+                    count = prefs.getInt(KEY_WIDGET_COUNT, 4),
+                    theme = prefs.getString(KEY_WIDGET_THEME, "app") ?: "app",
+                    opacityPercent = prefs.getInt(KEY_WIDGET_OPACITY, 100),
+                    refreshMinutes = prefs.getInt(KEY_WIDGET_REFRESH_MIN, 60),
+                    tapTarget = prefs.getString(KEY_WIDGET_TAP, "telegram")
+                        ?: "telegram",
+                ).sanitized(),
                 hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
                 pinnedChannels = savedSelected?.let { id -> loadPinned(id) } ?: emptyList(),
                 bookmarks = savedSelected?.let { id ->

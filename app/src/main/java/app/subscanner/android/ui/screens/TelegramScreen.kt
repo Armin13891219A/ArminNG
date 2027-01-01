@@ -36,6 +36,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -153,6 +155,7 @@ import app.subscanner.android.ui.components.SlidersIcon
 import app.subscanner.android.ui.components.ChevronStartIcon
 import app.subscanner.android.ui.components.CloseIcon
 import app.subscanner.android.ui.components.FileTxtIcon
+import app.subscanner.android.ui.components.GlobeIcon
 import app.subscanner.android.ui.components.LocationIcon
 import app.subscanner.android.ui.components.MachinedCard
 import app.subscanner.android.ui.components.MinimalEmptyState
@@ -203,9 +206,38 @@ fun TelegramScreen(language: AppLanguage) {
 
     var openChannelName by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingJumpMessageId by rememberSaveable { mutableStateOf<Long?>(null) }
+    // Hoisted so Back from a channel returns to the All timeline at
+    // the exact scroll position (1.5.1).
+    val timelineListState = rememberSaveable(
+        saver = androidx.compose.foundation.lazy.LazyListState.Saver,
+    ) { androidx.compose.foundation.lazy.LazyListState() }
 
     LaunchedEffect(Unit) {
         TelegramFeedRepository.ensureLoaded(context)
+        // Widget tap target: channel:<name> opens that channel here;
+        // "timeline" is consumed by the channel list view switch.
+        val pending = TelegramFeedRepository.pendingWidgetOpen
+        if (pending != null && pending.startsWith("channel:")) {
+            TelegramFeedRepository.pendingWidgetOpen = null
+            val name = pending.removePrefix("channel:")
+            openChannelName = name
+            state.channels.firstOrNull { it.name == name }?.let {
+                TelegramFeedRepository.openChannel(it)
+            }
+        }
+    }
+    // Channels may arrive after the widget tap (cold start cache load).
+    LaunchedEffect(state.channels) {
+        val pending = TelegramFeedRepository.pendingWidgetOpen
+        if (pending != null && pending.startsWith("channel:")) {
+            val name = pending.removePrefix("channel:")
+            val ch = state.channels.firstOrNull { it.name == name }
+            if (ch != null) {
+                TelegramFeedRepository.pendingWidgetOpen = null
+                openChannelName = name
+                TelegramFeedRepository.openChannel(ch)
+            }
+        }
     }
     DisposableEffect(Unit) {
         TelegramFeedRepository.setTelegramTabOpen(true)
@@ -245,6 +277,7 @@ fun TelegramScreen(language: AppLanguage) {
                 TelegramChannelList(
                     state = state,
                     isFa = isFa,
+                    timelineListState = timelineListState,
                     onOpenChannel = { ch ->
                         pendingJumpMessageId = null
                         openChannelName = ch.name
@@ -279,6 +312,7 @@ fun TelegramScreen(language: AppLanguage) {
 private fun TelegramChannelList(
     state: TelegramFeedState,
     isFa: Boolean,
+    timelineListState: androidx.compose.foundation.lazy.LazyListState,
     onOpenChannel: (FeedChannel) -> Unit,
     onOpenMessage: (FeedChannel, Long) -> Unit = { _, _ -> },
 ) {
@@ -292,6 +326,12 @@ private fun TelegramChannelList(
     var menuChannelName by rememberSaveable { mutableStateOf<String?>(null) }
     var hiddenDialogOpen by rememberSaveable { mutableStateOf(false) }
     var feedView by rememberSaveable { mutableStateOf("channels") }
+    LaunchedEffect(Unit) {
+        if (TelegramFeedRepository.pendingWidgetOpen == "timeline") {
+            TelegramFeedRepository.pendingWidgetOpen = null
+            feedView = "timeline"
+        }
+    }
     var debouncedQuery by remember { mutableStateOf("") }
     LaunchedEffect(query) {
         delay(250L)
@@ -518,7 +558,8 @@ private fun TelegramChannelList(
                     TelegramTimeline(
                         state = state,
                         isFa = isFa,
-                        onOpenChannel = onOpenChannel,
+                        listState = timelineListState,
+                        onOpenMessage = onOpenMessage,
                     )
                 }
                 feedView == "bookmarks" -> {
@@ -920,7 +961,8 @@ private fun TimelineChannelLabel(
 private fun TelegramTimeline(
     state: TelegramFeedState,
     isFa: Boolean,
-    onOpenChannel: (FeedChannel) -> Unit,
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    onOpenMessage: (FeedChannel, Long) -> Unit,
 ) {
     val s = LocalStrings.current
     val posts = remember(state.channels, state.messages, state.hiddenChannels) {
@@ -940,6 +982,7 @@ private fun TelegramTimeline(
         return
     }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 124.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
@@ -959,7 +1002,13 @@ private fun TelegramTimeline(
                 bubbleStyle = state.bubbleStyle,
                 footerChannel = item.channel,
                 footerAvatarPath = state.avatars[FeedAvatarKey.of(item.channel.name)],
-                onFooterChannelClick = { onOpenChannel(item.channel) },
+                // Tap anywhere except media/links: open the channel
+                // scrolled to this exact post (highlighted); Back
+                // returns here with scroll preserved (1.5.1).
+                onCardClick = { onOpenMessage(item.channel, item.message.id) },
+                onFooterChannelClick = {
+                    onOpenMessage(item.channel, item.message.id)
+                },
             )
         }
     }
@@ -1852,6 +1901,8 @@ private fun PostCard(
     footerChannel: FeedChannel? = null,
     footerAvatarPath: String? = null,
     onFooterChannelClick: (() -> Unit)? = null,
+    /** Timeline tap: open channel at this post. Null in channel view. */
+    onCardClick: (() -> Unit)? = null,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -1862,6 +1913,7 @@ private fun PostCard(
     // state is NOT system-selectable, so long-press opens only our
     // menu — never the Android selection toolbar alongside it.
     var selecting by rememberSaveable(message.id) { mutableStateOf(false) }
+    var linkMenuUrl by rememberSaveable(message.id) { mutableStateOf<String?>(null) }
     val parsed = remember(message.id, message.text) { FeedTextParser.parse(message.text) }
     val replyParsed = remember(replyTarget?.id, replyTarget?.text) {
         replyTarget?.let { FeedTextParser.parse(it.text) }
@@ -1906,7 +1958,9 @@ private fun PostCard(
                 cardHeight = coords.size.height
             }
             .combinedClickable(
-                onClick = { if (selecting) selecting = false },
+                onClick = {
+                    if (selecting) selecting = false else onCardClick?.invoke()
+                },
                 onLongClick = { openMenu() },
             ),
         cornerRadius = if (bubbleStyle == "flat") 10.dp else 18.dp,
@@ -1975,10 +2029,37 @@ private fun PostCard(
                 if (parsed.mediaDownloadable) {
                     MediaDownloadBlock(parsed = parsed, isFa = isFa)
                 } else {
+                    // Never a silent no-op tap (1.5.1): explain why this
+                    // media cannot download over DNS.
+                    val ctx = LocalContext.current
+                    val strings = LocalStrings.current
+                    Box(
+                        modifier = Modifier.clickable {
+                            Toast.makeText(
+                                ctx,
+                                strings.telegram.mediaUnavailable,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        },
+                    ) {
+                        MediaChip(
+                            kind = parsed.media,
+                            sizeBytes = parsed.mediaSizeBytes,
+                            filename = parsed.mediaFilename,
+                            isFa = isFa,
+                        )
+                    }
+                }
+            }
+
+            parsed.albumMedia.forEach { item ->
+                if (item.mediaDownloadable) {
+                    MediaDownloadBlock(parsed = item, isFa = isFa)
+                } else if (item.media != null) {
                     MediaChip(
-                        kind = parsed.media,
-                        sizeBytes = parsed.mediaSizeBytes,
-                        filename = parsed.mediaFilename,
+                        kind = item.media,
+                        sizeBytes = item.mediaSizeBytes,
+                        filename = item.mediaFilename,
                         isFa = isFa,
                     )
                 }
@@ -2027,13 +2108,7 @@ private fun PostCard(
                         highlightQuery = highlightQuery,
                         fontSizeSp = fontSizeSp,
                         selectable = false,
-                        onLinkClick = { url ->
-                            runCatching {
-                                context.startActivity(
-                                    Intent(Intent.ACTION_VIEW, Uri.parse(url)),
-                                )
-                            }
-                        },
+                        onLinkClick = { url -> linkMenuUrl = url },
                         onLongPress = { openMenu() },
                     )
                 }
@@ -2223,6 +2298,40 @@ private fun PostCard(
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(postUrl)))
                     }
+                },
+            ),
+        )
+    }
+
+    val linkUrl = linkMenuUrl
+    if (linkUrl != null) {
+        PostContextMenu(
+            cardLeft = cardLeft,
+            cardTop = cardTop,
+            cardWidth = cardWidth,
+            cardHeight = cardHeight,
+            onDismiss = { linkMenuUrl = null },
+            items = listOf(
+                PostMenuItem(
+                    label = s.telegram.linkOpenBrowser,
+                    icon = { GlobeIcon(color = c.accent, size = 19.dp) },
+                ) {
+                    runCatching {
+                        context.startActivity(
+                            Intent(Intent.ACTION_VIEW, Uri.parse(linkUrl)),
+                        )
+                    }
+                },
+                PostMenuItem(
+                    label = s.telegram.linkCopy,
+                    icon = { CopyIcon(color = c.inkSecondary, size = 19.dp) },
+                ) {
+                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                        as? ClipboardManager
+                    cm?.setPrimaryClip(ClipData.newPlainText("link", linkUrl))
+                    Toast.makeText(
+                        context, s.telegram.linkCopied, Toast.LENGTH_SHORT,
+                    ).show()
                 },
             ),
         )
@@ -2484,42 +2593,64 @@ private fun MediaDownloadBlock(parsed: ParsedFeedText, isFa: Boolean) {
     val s = LocalStrings.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val feedState by TelegramFeedRepository.state.collectAsStateWithLifecycle()
     var progress by remember(parsed.mediaCrc32) { mutableStateOf<Int?>(null) }
     var error by remember(parsed.mediaCrc32) { mutableStateOf<String?>(null) }
     var savedFile by remember(parsed.mediaCrc32) { mutableStateOf<File?>(null) }
+    var autoAttempted by remember(parsed.mediaCrc32) { mutableStateOf(false) }
     val kind = parsed.media ?: return
-    val tooLarge = parsed.mediaSizeBytes > 20L * 1024 * 1024
+    val tooLarge = parsed.mediaSizeBytes > 32L * 1024 * 1024
+
+    fun startDownload(saveCopy: Boolean) {
+        if (progress != null || tooLarge || savedFile != null) return
+        error = null
+        progress = 0
+        scope.launch {
+            try {
+                val file = TelegramFeedRepository.downloadMedia(parsed) { done, total ->
+                    progress = if (total > 0) done * 100 / total else 0
+                }
+                savedFile = file
+                if (saveCopy &&
+                    kind != FeedMediaKind.IMAGE &&
+                    kind != FeedMediaKind.STICKER &&
+                    kind != FeedMediaKind.GIF
+                ) {
+                    val ok = withContext(Dispatchers.IO) {
+                        saveToDownloads(context, file, parsed.mediaFilename)
+                    }
+                    Toast.makeText(
+                        context,
+                        if (ok) s.telegram.mediaSaved else s.telegram.mediaFailed,
+                        Toast.LENGTH_SHORT,
+                    ).show()
+                }
+            } catch (e: Exception) {
+                error = s.telegram.mediaFailed
+            } finally {
+                progress = null
+            }
+        }
+    }
+
+    // Auto-download small photos when enabled (default OFF, 1.5.1).
+    LaunchedEffect(
+        feedState.autoDownloadPhotos, feedState.autoDownloadMaxKb,
+        parsed.mediaCrc32,
+    ) {
+        if (!autoAttempted && feedState.autoDownloadPhotos &&
+            kind == FeedMediaKind.IMAGE &&
+            parsed.mediaSizeBytes in 1..(feedState.autoDownloadMaxKb * 1024L)
+        ) {
+            autoAttempted = true
+            startDownload(saveCopy = false)
+        }
+    }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Box(
             modifier = Modifier.clickable(enabled = progress == null && !tooLarge) {
-                error = null
-                progress = 0
-                scope.launch {
-                    try {
-                        val file = TelegramFeedRepository.downloadMedia(parsed) { done, total ->
-                            progress = if (total > 0) done * 100 / total else 0
-                        }
-                        savedFile = file
-                        if (kind != FeedMediaKind.IMAGE &&
-                            kind != FeedMediaKind.STICKER &&
-                            kind != FeedMediaKind.GIF
-                        ) {
-                            val ok = withContext(Dispatchers.IO) {
-                                saveToDownloads(context, file, parsed.mediaFilename)
-                            }
-                            Toast.makeText(
-                                context,
-                                if (ok) s.telegram.mediaSaved else s.telegram.mediaFailed,
-                                Toast.LENGTH_SHORT,
-                            ).show()
-                        }
-                    } catch (e: Exception) {
-                        error = s.telegram.mediaFailed
-                    } finally {
-                        progress = null
-                    }
-                }
+                startDownload(saveCopy = true)
             },
         ) {
             MediaChip(
@@ -2709,6 +2840,7 @@ private fun TelegramDisplaySheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -2764,6 +2896,244 @@ private fun TelegramDisplaySheet(
                     onClick = { TelegramFeedRepository.setBubbleStyle("accent") },
                 )
             }
+
+            // ---- Auto-download photos (1.5.1, default off) ----
+            Text(
+                text = s.telegram.autoDownloadLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = s.telegram.autoDownloadHint,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.autoDownloadOff,
+                    selected = !state.autoDownloadPhotos,
+                    onClick = {
+                        TelegramFeedRepository.setAutoDownload(
+                            false, state.autoDownloadMaxKb,
+                        )
+                    },
+                )
+                FeedViewChip(
+                    label = s.telegram.autoDownloadOn,
+                    selected = state.autoDownloadPhotos,
+                    onClick = {
+                        TelegramFeedRepository.setAutoDownload(
+                            true, state.autoDownloadMaxKb,
+                        )
+                    },
+                )
+            }
+            if (state.autoDownloadPhotos) {
+                Text(
+                    text = s.telegram.autoDownloadCapLabel,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkSecondary,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(100, 500, 1024, 2048).forEach { kb ->
+                        FeedViewChip(
+                            label = if (kb >= 1024) "${kb / 1024} MB" else "$kb KB",
+                            selected = state.autoDownloadMaxKb == kb,
+                            onClick = {
+                                TelegramFeedRepository.setAutoDownload(true, kb)
+                            },
+                        )
+                    }
+                }
+            }
+
+            // ---- Home-screen widget settings (1.5.1) ----
+            val ws = state.widgetSettings
+            fun updateWidget(
+                next: app.subscanner.android.core.TelegramWidgetSettings,
+            ) = TelegramFeedRepository.setWidgetSettings(next)
+
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+            Text(
+                text = s.telegram.widgetSettingsTitle,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = s.telegram.widgetSourceLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.widgetSourceAll,
+                    selected = ws.source == "all",
+                    onClick = { updateWidget(ws.copy(source = "all")) },
+                )
+                FeedViewChip(
+                    label = s.telegram.widgetSourcePinned,
+                    selected = ws.source == "pinned",
+                    onClick = { updateWidget(ws.copy(source = "pinned")) },
+                )
+                FeedViewChip(
+                    label = s.telegram.widgetSourceChannel,
+                    selected = ws.source == "channel",
+                    onClick = {
+                        updateWidget(
+                            ws.copy(
+                                source = "channel",
+                                channelName = ws.channelName.ifBlank {
+                                    state.visibleChannels.firstOrNull()?.name
+                                        ?: ""
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            if (ws.source == "channel" || ws.tapTarget == "channel") {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.visibleChannels, key = { it.name }) { ch ->
+                        FeedViewChip(
+                            label = ch.title,
+                            selected = ws.channelName == ch.name,
+                            onClick = {
+                                updateWidget(ws.copy(channelName = ch.name))
+                            },
+                        )
+                    }
+                }
+            }
+            Text(
+                text = s.telegram.widgetCountLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(2, 3, 4, 5, 6).forEach { n ->
+                    FeedViewChip(
+                        label = n.toString(),
+                        selected = ws.count == n,
+                        onClick = { updateWidget(ws.copy(count = n)) },
+                    )
+                }
+            }
+            Text(
+                text = s.telegram.widgetThemeLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.widgetThemeApp,
+                    selected = ws.theme == "app",
+                    onClick = { updateWidget(ws.copy(theme = "app")) },
+                )
+                FeedViewChip(
+                    label = s.telegram.widgetThemeLight,
+                    selected = ws.theme == "light",
+                    onClick = { updateWidget(ws.copy(theme = "light")) },
+                )
+                FeedViewChip(
+                    label = s.telegram.widgetThemeDark,
+                    selected = ws.theme == "dark",
+                    onClick = { updateWidget(ws.copy(theme = "dark")) },
+                )
+            }
+            Text(
+                text = s.telegram.widgetOpacityLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(50, 70, 85, 100).forEach { pct ->
+                    FeedViewChip(
+                        label = "$pct%",
+                        selected = ws.opacityPercent == pct,
+                        onClick = {
+                            updateWidget(ws.copy(opacityPercent = pct))
+                        },
+                    )
+                }
+            }
+            Text(
+                text = s.telegram.widgetRefreshLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    0 to s.telegram.widgetRefreshManual,
+                    30 to "30m",
+                    60 to "1h",
+                    180 to "3h",
+                    360 to "6h",
+                ).forEach { (mins, label) ->
+                    FeedViewChip(
+                        label = label,
+                        selected = ws.refreshMinutes == mins,
+                        onClick = {
+                            updateWidget(ws.copy(refreshMinutes = mins))
+                        },
+                    )
+                }
+            }
+            Text(
+                text = s.telegram.widgetTapLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.widgetTapTelegram,
+                    selected = ws.tapTarget == "telegram",
+                    onClick = { updateWidget(ws.copy(tapTarget = "telegram")) },
+                )
+                FeedViewChip(
+                    label = s.telegram.widgetTapTimeline,
+                    selected = ws.tapTarget == "timeline",
+                    onClick = { updateWidget(ws.copy(tapTarget = "timeline")) },
+                )
+                FeedViewChip(
+                    label = s.telegram.widgetTapChannel,
+                    selected = ws.tapTarget == "channel",
+                    onClick = {
+                        updateWidget(
+                            ws.copy(
+                                tapTarget = "channel",
+                                channelName = ws.channelName.ifBlank {
+                                    state.visibleChannels.firstOrNull()?.name
+                                        ?: ""
+                                },
+                            ),
+                        )
+                    },
+                )
+            }
+            PrimaryPillButton(
+                text = s.telegram.widgetRefreshNow,
+                onClick = { TelegramFeedRepository.refreshWidgetNow() },
+                modifier = Modifier.fillMaxWidth(),
+            )
         }
     }
 }
