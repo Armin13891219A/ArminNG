@@ -226,6 +226,10 @@ func (d *daemon) handle(req request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
+		// Real channel titles from TitlesChannel (0xFFF9). Optional:
+		// FetchTitles returns an empty map when unsupported/unreachable,
+		// and the UI falls back to the @username.
+		titles, _ := d.fetcher.FetchTitles(d.ctx)
 		type channel struct {
 			Index       int    `json:"index"`
 			Name        string `json:"name"`
@@ -239,20 +243,31 @@ func (d *daemon) handle(req request) (any, error) {
 			if ch.ChatType != protocol.ChatTypeChannel {
 				continue // public Telegram channels only
 			}
+			displayName := ch.DisplayName
+			if displayName == "" {
+				displayName = titles[ch.Name]
+			}
+			if displayName == "" {
+				displayName = titles[strings.TrimPrefix(ch.Name, "@")]
+			}
+			if displayName == "" {
+				displayName = titles["@"+strings.TrimPrefix(ch.Name, "@")]
+			}
 			channels = append(channels, channel{
 				// Wire channel numbers are 1-based: channel 0 is metadata
 				// itself, metadata.Channels[i] is fetched as channel i+1.
 				Index:       i + 1,
 				Name:        ch.Name,
-				DisplayName: ch.DisplayName,
+				DisplayName: displayName,
 				Blocks:      int(ch.Blocks),
 				LastMsgID:   ch.LastMsgID,
 				ContentHash: ch.ContentHash,
 			})
 		}
 		return map[string]any{
-			"nextFetch": meta.NextFetch,
-			"channels":  channels,
+			"nextFetch":   meta.NextFetch,
+			"channels":    channels,
+			"titlesCount": len(titles),
 		}, nil
 
 	case "channel":

@@ -149,7 +149,12 @@ object ScanManager {
     @Volatile
     private var lastScanFile: File? = null
 
-    private val autoStartedOnLaunch = AtomicBoolean(false)
+    /** When the last scan (auto or manual) finished in this process; 0 = never. */
+    @Volatile
+    private var lastScanFinishedAtMs = 0L
+
+    /** Serializes autoStartOnLaunch so two relaunches cannot double-start. */
+    private val autoScanLock = Any()
 
     @Volatile
     private var cancelRequested = false
@@ -1506,17 +1511,26 @@ object ScanManager {
 
     fun autoStartOnLaunch(context: Context) {
         init(context)
-        if (autoStartedOnLaunch.get() || _state.value.isRunning) return
-        val links = _state.value.privateSubs.map { it.url }.distinct()
-        val localFiles = _state.value.importedFiles
-        if (links.isEmpty() && localFiles.isEmpty()) return
-        if (!autoStartedOnLaunch.compareAndSet(false, true)) return
-        appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
-        // Single unified scan covers both Countries and every sub/file card.
-        startScan(context, preserveExistingResults = true)
-        // Refresh private sub quota/expiry metadata only (no duplicate ping queue).
-        _state.value.privateSubs.forEach { sub ->
-            refreshPrivateSub(sub.id)
+        synchronized(autoScanLock) {
+            // Relaunching while the process stayed alive must rescan once the
+            // previous scan is stale (>30 min), not only on a cold start.
+            if (!AutoScanPolicy.shouldAutoScan(
+                    nowMs = System.currentTimeMillis(),
+                    lastScanFinishedAtMs = lastScanFinishedAtMs,
+                    isRunning = _state.value.isRunning,
+                )
+            ) return
+            val links = _state.value.privateSubs.map { it.url }.distinct()
+            val localFiles = _state.value.importedFiles
+            if (links.isEmpty() && localFiles.isEmpty()) return
+            appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
+            // Single unified scan covers both Countries and every sub/file card.
+            // startScan itself refuses a second concurrent run.
+            if (!startScan(context, preserveExistingResults = true)) return
+            // Refresh private sub quota/expiry metadata only (no duplicate ping queue).
+            _state.value.privateSubs.forEach { sub ->
+                refreshPrivateSub(sub.id)
+            }
         }
     }
 
@@ -1597,6 +1611,7 @@ object ScanManager {
                 appendLog("Scan stopped.", LogLevel.INFO)
             }
         }
+        lastScanFinishedAtMs = System.currentTimeMillis()
         job?.cancel()
         appContext?.let { ScanForegroundService.stop(it, stoppedGen) }
         val st = _state.value
@@ -1690,6 +1705,7 @@ object ScanManager {
             var notifySuccess: Boolean? = null
             synchronized(scanLock) {
                 if (gen == scanGeneration.get()) {
+                    lastScanFinishedAtMs = System.currentTimeMillis()
                     xrayEngine.stopActive()
                     _state.update { it.copy(isRunning = false, probingSubIds = it.probingSubIds - activeSourceIds) }
                     scanJob = null
@@ -1773,6 +1789,20 @@ object ScanManager {
         if (!isScanActive(gen)) return
 
         if (subUrls.isEmpty() && rawUniqueLines.isEmpty()) {
+            // No URL resolved (offline / normalize failed): fall back to each
+            // sub's cached configs instead of scanning nothing.
+            for (sub in privateSubs) {
+                if (sub.cachedConfigs.isNotEmpty()) {
+                    rawUniqueLines.addAll(sub.cachedConfigs)
+                    recordSourceLines(sub.id, sub.cachedConfigs)
+                    appendLog(
+                        "No reachable URL for ${sub.name} · using ${sub.cachedConfigs.size} cached configs",
+                        LogLevel.WARN,
+                    )
+                }
+            }
+        }
+        if (subUrls.isEmpty() && rawUniqueLines.isEmpty()) {
             if (preserveExistingResults) {
                 appendLog("Auto-scan skipped: no reachable sources right now · previous results kept.", LogLevel.WARN)
                 _state.update { it.copy(stage = ScanStage.DONE, progress = 1f) }
@@ -1801,7 +1831,15 @@ object ScanManager {
                     async(Dispatchers.IO) {
                         fetchSem.withPermit {
                             if (!isScanActive(gen)) return@withPermit url to emptyList()
-                            val list = fetcher.fetchConfigs(url) { msg, lvl -> appendLog(msg, lvl) }
+                            var list = fetcher.fetchConfigs(url) { msg, lvl -> appendLog(msg, lvl) }
+                            if (list.isEmpty() && isScanActive(gen)) {
+                                // One short-delay retry: a single empty/timeout
+                                // fetch must not zero out a whole subscription.
+                                delay(1_200)
+                                if (isScanActive(gen)) {
+                                    list = fetcher.fetchConfigs(url) { msg, lvl -> appendLog(msg, lvl) }
+                                }
+                            }
                             val done = fetchedDone.incrementAndGet()
                             val frac = 0.05f + (done.toFloat() / totalUrls.coerceAtLeast(1)) * 0.11f
                             _state.update { it.copy(progress = frac) }
@@ -1822,6 +1860,30 @@ object ScanManager {
                 rawUniqueLines.addAll(list)
                 subOwnersByResolvedUrl[url]?.forEach { ownerId ->
                     recordSourceLines(ownerId, list)
+                }
+            }
+            // Owners whose every URL still returned nothing fall back to their
+            // cached configs (ownership already seeded above), so they are
+            // scanned now instead of waiting for a manual Scan All.
+            val fetchedByOwner = HashMap<String, Int>()
+            fetchedPairs.forEach { (url, list) ->
+                subOwnersByResolvedUrl[url]?.forEach { ownerId ->
+                    fetchedByOwner[ownerId] = (fetchedByOwner[ownerId] ?: 0) + list.size
+                }
+            }
+            val fallbackOwners = ScanFetchFallback.ownersNeedingFallback(
+                ownerIds = privateSubs.map { it.id },
+                fetchedCountByOwner = fetchedByOwner,
+                cachedCountByOwner = privateSubs.associate { it.id to it.cachedConfigs.size },
+            )
+            for (sub in privateSubs) {
+                if (sub.id in fallbackOwners) {
+                    rawUniqueLines.addAll(sub.cachedConfigs)
+                    recordSourceLines(sub.id, sub.cachedConfigs)
+                    appendLog(
+                        "Fetch returned no configs for ${sub.name} · using ${sub.cachedConfigs.size} cached configs",
+                        LogLevel.WARN,
+                    )
                 }
             }
         }
@@ -2207,5 +2269,36 @@ object ScanManager {
             val next = (st.logs + entry).let { if (it.size > MAX_LOGS) it.takeLast(MAX_LOGS) else it }
             st.copy(logs = next)
         }
+    }
+}
+
+/** Pure auto-scan staleness policy (unit-tested). */
+object AutoScanPolicy {
+    const val STALE_AFTER_MS: Long = 30L * 60L * 1000L
+
+    /**
+     * Auto-scan on launch when no scan is running and either none finished
+     * yet in this process ([lastScanFinishedAtMs] <= 0) or the last one
+     * finished more than [STALE_AFTER_MS] ago.
+     */
+    fun shouldAutoScan(nowMs: Long, lastScanFinishedAtMs: Long, isRunning: Boolean): Boolean {
+        if (isRunning) return false
+        if (lastScanFinishedAtMs <= 0L) return true
+        return nowMs - lastScanFinishedAtMs > STALE_AFTER_MS
+    }
+}
+
+/** Pure cached-config fallback selection (unit-tested). */
+object ScanFetchFallback {
+    /**
+     * Owners that fetched zero configs across all their URLs but have
+     * cached configs to scan instead.
+     */
+    fun ownersNeedingFallback(
+        ownerIds: List<String>,
+        fetchedCountByOwner: Map<String, Int>,
+        cachedCountByOwner: Map<String, Int>,
+    ): Set<String> = ownerIds.filterTo(LinkedHashSet()) { id ->
+        (fetchedCountByOwner[id] ?: 0) <= 0 && (cachedCountByOwner[id] ?: 0) > 0
     }
 }

@@ -1,6 +1,11 @@
 package app.subscanner.android.ui.screens
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.graphics.BitmapFactory
 import android.os.Build
 import android.os.Environment
@@ -79,7 +84,11 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDirection
@@ -93,6 +102,7 @@ import app.subscanner.android.core.FeedChannel
 import app.subscanner.android.core.FeedError
 import app.subscanner.android.core.FeedMediaKind
 import app.subscanner.android.core.FeedMessage
+import app.subscanner.android.core.FeedPostSearch
 import app.subscanner.android.core.FeedProfile
 import app.subscanner.android.core.FeedTextParser
 import app.subscanner.android.core.FeedTime
@@ -131,6 +141,13 @@ import kotlinx.coroutines.withContext
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+
+/**
+ * Bidi-isolate an @username so it renders LTR-correct inside an RTL
+ * paragraph while staying on the paragraph's start edge (same edge as
+ * the channel title in both FA and EN).
+ */
+private fun bidiIsolate(text: String): String = "\u2066$text\u2069"
 
 /**
  * Telegram tab: public channel posts over DNS (thefeed core).
@@ -220,7 +237,7 @@ private fun TelegramChannelList(
 
     var menuChannelName by rememberSaveable { mutableStateOf<String?>(null) }
     var hiddenDialogOpen by rememberSaveable { mutableStateOf(false) }
-    val filtered = remember(state.channels, state.hiddenChannels, query) {
+    val filtered = remember(state.channels, state.hiddenChannels, state.pinnedChannels, query) {
         val visible = state.visibleChannels
         val q = query.trim().lowercase()
         if (q.isEmpty()) {
@@ -480,7 +497,21 @@ private fun TelegramChannelList(
                         ),
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
-                        items(filtered, key = { it.name }) { channel ->
+                        val pinnedPart = filtered.filter { it.name in state.pinnedChannels }
+                        val restPart = filtered.filterNot { it.name in state.pinnedChannels }
+                        if (pinnedPart.isNotEmpty()) {
+                            item(key = "pinned-header") {
+                                Text(
+                                    text = s.telegram.pinnedSection,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+                                )
+                            }
+                        }
+                        items(pinnedPart + restPart, key = { it.name }) { channel ->
                             Box(
                                 Modifier.animateItem(
                                     fadeInSpec = tween(180),
@@ -495,6 +526,7 @@ private fun TelegramChannelList(
                                     state = state,
                                     channel = channel,
                                     isFa = isFa,
+                                    pinned = channel.name in state.pinnedChannels,
                                     onClick = { onOpenChannel(channel) },
                                     onLongClick = { menuChannelName = channel.name },
                                 )
@@ -518,20 +550,35 @@ private fun TelegramChannelList(
                 )
             },
             text = {
-                Text(
-                    text = menuChannel.name,
-                    fontFamily = VazirmatnFontFamily,
-                    color = c.inkMuted,
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    TelegramFeedRepository.hideChannel(menuChannel)
-                    menuChannelName = null
-                }) {
-                    Text(s.telegram.hideChannel, fontFamily = VazirmatnFontFamily)
+                Column {
+                    Text(
+                        text = bidiIsolate(menuChannel.name),
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(onClick = {
+                        TelegramFeedRepository.togglePinChannel(menuChannel)
+                        menuChannelName = null
+                    }) {
+                        Text(
+                            if (menuChannel.name in state.pinnedChannels) {
+                                s.telegram.unpinChannel
+                            } else {
+                                s.telegram.pinChannel
+                            },
+                            fontFamily = VazirmatnFontFamily,
+                        )
+                    }
+                    TextButton(onClick = {
+                        TelegramFeedRepository.hideChannel(menuChannel)
+                        menuChannelName = null
+                    }) {
+                        Text(s.telegram.hideChannel, fontFamily = VazirmatnFontFamily)
+                    }
                 }
             },
+            confirmButton = {},
             dismissButton = {
                 TextButton(onClick = { menuChannelName = null }) {
                     Text(s.telegram.cancel, fontFamily = VazirmatnFontFamily)
@@ -568,7 +615,7 @@ private fun TelegramChannelList(
                                     overflow = TextOverflow.Ellipsis,
                                 )
                                 Text(
-                                    text = channel.name,
+                                    text = bidiIsolate(channel.name),
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.inkMuted,
                                     fontSize = 11.sp,
@@ -688,6 +735,7 @@ private fun ChannelRow(
     state: TelegramFeedState,
     channel: FeedChannel,
     isFa: Boolean,
+    pinned: Boolean = false,
     onClick: () -> Unit,
     onLongClick: () -> Unit = {},
 ) {
@@ -699,10 +747,10 @@ private fun ChannelRow(
         preview?.let { FeedTextParser.parse(it.text) }
     }
     val previewText = when {
-        parsed == null -> channel.name
+        parsed == null -> bidiIsolate(channel.name)
         parsed.body.isNotBlank() -> parsed.body.replace('\n', ' ')
         parsed.media != null -> mediaLabel(parsed.media, s)
-        else -> channel.name
+        else -> bidiIsolate(channel.name)
     }
 
     MachinedCard(
@@ -731,6 +779,17 @@ private fun ChannelRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false),
                     )
+                    if (pinned) {
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = s.telegram.pinnedBadge,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
                     if (unread) {
                         Spacer(Modifier.width(7.dp))
                         Box(
@@ -872,6 +931,10 @@ private fun TelegramChannelView(
     val messages = state.messages[channel.name].orEmpty()
     val loading = state.channelLoading == channel.name
     val listState = rememberLazyListState()
+    var postQuery by rememberSaveable(channel.name) { mutableStateOf("") }
+    val displayMessages = remember(messages, postQuery) {
+        FeedPostSearch.filter(messages, postQuery)
+    }
 
     // Newest at the bottom, like Telegram; land there on open/refresh.
     LaunchedEffect(channel.name, messages.size) {
@@ -904,18 +967,17 @@ private fun TelegramChannelView(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-                    Text(
-                        text = channel.name,
-                        fontFamily = VazirmatnFontFamily,
-                        color = c.inkMuted,
-                        fontSize = 11.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        textAlign = TextAlign.Start,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
+                // Same start edge as the title in RTL and LTR: no forced
+                // LTR layout direction (that pushed @name to the left edge
+                // in FA); bidi isolation keeps the @username itself correct.
+                Text(
+                    text = bidiIsolate(channel.name),
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             HeaderIconButton(
                 onClick = { TelegramFeedRepository.openChannel(channel) },
@@ -924,6 +986,57 @@ private fun TelegramChannelView(
                     color = if (loading) c.accent else c.inkPrimary,
                     size = 16.dp,
                 )
+            }
+        }
+        // Search inside this channel's loaded posts.
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            SearchIcon(color = c.inkMuted, size = 15.dp)
+            Box(modifier = Modifier.weight(1f)) {
+                if (postQuery.isEmpty()) {
+                    Text(
+                        text = s.telegram.searchPostsHint,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 12.5.sp,
+                    )
+                }
+                BasicTextField(
+                    value = postQuery,
+                    onValueChange = { postQuery = it },
+                    singleLine = true,
+                    textStyle = TextStyle(
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 12.5.sp,
+                    ),
+                    cursorBrush = SolidColor(c.accent),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+            if (postQuery.isNotBlank()) {
+                Text(
+                    text = s.telegram.searchResultsCount(displayMessages.size),
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+                Box(
+                    modifier = Modifier
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .clickable { postQuery = "" },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CloseIcon(color = c.inkMuted, size = 13.dp)
+                }
             }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
@@ -1002,7 +1115,7 @@ private fun TelegramChannelView(
                         verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         itemsIndexed(
-                            messages,
+                            displayMessages,
                             key = { _, msg -> "${channel.name}:${msg.id}" },
                         ) { index, msg ->
                             Column(
@@ -1015,7 +1128,7 @@ private fun TelegramChannelView(
                                     fadeOutSpec = tween(140),
                                 ),
                             ) {
-                                val prev = messages.getOrNull(index - 1)
+                                val prev = displayMessages.getOrNull(index - 1)
                                 if (msg.timestampSec > 0L &&
                                     (prev == null || prev.timestampSec <= 0L ||
                                         !FeedTime.sameDay(prev.timestampSec, msg.timestampSec, zone))
@@ -1028,10 +1141,12 @@ private fun TelegramChannelView(
                                 }
                                 PostCard(
                                     message = msg,
+                                    channelName = channel.name,
                                     replyTarget = messages.firstOrNull {
                                         it.id == FeedTextParser.parse(msg.text).replyToId
                                     },
                                     isFa = isFa,
+                                    highlightQuery = postQuery.trim(),
                                 )
                             }
                         }
@@ -1111,16 +1226,30 @@ private fun DateSeparator(timestampSec: Long, isFa: Boolean) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun PostCard(message: FeedMessage, replyTarget: FeedMessage?, isFa: Boolean) {
+private fun PostCard(
+    message: FeedMessage,
+    channelName: String,
+    replyTarget: FeedMessage?,
+    isFa: Boolean,
+    highlightQuery: String = "",
+) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
+    val context = LocalContext.current
+    var actionsOpen by rememberSaveable(message.id) { mutableStateOf(false) }
     val parsed = remember(message.id, message.text) { FeedTextParser.parse(message.text) }
     val replyParsed = remember(replyTarget?.id, replyTarget?.text) {
         replyTarget?.let { FeedTextParser.parse(it.text) }
     }
 
-    MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+    MachinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .combinedClickable(onClick = {}, onLongClick = { actionsOpen = true }),
+        cornerRadius = 18.dp,
+    ) {
         Column(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1181,7 +1310,7 @@ private fun PostCard(message: FeedMessage, replyTarget: FeedMessage?, isFa: Bool
             if (parsed.body.isNotBlank()) {
                 SelectionContainer {
                     Text(
-                        text = parsed.body,
+                        text = highlightedBody(parsed.body, highlightQuery, c.accent.copy(alpha = 0.35f)),
                         fontFamily = VazirmatnFontFamily,
                         color = c.inkPrimary,
                         fontSize = 13.5.sp,
@@ -1191,11 +1320,23 @@ private fun PostCard(message: FeedMessage, replyTarget: FeedMessage?, isFa: Bool
                 }
             }
 
-            if (message.timestampSec > 0L) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End,
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.End,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "⋯",
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { actionsOpen = true }
+                        .padding(horizontal = 8.dp, vertical = 2.dp),
+                )
+                if (message.timestampSec > 0L) {
                     Text(
                         text = timeLabel(message.timestampSec, isFa),
                         fontFamily = VazirmatnFontFamily,
@@ -1205,6 +1346,81 @@ private fun PostCard(message: FeedMessage, replyTarget: FeedMessage?, isFa: Bool
                     )
                 }
             }
+        }
+    }
+
+    if (actionsOpen) {
+        val body = parsed.body
+        val postUrl = "https://t.me/${channelName.removePrefix("@")}/${message.id}"
+        AlertDialog(
+            onDismissRequest = { actionsOpen = false },
+            title = {
+                Text(
+                    text = bidiIsolate(channelName),
+                    fontFamily = VazirmatnFontFamily,
+                    fontWeight = FontWeight.Bold,
+                )
+            },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        val cm = context.getSystemService(Context.CLIPBOARD_SERVICE)
+                            as? ClipboardManager
+                        cm?.setPrimaryClip(ClipData.newPlainText("post", body))
+                        Toast.makeText(context, s.telegram.postCopied, Toast.LENGTH_SHORT).show()
+                        actionsOpen = false
+                    }) {
+                        Text(s.telegram.postCopy, fontFamily = VazirmatnFontFamily)
+                    }
+                    TextButton(onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_TEXT, body.ifBlank { postUrl })
+                        }
+                        runCatching {
+                            context.startActivity(Intent.createChooser(send, s.telegram.postShare))
+                        }
+                        actionsOpen = false
+                    }) {
+                        Text(s.telegram.postShare, fontFamily = VazirmatnFontFamily)
+                    }
+                    TextButton(onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse(postUrl)),
+                            )
+                        }
+                        actionsOpen = false
+                    }) {
+                        Text(s.telegram.postOpenInTelegram, fontFamily = VazirmatnFontFamily)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionsOpen = false }) {
+                    Text(s.telegram.cancel, fontFamily = VazirmatnFontFamily)
+                }
+            },
+        )
+    }
+}
+
+/** Body text with search matches highlighted (plain when no query). */
+private fun highlightedBody(body: String, query: String, highlight: Color): AnnotatedString {
+    if (query.isBlank()) return AnnotatedString(body)
+    return buildAnnotatedString {
+        var from = 0
+        while (from < body.length) {
+            val idx = body.indexOf(query, from, ignoreCase = true)
+            if (idx < 0) {
+                append(body.substring(from))
+                break
+            }
+            append(body.substring(from, idx))
+            withStyle(SpanStyle(background = highlight)) {
+                append(body.substring(idx, idx + query.length))
+            }
+            from = idx + query.length
         }
     }
 }

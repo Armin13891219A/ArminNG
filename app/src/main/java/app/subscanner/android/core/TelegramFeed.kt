@@ -186,6 +186,8 @@ data class TelegramFeedState(
     val channels: List<FeedChannel> = emptyList(),
     /** Channel names the user hid for the selected profile. */
     val hiddenChannels: Set<String> = emptySet(),
+    /** Channel names the user pinned for the selected profile, pin order. */
+    val pinnedChannels: List<String> = emptyList(),
     /** channel name -> cached messages, oldest first. */
     val messages: Map<String, List<FeedMessage>> = emptyMap(),
     /** channel name -> highest message id the user has seen. */
@@ -207,16 +209,40 @@ data class TelegramFeedState(
         messages[channel.name]?.maxByOrNull { it.id }
 
     val visibleChannels: List<FeedChannel>
-        get() = FeedChannelFilter.visible(channels, hiddenChannels)
+        get() = FeedChannelFilter.visible(channels, hiddenChannels, pinnedChannels)
 
     val hiddenChannelList: List<FeedChannel>
         get() = channels.filter { it.name in hiddenChannels }
 }
 
-/** Pure hide-filter, unit-tested. */
+/** Pure hide/pin ordering, unit-tested. */
 object FeedChannelFilter {
-    fun visible(channels: List<FeedChannel>, hidden: Set<String>): List<FeedChannel> =
-        if (hidden.isEmpty()) channels else channels.filterNot { it.name in hidden }
+    /**
+     * Visible channels with pinned ones first (in pin order, hidden or
+     * unknown pins dropped), then the rest in server order.
+     */
+    fun visible(
+        channels: List<FeedChannel>,
+        hidden: Set<String>,
+        pinned: List<String> = emptyList(),
+    ): List<FeedChannel> {
+        val shown = if (hidden.isEmpty()) channels else channels.filterNot { it.name in hidden }
+        if (pinned.isEmpty()) return shown
+        val byName = shown.associateBy { it.name }
+        val pinnedShown = pinned.mapNotNull { byName[it] }
+        val pinnedNames = pinnedShown.mapTo(HashSet()) { it.name }
+        return pinnedShown + shown.filterNot { it.name in pinnedNames }
+    }
+}
+
+/** Pure in-channel post search, unit-tested. */
+object FeedPostSearch {
+    /** Posts whose visible body contains [query] (case-insensitive). */
+    fun filter(messages: List<FeedMessage>, query: String): List<FeedMessage> {
+        val q = query.trim()
+        if (q.isEmpty()) return messages
+        return messages.filter { FeedTextParser.parse(it.text).body.contains(q, ignoreCase = true) }
+    }
 }
 
 private fun JSONArray?.toStringList(): List<String> {
@@ -654,6 +680,7 @@ object TelegramFeedRepository {
     private const val KEY_SEEN = "feed_seen_last_msg"
     private const val KEY_HEALTHY = "feed_healthy_resolvers"
     private const val KEY_HIDDEN = "feed_hidden_channels"
+    private const val KEY_PINNED = "feed_pinned_channels"
 
     // Conservative step up from 1.4.4 (6/2/10): qps also caps in-flight
     // chunk requests in the daemon, so 8 parallelizes fetches a bit
@@ -749,6 +776,7 @@ object TelegramFeedRepository {
             it.copy(
                 selectedProfileId = profile.id,
                 hiddenChannels = loadHidden(profile.id),
+                pinnedChannels = loadPinned(profile.id),
                 channels = emptyList(),
                 messages = emptyMap(),
                 error = null,
@@ -905,8 +933,43 @@ object TelegramFeedRepository {
     fun hideChannel(channel: FeedChannel) {
         val profile = _state.value.selectedProfile ?: return
         val next = _state.value.hiddenChannels + channel.name
-        _state.update { it.copy(hiddenChannels = next) }
+        val nextPinned = _state.value.pinnedChannels - channel.name
+        _state.update { it.copy(hiddenChannels = next, pinnedChannels = nextPinned) }
         saveHidden(profile.id, next)
+        savePinned(profile.id, nextPinned)
+    }
+
+    /** Pins/unpins a channel (persisted per profile, pin order kept). */
+    fun togglePinChannel(channel: FeedChannel) {
+        val profile = _state.value.selectedProfile ?: return
+        val current = _state.value.pinnedChannels
+        val next = if (channel.name in current) {
+            current - channel.name
+        } else {
+            current + channel.name
+        }
+        _state.update { it.copy(pinnedChannels = next) }
+        savePinned(profile.id, next)
+    }
+
+    private fun loadPinned(profileId: String): List<String> {
+        val ctx = appContext ?: return emptyList()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_PINNED, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONObject(raw).optJSONArray(profileId) ?: JSONArray()
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { n -> n.isNotBlank() } }
+                .distinct()
+        }.getOrDefault(emptyList())
+    }
+
+    private fun savePinned(profileId: String, pinned: List<String>) {
+        val ctx = appContext ?: return
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val root = runCatching { JSONObject(prefs.getString(KEY_PINNED, "{}") ?: "{}") }
+            .getOrDefault(JSONObject())
+        root.put(profileId, JSONArray(pinned))
+        prefs.edit().putString(KEY_PINNED, root.toString()).apply()
     }
 
     fun unhideChannel(channel: FeedChannel) {
@@ -1021,6 +1084,7 @@ object TelegramFeedRepository {
                 profiles = all,
                 selectedProfileId = selected,
                 hiddenChannels = selected?.let { loadHidden(it) } ?: st.hiddenChannels,
+                pinnedChannels = selected?.let { loadPinned(it) } ?: st.pinnedChannels,
                 daemonVersion = hello.optString("version"),
             )
         }
@@ -1142,6 +1206,7 @@ object TelegramFeedRepository {
                 profiles = imported,
                 selectedProfileId = savedSelected,
                 hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
+                pinnedChannels = savedSelected?.let { id -> loadPinned(id) } ?: emptyList(),
             )
         }
         // Cache for the last selected profile (if it is an imported one

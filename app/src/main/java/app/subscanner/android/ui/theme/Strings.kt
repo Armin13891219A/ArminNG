@@ -74,6 +74,16 @@ data class TelegramStrings(
     val mediaSaved: String,
     val mediaFailed: String,
     val mediaTooLarge: String,
+    val pinChannel: String,
+    val unpinChannel: String,
+    val pinnedSection: String,
+    val pinnedBadge: String,
+    val postCopy: String,
+    val postCopied: String,
+    val postShare: String,
+    val postOpenInTelegram: String,
+    val searchPostsHint: String,
+    val searchResultsCount: (Int) -> String,
 )
 
 
@@ -670,6 +680,16 @@ data class Strings(
                 mediaSaved = "Saved to Downloads",
                 mediaFailed = "Download failed — tap to retry",
                 mediaTooLarge = "File is larger than 20 MB",
+                pinChannel = "Pin channel",
+                unpinChannel = "Unpin channel",
+                pinnedSection = "Pinned",
+                pinnedBadge = "Pinned",
+                postCopy = "Copy text",
+                postCopied = "Copied",
+                postShare = "Share",
+                postOpenInTelegram = "Open in Telegram",
+                searchPostsHint = "Search in this channel…",
+                searchResultsCount = { n -> "$n matching posts" },
             ),
         )
 
@@ -1005,6 +1025,16 @@ data class Strings(
                 mediaSaved = "توی دانلودها ذخیره شد",
                 mediaFailed = "دانلود نشد — دوباره بزن",
                 mediaTooLarge = "فایل بزرگ‌تر از ۲۰ مگه",
+                pinChannel = "سنجاق کردن کانال",
+                unpinChannel = "برداشتن سنجاق",
+                pinnedSection = "سنجاق‌شده‌ها",
+                pinnedBadge = "سنجاق‌شده",
+                postCopy = "کپی متن",
+                postCopied = "کپی شد",
+                postShare = "اشتراک‌گذاری",
+                postOpenInTelegram = "باز کردن در تلگرام",
+                searchPostsHint = "جستجو در این کانال…",
+                searchResultsCount = { n -> "$n پست پیدا شد" },
             ),
         )
 

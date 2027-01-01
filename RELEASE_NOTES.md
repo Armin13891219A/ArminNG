@@ -1,20 +1,27 @@
-# ArminNg v1.4.6 (versionCode 61)
+# ArminNg v1.4.7 (versionCode 62)
 
-Telegram tab speed + customization, from Armin's feedback on 1.4.5:
-the 20 qps / scatter 3 tuning felt slower on his network, so the rate
-is now a conservative 8 qps / scatter 2 / 8s timeout (qps also caps
-in-flight chunk requests in the daemon), and posts for the first
-visible channels are prefetched in the background after the channel
-list loads, so opening them is instant from cache. Long-press a
-channel to hide it (persisted per feed profile, unhide from the
-hidden-channels list). Channels still come from the feed server
-profile — a single channel cannot be added by username; importing a
-thefeed:// config adds another server with its own channel set. The
-bottom-nav Telegram icon is now the real Telegram logo glyph.
-Media attachments download on tap over DNS (verified end-to-end:
-CRC-checked FetchMedia; photos inline, files saved to Downloads,
-20MB cap); no auto image loading.
-Delta update from v1.4.5 (versionCode 60) is included below; Drive
+Auto-scan + Telegram fixes and features, from Armin's feedback on 1.4.6:
+
+- **Auto-scan actually rescans:** relaunching the app while its process
+  stayed alive never rescanned (one-shot launch flag). Now it rescans
+  when the last scan finished more than 30 minutes ago (never while a
+  scan is running). A subscription fetch that returns empty/times out
+  is retried once, then falls back to that sub's cached configs, so a
+  flaky fetch no longer leaves a sub unscanned until a manual Scan All.
+- **Telegram header alignment:** the @username under the channel title
+  was forced to the left edge in Persian; it now sits on the same start
+  edge as the title in both RTL and LTR, bidi-isolated.
+- **Real channel titles:** the feed daemon now fetches the titles
+  channel (0xFFF9) and shows real display names instead of @usernames
+  where the server provides them.
+- **Pin channels:** long-press a channel to pin/unpin it; pinned
+  channels stay in their own section on top (persisted per profile).
+- **Post actions:** long-press a post (or tap ⋯) to copy its text,
+  share it, or open it in Telegram (t.me/<channel>/<id>).
+- **Search in channel:** filter the loaded posts of the open channel,
+  with a match count and highlighted matches.
+
+Delta update from v1.4.6 (versionCode 61) is included below; Drive
 fallback, Ed25519 manifest verification, SHA-256 and signer pinning
 are unchanged.
 
@@ -23,10 +30,10 @@ are unchanged.
 - ترتیب انتشار: اول جایگزینی APKها و دلتاها در درایو، بعد مانیفست درایو، بعد ریلیز گیت‌هاب — تا پنجره میرور قدیمی پیش نیاید (اپ در هر حال SHA-256 را چک می‌کند و اگر میرور قدیمی باشد به گیت‌هاب برمی‌گردد).
 
 ## فایل‌های انتشار
-- `ArminNg-1.4.6-arm64-v8a-release.apk` — گوشی‌های اندروید ۶۴ بیتی
-- `ArminNg-1.4.6-armeabi-v7a-release.apk` — گوشی‌های اندروید ۳۲ بیتی
-- `ArminNg-arm64-v8a-v60-to-v61.ssdelta` — پچ دلتا
-- `ArminNg-armeabi-v7a-v60-to-v61.ssdelta` — پچ دلتا
+- `ArminNg-1.4.7-arm64-v8a-release.apk` — گوشی‌های اندروید ۶۴ بیتی
+- `ArminNg-1.4.7-armeabi-v7a-release.apk` — گوشی‌های اندروید ۳۲ بیتی
+- `ArminNg-arm64-v8a-v61-to-v62.ssdelta` — پچ دلتا
+- `ArminNg-armeabi-v7a-v61-to-v62.ssdelta` — پچ دلتا
 - `version-release.json` — مانیفست آپدیت امضاشده با Ed25519 (شامل driveUrlها)
 - `SHA256SUMS.txt` — هش‌های SHA-256 فایل‌ها
 
