@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.4.5-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.4.6-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -30,7 +30,7 @@
 - ✅ **三个引擎** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE，自动故障转移 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 当前版本：**Android 1.4.5**（versionCode 60）· **Windows 2.1.0**（x64）。Android 的 `applicationId` 仍为 `app.subscanner.android`，以保证更新与备份兼容。
+> 📌 当前版本：**Android 1.4.6**（versionCode 61）· **Windows 2.1.0**（x64）。Android 的 `applicationId` 仍为 `app.subscanner.android`，以保证更新与备份兼容。
 
 <a id="features"></a>
 ## 💡 功能
@@ -53,7 +53,7 @@
 <a id="install"></a>
 ## 🚀 安装
 
-**Android** 🤖 从 [v1.4.5 发布](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.5) 下载签名 APK（`arm64-v8a` / `armeabi-v7a`，Android 7.0+），安装、批准 VPN 权限、粘贴配置或订阅、扫描、连接 ✅
+**Android** 🤖 从 [v1.4.6 发布](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.6) 下载签名 APK（`arm64-v8a` / `armeabi-v7a`，Android 7.0+），安装、批准 VPN 权限、粘贴配置或订阅、扫描、连接 ✅
 
 **Windows** 🪟 从 [windows-v2.1.0 发布](https://github.com/ArminDevA/ArminNG/releases/tag/windows-v2.1.0) 下载 `ArminNg_2.1.0_x64-setup.exe`（x64，Windows 10/11）；若 SmartScreen 警告，仅对官方发布页下载的文件继续 ⚠️
 

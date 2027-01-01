@@ -291,6 +291,48 @@ func (d *daemon) handle(req request) (any, error) {
 		}
 		return map[string]any{"messages": out}, nil
 
+	case "media":
+		if d.fetcher == nil {
+			return nil, fmt.Errorf("media: not initialized")
+		}
+		var p struct {
+			Channel int    `json:"channel"`
+			Blocks  int    `json:"blocks"`
+			CRC32   uint32 `json:"crc32"`
+			Size    int64  `json:"size"`
+			Path    string `json:"path"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("media: bad params: %w", err)
+		}
+		if p.Size > 20*1024*1024 {
+			return nil, fmt.Errorf("media: file too large (%d bytes, cap 20MB)", p.Size)
+		}
+		if p.Path == "" || p.Blocks <= 0 {
+			return nil, fmt.Errorf("media: path and blocks are required")
+		}
+		if err := d.waitActive(240*time.Second, 8, 15*time.Second); err != nil {
+			return nil, err
+		}
+		data, err := d.fetcher.FetchMedia(d.ctx, uint16(p.Channel), uint16(p.Blocks), p.CRC32,
+			func(done, total int) {
+				emit(map[string]any{"progress": map[string]int{"done": done, "total": total}})
+			})
+		if err != nil {
+			return nil, err
+		}
+		if int64(len(data)) > 20*1024*1024 {
+			return nil, fmt.Errorf("media: downloaded file too large (%d bytes)", len(data))
+		}
+		tmp := p.Path + ".tmp"
+		if err := os.WriteFile(tmp, data, 0o600); err != nil {
+			return nil, err
+		}
+		if err := os.Rename(tmp, p.Path); err != nil {
+			return nil, err
+		}
+		return map[string]any{"bytes": len(data), "path": p.Path}, nil
+
 	case "stats":
 		if d.fetcher == nil {
 			return nil, fmt.Errorf("stats: not initialized")

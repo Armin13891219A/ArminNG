@@ -184,6 +184,8 @@ data class TelegramFeedState(
     val profiles: List<FeedProfile> = emptyList(),
     val selectedProfileId: String? = null,
     val channels: List<FeedChannel> = emptyList(),
+    /** Channel names the user hid for the selected profile. */
+    val hiddenChannels: Set<String> = emptySet(),
     /** channel name -> cached messages, oldest first. */
     val messages: Map<String, List<FeedMessage>> = emptyMap(),
     /** channel name -> highest message id the user has seen. */
@@ -203,6 +205,18 @@ data class TelegramFeedState(
 
     fun previewOf(channel: FeedChannel): FeedMessage? =
         messages[channel.name]?.maxByOrNull { it.id }
+
+    val visibleChannels: List<FeedChannel>
+        get() = FeedChannelFilter.visible(channels, hiddenChannels)
+
+    val hiddenChannelList: List<FeedChannel>
+        get() = channels.filter { it.name in hiddenChannels }
+}
+
+/** Pure hide-filter, unit-tested. */
+object FeedChannelFilter {
+    fun visible(channels: List<FeedChannel>, hidden: Set<String>): List<FeedChannel> =
+        if (hidden.isEmpty()) channels else channels.filterNot { it.name in hidden }
 }
 
 private fun JSONArray?.toStringList(): List<String> {
@@ -276,11 +290,20 @@ data class ParsedFeedText(
     /** Media size in bytes when the marker carries one, else 0. */
     val mediaSizeBytes: Long = 0L,
     val mediaFilename: String = "",
+    /** DNS relay coordinates for download-on-tap (0 = not downloadable). */
+    val mediaDnsChannel: Int = 0,
+    val mediaDnsBlocks: Int = 0,
+    val mediaCrc32: Long = 0L,
+    val mediaRelayDns: Boolean = false,
     /** Message id this post replies to, when marked. */
     val replyToId: Long? = null,
     /** Clean caption/body text — never contains raw markers. */
     val body: String = "",
-)
+) {
+    val mediaDownloadable: Boolean
+        get() = media != null && mediaRelayDns &&
+            mediaDnsChannel > 0 && mediaDnsBlocks > 0
+}
 
 object FeedTextParser {
     private val mediaTags = mapOf(
@@ -325,10 +348,16 @@ object FeedTextParser {
             val fields = head.trim().split(':')
             val size = fields.getOrNull(0)?.toLongOrNull()
             return if (size != null && fields.size >= 5) {
+                // <size>:<f0,f1,...>:<dnsCh>:<dnsBlk>:<crc32hex>[:<filename>]
+                val flags = fields[1].split(',').map { it.trim() }
                 ParsedFeedText(
                     media = kind,
                     mediaSizeBytes = size,
                     mediaFilename = fields.drop(5).joinToString(":").trim(),
+                    mediaDnsChannel = fields.getOrNull(2)?.toIntOrNull() ?: 0,
+                    mediaDnsBlocks = fields.getOrNull(3)?.toIntOrNull() ?: 0,
+                    mediaCrc32 = fields.getOrNull(4)?.toLongOrNull(16) ?: 0L,
+                    mediaRelayDns = flags.getOrNull(0) == "1",
                     replyToId = replyToId,
                     body = caption.trim(),
                 )
@@ -412,7 +441,10 @@ private class FeedDaemon(context: Context) {
 
     @Volatile
     var lastLogLine: String = ""
-        private set
+
+    /** Media download progress (done, total blocks), set per request. */
+    @Volatile
+    var onMediaProgress: ((Int, Int) -> Unit)? = null
 
     val isAlive: Boolean get() = process?.isAlive == true
 
@@ -537,6 +569,15 @@ private class FeedDaemon(context: Context) {
                             return@forEachLine
                         }
                         when {
+                            obj.has("progress") -> {
+                                val pr = obj.optJSONObject("progress")
+                                if (pr != null) {
+                                    onMediaProgress?.invoke(
+                                        pr.optInt("done", 0),
+                                        pr.optInt("total", 0),
+                                    )
+                                }
+                            }
                             obj.has("log") -> {
                                 val msg = obj.optString("log").trim()
                                 if (msg.isNotEmpty() && msg != lastForwarded) {
@@ -612,12 +653,16 @@ object TelegramFeedRepository {
     private const val KEY_IMPORTED = "feed_imported_profiles"
     private const val KEY_SEEN = "feed_seen_last_msg"
     private const val KEY_HEALTHY = "feed_healthy_resolvers"
+    private const val KEY_HIDDEN = "feed_hidden_channels"
 
-    // Upstream thefeed defaults (qps 20, scatter 3, timeout 8s). The
-    // earlier 6/2/10 throttle made channel loading visibly slow.
-    private const val QPS = 20.0
+    // Conservative step up from 1.4.4 (6/2/10): qps also caps in-flight
+    // chunk requests in the daemon, so 8 parallelizes fetches a bit
+    // more; 1.4.5's 20/3/8 overloaded resolvers on Armin's network and
+    // felt slower, so scatter stays 2 and timeout drops to 8s so dead
+    // resolvers are abandoned sooner.
+    private const val QPS = 8.0
     private const val TIMEOUT_SEC = 8
-    private const val SCATTER = 3
+    private const val SCATTER = 2
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(TelegramFeedState())
@@ -636,6 +681,7 @@ object TelegramFeedRepository {
     private var bankResolvers: List<String> = emptyList()
 
     private val refreshMutex = Mutex()
+    private var prefetchJob: kotlinx.coroutines.Job? = null
 
     /**
      * First open of the Telegram tab: restore cache instantly, then
@@ -684,7 +730,7 @@ object TelegramFeedRepository {
         val ctx = appContext ?: return
         val healthy = stats
             .filter { it.success > 0 && it.addr.isNotBlank() }
-            .sortedByDescending { it.score }
+            .sortedWith(compareByDescending<FeedResolverStat> { it.score }.thenBy { if (it.avgMs > 0) it.avgMs else Double.MAX_VALUE })
             .take(24)
             .map { it.addr }
         if (healthy.isEmpty()) return
@@ -693,6 +739,7 @@ object TelegramFeedRepository {
     }
 
     fun selectProfile(profile: FeedProfile) {
+        prefetchJob?.cancel()
         val ctx = appContext ?: return
         if (_state.value.selectedProfileId == profile.id) return
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -701,6 +748,7 @@ object TelegramFeedRepository {
         _state.update {
             it.copy(
                 selectedProfileId = profile.id,
+                hiddenChannels = loadHidden(profile.id),
                 channels = emptyList(),
                 messages = emptyMap(),
                 error = null,
@@ -791,6 +839,55 @@ object TelegramFeedRepository {
         }
     }
 
+    /**
+     * Download-on-tap media fetch over DNS. Writes to a cache file
+     * keyed by CRC32+filename; returns the file. Refuses >20MB.
+     * Progress is (done,total) blocks.
+     */
+    suspend fun downloadMedia(
+        parsed: ParsedFeedText,
+        onProgress: (Int, Int) -> Unit,
+    ): File {
+        val ctx = appContext ?: throw FeedDaemonException(FeedError.DaemonMissing)
+        require(parsed.mediaDownloadable) { "media not downloadable" }
+        require(parsed.mediaSizeBytes <= 20L * 1024 * 1024) { "media too large" }
+        val profile = _state.value.selectedProfile
+            ?: throw FeedDaemonException(FeedError.DaemonMissing)
+        val dir = File(ctx.filesDir, "telegram_media").apply { mkdirs() }
+        val safeName = parsed.mediaFilename
+            .replace(Regex("[^A-Za-z0-9._-]"), "_")
+            .ifBlank { "media_${parsed.mediaCrc32.toString(16)}" }
+        val dest = File(dir, "${parsed.mediaCrc32.toString(16)}_$safeName")
+        if (dest.isFile && dest.length() > 0L &&
+            (parsed.mediaSizeBytes == 0L || dest.length() == parsed.mediaSizeBytes)
+        ) {
+            return dest
+        }
+        ensureInitialized(profile)
+        val d = daemon()
+        d.onMediaProgress = onProgress
+        try {
+            val result = d.request(
+                "media",
+                JSONObject().apply {
+                    put("channel", parsed.mediaDnsChannel)
+                    put("blocks", parsed.mediaDnsBlocks)
+                    put("crc32", parsed.mediaCrc32)
+                    put("size", parsed.mediaSizeBytes)
+                    put("path", dest.absolutePath)
+                },
+                timeoutMs = 600_000L,
+            )
+            val written = result.optLong("bytes", 0L)
+            check(dest.isFile && dest.length() == written && written > 0L) {
+                "media download incomplete"
+            }
+            return dest
+        } finally {
+            d.onMediaProgress = null
+        }
+    }
+
     fun markSeen(channel: FeedChannel) {
         if (channel.lastMsgId <= 0L) return
         val ctx = appContext ?: return
@@ -802,6 +899,40 @@ object TelegramFeedRepository {
         next.forEach { (k, v) -> obj.put(k, v) }
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_SEEN, obj.toString()).apply()
+    }
+
+    /** Hides a channel from the list (persisted per profile). */
+    fun hideChannel(channel: FeedChannel) {
+        val profile = _state.value.selectedProfile ?: return
+        val next = _state.value.hiddenChannels + channel.name
+        _state.update { it.copy(hiddenChannels = next) }
+        saveHidden(profile.id, next)
+    }
+
+    fun unhideChannel(channel: FeedChannel) {
+        val profile = _state.value.selectedProfile ?: return
+        val next = _state.value.hiddenChannels - channel.name
+        _state.update { it.copy(hiddenChannels = next) }
+        saveHidden(profile.id, next)
+    }
+
+    private fun loadHidden(profileId: String): Set<String> {
+        val ctx = appContext ?: return emptySet()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_HIDDEN, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONObject(raw).optJSONArray(profileId) ?: JSONArray()
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { n -> n.isNotBlank() } }.toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    private fun saveHidden(profileId: String, hidden: Set<String>) {
+        val ctx = appContext ?: return
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val root = runCatching { JSONObject(prefs.getString(KEY_HIDDEN, "{}") ?: "{}") }
+            .getOrDefault(JSONObject())
+        root.put(profileId, JSONArray(hidden.toList()))
+        prefs.edit().putString(KEY_HIDDEN, root.toString()).apply()
     }
 
     // -- internals -----------------------------------------------------
@@ -845,6 +976,7 @@ object TelegramFeedRepository {
                 }
                 saveCache(profile)
                 refreshStats()
+                prefetchTopChannels(profile)
             } catch (e: FeedDaemonException) {
                 if (e.error is FeedError.DaemonDied) initializedProfileId = null
                 _state.update {
@@ -888,12 +1020,60 @@ object TelegramFeedRepository {
             st.copy(
                 profiles = all,
                 selectedProfileId = selected,
+                hiddenChannels = selected?.let { loadHidden(it) } ?: st.hiddenChannels,
                 daemonVersion = hello.optString("version"),
             )
         }
         // Default profiles only become known here; pull their cache in
         // so a restart shows saved channels/posts before DNS answers.
         _state.value.selectedProfile?.let { loadCacheFor(it) }
+    }
+
+    /**
+     * Background-prefetch posts for the first visible channels so
+     * opening one is instant from cache. Sequential requests (the
+     * daemon parallelizes chunks within the rate limit); cancelled on
+     * profile switch; silent on failure.
+     */
+    private fun prefetchTopChannels(profile: FeedProfile) {
+        prefetchJob?.cancel()
+        prefetchJob = scope.launch {
+            val targets = _state.value.visibleChannels.take(8)
+            for (channel in targets) {
+                if (_state.value.selectedProfileId != profile.id) return@launch
+                val cached = _state.value.messages[channel.name]
+                if (!cached.isNullOrEmpty() &&
+                    (cached.maxOfOrNull { it.id } ?: 0L) >= channel.lastMsgId
+                ) {
+                    continue
+                }
+                runCatching {
+                    ensureInitialized(profile)
+                    val result = daemon().request(
+                        "channel",
+                        JSONObject().apply {
+                            put("index", channel.index)
+                            put("blocks", channel.blocks)
+                            put("contentHash", channel.contentHash)
+                        },
+                        timeoutMs = 120_000L,
+                    )
+                    val arr = result.optJSONArray("messages") ?: JSONArray()
+                    val msgs = (0 until arr.length())
+                        .mapNotNull { arr.optJSONObject(it) }
+                        .map { FeedMessage.fromJson(it) }
+                        .sortedBy { it.id }
+                    if (msgs.isNotEmpty() &&
+                        _state.value.selectedProfileId == profile.id
+                    ) {
+                        _state.update { st ->
+                            st.copy(messages = st.messages + (channel.name to msgs))
+                        }
+                        saveCache(profile)
+                    }
+                }
+            }
+        }
     }
 
     private suspend fun ensureInitialized(profile: FeedProfile) {
@@ -955,11 +1135,13 @@ object TelegramFeedRepository {
             obj.keys().asSequence().associateWith { obj.optLong(it, 0L) }
         }.getOrDefault(emptyMap())
         val imported = loadImported(ctx)
+        val savedSelected = prefs.getString(KEY_SELECTED, null)
         _state.update {
             it.copy(
                 seen = seen,
                 profiles = imported,
-                selectedProfileId = prefs.getString(KEY_SELECTED, null),
+                selectedProfileId = savedSelected,
+                hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
             )
         }
         // Cache for the last selected profile (if it is an imported one

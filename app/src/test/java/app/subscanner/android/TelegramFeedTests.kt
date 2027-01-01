@@ -1,5 +1,7 @@
 package app.subscanner.android
 
+import app.subscanner.android.core.FeedChannel
+import app.subscanner.android.core.FeedChannelFilter
 import app.subscanner.android.core.FeedMediaKind
 import app.subscanner.android.core.FeedTextParser
 import app.subscanner.android.core.FeedTime
@@ -145,5 +147,45 @@ class TelegramFeedTests {
         assertFalse(FeedTime.sameDay(a, b, utc))
         assertTrue(FeedTime.sameDay(a, b, TimeZone.getTimeZone("Asia/Tehran")))
         assertTrue(FeedTime.sameDay(a, a + 60, utc))
+    }
+
+    // -- hidden channels ----------------------------------------------
+
+    @Test
+    fun hiddenChannelsAreFilteredOut() {
+        fun ch(name: String) = FeedChannel(
+            index = 1, name = name, displayName = "",
+            blocks = 1, lastMsgId = 1L, contentHash = 0L,
+        )
+        val channels = listOf(ch("@a"), ch("@b"), ch("@c"))
+        assertEquals(channels, FeedChannelFilter.visible(channels, emptySet()))
+        assertEquals(
+            listOf(ch("@a"), ch("@c")),
+            FeedChannelFilter.visible(channels, setOf("@b")),
+        )
+        assertEquals(
+            emptyList<FeedChannel>(),
+            FeedChannelFilter.visible(channels, setOf("@a", "@b", "@c")),
+        )
+        // Hiding a name that is not in the list changes nothing.
+        assertEquals(channels, FeedChannelFilter.visible(channels, setOf("@zzz")))
+    }
+
+    @Test
+    fun mediaMarkerKeepsDnsDownloadCoordinates() {
+        val parsed = FeedTextParser.parse(
+            "[IMAGE]39147:1,1:10000:35:1a56091a:photo.jpg\nکپشن",
+        )
+        assertEquals(39147L, parsed.mediaSizeBytes)
+        assertEquals("photo.jpg", parsed.mediaFilename)
+        assertEquals(10000, parsed.mediaDnsChannel)
+        assertEquals(35, parsed.mediaDnsBlocks)
+        assertEquals(0x1a56091aL, parsed.mediaCrc32)
+        assertTrue(parsed.mediaRelayDns)
+        assertTrue(parsed.mediaDownloadable)
+        assertEquals("کپشن", parsed.body)
+        // DNS relay off -> not downloadable.
+        val noDns = FeedTextParser.parse("[FILE]100:0,1:10000:3:abcd:x.pdf")
+        assertFalse(noDns.mediaDownloadable)
     }
 }
