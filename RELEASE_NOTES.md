@@ -1,27 +1,41 @@
-# ArminNg v1.4.7 (versionCode 62)
+# ArminNg v1.4.8 (versionCode 63)
 
-Auto-scan + Telegram fixes and features, from Armin's feedback on 1.4.6:
+Subscription auto-update on every entry + Telegram batch 2:
 
-- **Auto-scan actually rescans:** relaunching the app while its process
-  stayed alive never rescanned (one-shot launch flag). Now it rescans
-  when the last scan finished more than 30 minutes ago (never while a
-  scan is running). A subscription fetch that returns empty/times out
-  is retried once, then falls back to that sub's cached configs, so a
-  flaky fetch no longer leaves a sub unscanned until a manual Scan All.
-- **Telegram header alignment:** the @username under the channel title
-  was forced to the left edge in Persian; it now sits on the same start
-  edge as the title in both RTL and LTR, bidi-isolated.
-- **Real channel titles:** the feed daemon now fetches the titles
-  channel (0xFFF9) and shows real display names instead of @usernames
-  where the server provides them.
-- **Pin channels:** long-press a channel to pin/unpin it; pinned
-  channels stay in their own section on top (persisted per profile).
-- **Post actions:** long-press a post (or tap ⋯) to copy its text,
-  share it, or open it in Telegram (t.me/<channel>/<id>).
-- **Search in channel:** filter the loaded posts of the open channel,
-  with a match count and highlighted matches.
+- **Subs update on every app entry:** cold start and every
+  process-alive return to the app immediately refresh subscription
+  contents and scan, so newly added configs are picked up at once.
+  The only suppression is a scan already running or an
+  entry-triggered scan started within the last 60 seconds (duplicate
+  lifecycle callbacks / trivial rapid re-entries); rotation never
+  retriggers. Existing results stay visible, and the empty/timeout
+  fetch retry + cached-config fallback from 1.4.7 remain.
+- **Telegram «All» timeline:** latest cached/prefetched posts across
+  visible channels merged newest-first, with the source channel
+  labelled on every post; tapping the label opens that channel.
+- **Bookmarked posts:** long-press a post to bookmark/unbookmark it;
+  bookmarks persist per feed profile in the «Saved» view with the
+  full post text kept.
+- **New-post notifications:** when a feed refresh/warm-up already
+  fetched fresh metadata and a pinned channel has newer posts than
+  seen/notified, one summary notification is posted (respecting the
+  notification permission, suppressed while the Telegram tab is
+  open, tap opens the Telegram tab). No periodic background polling.
+- **Telegram refresh regression fixed:** channel titles are now
+  cached in the daemon and capped at 8s, so they can never block a
+  metadata refresh again (in 1.4.7 an uncapped titles fetch on every
+  refresh could push metadata past its timeout on slow DNS and leave
+  stale posts on screen). Opening a channel refreshes stale metadata
+  first, and refresh failures over cached posts show a visible banner.
+- **Telegram-style post menu:** long-press opens a compact anchored
+  context menu at the post instead of a full-screen dialog.
+- **Reply jump:** tapping a reply/quote block scrolls to the original
+  message and highlights it; a toast appears if it is not loaded.
+- Channel profile pictures are still skipped: the vendored thefeed
+  client has no profile-pic index decoder and the wire format is not
+  specified locally, so implementing it would be guessing.
 
-Delta update from v1.4.6 (versionCode 61) is included below; Drive
+Delta update from v1.4.7 (versionCode 62) is included below; Drive
 fallback, Ed25519 manifest verification, SHA-256 and signer pinning
 are unchanged.
 
@@ -30,10 +44,10 @@ are unchanged.
 - ترتیب انتشار: اول جایگزینی APKها و دلتاها در درایو، بعد مانیفست درایو، بعد ریلیز گیت‌هاب — تا پنجره میرور قدیمی پیش نیاید (اپ در هر حال SHA-256 را چک می‌کند و اگر میرور قدیمی باشد به گیت‌هاب برمی‌گردد).
 
 ## فایل‌های انتشار
-- `ArminNg-1.4.7-arm64-v8a-release.apk` — گوشی‌های اندروید ۶۴ بیتی
-- `ArminNg-1.4.7-armeabi-v7a-release.apk` — گوشی‌های اندروید ۳۲ بیتی
-- `ArminNg-arm64-v8a-v61-to-v62.ssdelta` — پچ دلتا
-- `ArminNg-armeabi-v7a-v61-to-v62.ssdelta` — پچ دلتا
+- `ArminNg-1.4.8-arm64-v8a-release.apk` — گوشی‌های اندروید ۶۴ بیتی
+- `ArminNg-1.4.8-armeabi-v7a-release.apk` — گوشی‌های اندروید ۳۲ بیتی
+- `ArminNg-arm64-v8a-v62-to-v63.ssdelta` — پچ دلتا
+- `ArminNg-armeabi-v7a-v62-to-v63.ssdelta` — پچ دلتا
 - `version-release.json` — مانیفست آپدیت امضاشده با Ed25519 (شامل driveUrlها)
 - `SHA256SUMS.txt` — هش‌های SHA-256 فایل‌ها
 

@@ -13,39 +13,54 @@ import org.junit.Test
 
 class Release147Tests {
 
-    // -- auto-scan staleness ------------------------------------------
+    // -- every-entry auto-scan (1.4.8 policy) -------------------------
 
     @Test
-    fun autoScanWhenNeverScannedThisProcess() {
-        assertTrue(AutoScanPolicy.shouldAutoScan(nowMs = 1_000_000L, lastScanFinishedAtMs = 0L, isRunning = false))
-    }
-
-    @Test
-    fun autoScanSkippedWhileRunning() {
-        assertFalse(AutoScanPolicy.shouldAutoScan(nowMs = 1_000_000L, lastScanFinishedAtMs = 0L, isRunning = true))
-        assertFalse(
+    fun autoScanOnFirstEntry() {
+        assertTrue(
             AutoScanPolicy.shouldAutoScan(
-                nowMs = 10_000_000L,
-                lastScanFinishedAtMs = 1L,
-                isRunning = true,
+                nowMs = 1_000_000L, lastEntryScanStartedAtMs = 0L, isRunning = false,
             ),
         )
     }
 
     @Test
-    fun autoScanSkippedWhenRecentAndRunsWhenStale() {
-        val finished = 1_000_000L
+    fun autoScanSkippedWhileRunning() {
         assertFalse(
             AutoScanPolicy.shouldAutoScan(
-                nowMs = finished + AutoScanPolicy.STALE_AFTER_MS,
-                lastScanFinishedAtMs = finished,
+                nowMs = 1_000_000L, lastEntryScanStartedAtMs = 0L, isRunning = true,
+            ),
+        )
+        assertFalse(
+            AutoScanPolicy.shouldAutoScan(
+                nowMs = 10_000_000L, lastEntryScanStartedAtMs = 1L, isRunning = true,
+            ),
+        )
+    }
+
+    @Test
+    fun autoScanDebouncesOnlyRapidReentry() {
+        val started = 1_000_000L
+        assertFalse(
+            AutoScanPolicy.shouldAutoScan(
+                nowMs = started + AutoScanPolicy.ENTRY_DEBOUNCE_MS - 1L,
+                lastEntryScanStartedAtMs = started,
+                isRunning = false,
+            ),
+        )
+        // Exactly at the debounce boundary a genuine re-entry scans again,
+        // and any later entry always does (no 30-minute staleness window).
+        assertTrue(
+            AutoScanPolicy.shouldAutoScan(
+                nowMs = started + AutoScanPolicy.ENTRY_DEBOUNCE_MS,
+                lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),
         )
         assertTrue(
             AutoScanPolicy.shouldAutoScan(
-                nowMs = finished + AutoScanPolicy.STALE_AFTER_MS + 1L,
-                lastScanFinishedAtMs = finished,
+                nowMs = started + 5L * 60L * 1000L,
+                lastEntryScanStartedAtMs = started,
                 isRunning = false,
             ),
         )

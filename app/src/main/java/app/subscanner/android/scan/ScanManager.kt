@@ -149,9 +149,9 @@ object ScanManager {
     @Volatile
     private var lastScanFile: File? = null
 
-    /** When the last scan (auto or manual) finished in this process; 0 = never. */
+    /** When the last entry-triggered scan started in this process; 0 = never. */
     @Volatile
-    private var lastScanFinishedAtMs = 0L
+    private var lastEntryScanStartedAtMs = 0L
 
     /** Serializes autoStartOnLaunch so two relaunches cannot double-start. */
     private val autoScanLock = Any()
@@ -1509,24 +1509,32 @@ object ScanManager {
         _state.update { it.copy(probingSubIds = emptySet()) }
     }
 
+    /**
+     * Every genuine app entry immediately refreshes subscription
+     * contents and scans, so configs added to a sub since the last
+     * visit are picked up without waiting for a staleness window.
+     * The only suppression is a scan already running or another
+     * entry-triggered scan started within the short debounce window
+     * (which also absorbs duplicate lifecycle/composition callbacks).
+     */
     fun autoStartOnLaunch(context: Context) {
         init(context)
         synchronized(autoScanLock) {
-            // Relaunching while the process stayed alive must rescan once the
-            // previous scan is stale (>30 min), not only on a cold start.
+            val nowMs = System.currentTimeMillis()
             if (!AutoScanPolicy.shouldAutoScan(
-                    nowMs = System.currentTimeMillis(),
-                    lastScanFinishedAtMs = lastScanFinishedAtMs,
+                    nowMs = nowMs,
+                    lastEntryScanStartedAtMs = lastEntryScanStartedAtMs,
                     isRunning = _state.value.isRunning,
                 )
             ) return
             val links = _state.value.privateSubs.map { it.url }.distinct()
             val localFiles = _state.value.importedFiles
             if (links.isEmpty() && localFiles.isEmpty()) return
-            appendLog("Auto-starting Xray scan on launch (keeping previous results visible)…", LogLevel.INFO)
+            appendLog("Updating subscriptions and starting Xray scan on app entry (keeping previous results visible)…", LogLevel.INFO)
             // Single unified scan covers both Countries and every sub/file card.
             // startScan itself refuses a second concurrent run.
             if (!startScan(context, preserveExistingResults = true)) return
+            lastEntryScanStartedAtMs = nowMs
             // Refresh private sub quota/expiry metadata only (no duplicate ping queue).
             _state.value.privateSubs.forEach { sub ->
                 refreshPrivateSub(sub.id)
@@ -1611,7 +1619,6 @@ object ScanManager {
                 appendLog("Scan stopped.", LogLevel.INFO)
             }
         }
-        lastScanFinishedAtMs = System.currentTimeMillis()
         job?.cancel()
         appContext?.let { ScanForegroundService.stop(it, stoppedGen) }
         val st = _state.value
@@ -1705,7 +1712,6 @@ object ScanManager {
             var notifySuccess: Boolean? = null
             synchronized(scanLock) {
                 if (gen == scanGeneration.get()) {
-                    lastScanFinishedAtMs = System.currentTimeMillis()
                     xrayEngine.stopActive()
                     _state.update { it.copy(isRunning = false, probingSubIds = it.probingSubIds - activeSourceIds) }
                     scanJob = null
@@ -2272,19 +2278,23 @@ object ScanManager {
     }
 }
 
-/** Pure auto-scan staleness policy (unit-tested). */
+/** Pure every-entry auto-scan policy (unit-tested). */
 object AutoScanPolicy {
-    const val STALE_AFTER_MS: Long = 30L * 60L * 1000L
+    /** Absorbs duplicate entry callbacks and trivial rapid re-entries. */
+    const val ENTRY_DEBOUNCE_MS: Long = 60L * 1000L
 
     /**
-     * Auto-scan on launch when no scan is running and either none finished
-     * yet in this process ([lastScanFinishedAtMs] <= 0) or the last one
-     * finished more than [STALE_AFTER_MS] ago.
+     * Scan on every app entry unless one is already running or an
+     * entry-triggered scan started less than [ENTRY_DEBOUNCE_MS] ago.
      */
-    fun shouldAutoScan(nowMs: Long, lastScanFinishedAtMs: Long, isRunning: Boolean): Boolean {
+    fun shouldAutoScan(
+        nowMs: Long,
+        lastEntryScanStartedAtMs: Long,
+        isRunning: Boolean,
+    ): Boolean {
         if (isRunning) return false
-        if (lastScanFinishedAtMs <= 0L) return true
-        return nowMs - lastScanFinishedAtMs > STALE_AFTER_MS
+        if (lastEntryScanStartedAtMs <= 0L) return true
+        return nowMs - lastEntryScanStartedAtMs >= ENTRY_DEBOUNCE_MS
     }
 }
 

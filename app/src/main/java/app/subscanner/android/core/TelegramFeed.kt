@@ -1,7 +1,18 @@
 package app.subscanner.android.core
 
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
-import app.subscanner.android.scan.ScanManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import app.subscanner.android.EXTRA_OPEN_TELEGRAM
+import app.subscanner.android.MainActivity
+import app.subscanner.android.R
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.File
@@ -192,6 +203,8 @@ data class TelegramFeedState(
     val messages: Map<String, List<FeedMessage>> = emptyMap(),
     /** channel name -> highest message id the user has seen. */
     val seen: Map<String, Long> = emptyMap(),
+    /** Bookmarked posts for the selected profile, newest bookmark first. */
+    val bookmarks: List<FeedBookmark> = emptyList(),
     /** channel name currently fetching its posts. */
     val channelLoading: String? = null,
     val channelError: FeedError? = null,
@@ -235,6 +248,15 @@ object FeedChannelFilter {
     }
 }
 
+/** Pure reply-target matching, unit-tested. */
+object FeedReplyTarget {
+    /** Index of the replied-to message in [messages], or -1. */
+    fun indexOf(messages: List<FeedMessage>, replyToId: Long?): Int {
+        if (replyToId == null || replyToId <= 0L) return -1
+        return messages.indexOfFirst { it.id == replyToId }
+    }
+}
+
 /** Pure in-channel post search, unit-tested. */
 object FeedPostSearch {
     /** Posts whose visible body contains [query] (case-insensitive). */
@@ -242,6 +264,137 @@ object FeedPostSearch {
         val q = query.trim()
         if (q.isEmpty()) return messages
         return messages.filter { FeedTextParser.parse(it.text).body.contains(q, ignoreCase = true) }
+    }
+}
+
+/** One post in the combined timeline, with its source channel. */
+data class FeedTimelinePost(
+    val channel: FeedChannel,
+    val message: FeedMessage,
+)
+
+/** Pure combined-timeline merge, unit-tested. */
+object FeedTimeline {
+    /**
+     * Latest cached/prefetched posts across visible channels, newest
+     * first. Hidden channels are excluded; duplicate channel/message
+     * pairs collapse to one row.
+     */
+    fun merge(
+        channels: List<FeedChannel>,
+        messages: Map<String, List<FeedMessage>>,
+        hidden: Set<String> = emptySet(),
+        limit: Int = 200,
+    ): List<FeedTimelinePost> {
+        if (limit <= 0) return emptyList()
+        val seenKeys = HashSet<Pair<String, Long>>()
+        return channels
+            .filterNot { it.name in hidden }
+            .flatMap { channel ->
+                messages[channel.name].orEmpty().map { FeedTimelinePost(channel, it) }
+            }
+            .filter { seenKeys.add(it.channel.name to it.message.id) }
+            .sortedWith(
+                compareByDescending<FeedTimelinePost> { it.message.timestampSec }
+                    .thenByDescending { it.message.id }
+                    .thenBy { it.channel.name },
+            )
+            .take(limit)
+    }
+}
+
+/** A persisted bookmarked post (full text kept so it survives cache churn). */
+data class FeedBookmark(
+    val profileId: String,
+    val channelName: String,
+    val channelTitle: String,
+    val message: FeedMessage,
+    val savedAtMs: Long,
+) {
+    val key: String get() = "$profileId\n$channelName\n${message.id}"
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("profileId", profileId)
+        put("channelName", channelName)
+        put("channelTitle", channelTitle)
+        put("message", message.toJson())
+        put("savedAtMs", savedAtMs)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): FeedBookmark? {
+            val profileId = o.optString("profileId")
+            val channelName = o.optString("channelName")
+            val message = o.optJSONObject("message")?.let { FeedMessage.fromJson(it) }
+            if (profileId.isBlank() || channelName.isBlank() || message == null) return null
+            return FeedBookmark(
+                profileId = profileId,
+                channelName = channelName,
+                channelTitle = o.optString("channelTitle"),
+                message = message,
+                savedAtMs = o.optLong("savedAtMs", 0L),
+            )
+        }
+    }
+}
+
+/** Pure bookmark list operations, unit-tested. */
+object FeedBookmarks {
+    fun isBookmarked(
+        bookmarks: List<FeedBookmark>,
+        profileId: String,
+        channelName: String,
+        messageId: Long,
+    ): Boolean = bookmarks.any {
+        it.profileId == profileId && it.channelName == channelName &&
+            it.message.id == messageId
+    }
+
+    /** Adds [bookmark] at the front, or removes the matching one. */
+    fun toggle(bookmarks: List<FeedBookmark>, bookmark: FeedBookmark): List<FeedBookmark> =
+        if (bookmarks.any { it.key == bookmark.key }) {
+            bookmarks.filterNot { it.key == bookmark.key }
+        } else {
+            listOf(bookmark) + bookmarks.filterNot { it.key == bookmark.key }
+        }
+
+    fun forProfile(bookmarks: List<FeedBookmark>, profileId: String): List<FeedBookmark> =
+        bookmarks.filter { it.profileId == profileId }
+            .sortedByDescending { it.savedAtMs }
+}
+
+/** Pure new-post notification decision, unit-tested. */
+object FeedNotificationPolicy {
+    /**
+     * Pinned channels whose latest message advanced beyond both the
+     * previous metadata snapshot and what the user has seen / already
+     * been notified about. The first snapshot (no previous channels)
+     * never notifies, and nothing notifies while the Telegram tab is
+     * open or notification permission is missing.
+     */
+    fun channelsToNotify(
+        previous: List<FeedChannel>,
+        current: List<FeedChannel>,
+        pinned: List<String>,
+        seen: Map<String, Long>,
+        notified: Map<String, Long>,
+        telegramTabOpen: Boolean,
+        permissionGranted: Boolean,
+    ): List<FeedChannel> {
+        if (previous.isEmpty() || pinned.isEmpty()) return emptyList()
+        if (telegramTabOpen || !permissionGranted) return emptyList()
+        val previousByName = previous.associateBy { it.name }
+        val pinnedNames = pinned.toSet()
+        return current.filter { channel ->
+            if (channel.name !in pinnedNames || channel.lastMsgId <= 0L) {
+                false
+            } else {
+                val before = previousByName[channel.name]?.lastMsgId ?: 0L
+                channel.lastMsgId > before &&
+                    channel.lastMsgId > (seen[channel.name] ?: 0L) &&
+                    channel.lastMsgId > (notified[channel.name] ?: 0L)
+            }
+        }
     }
 }
 
@@ -681,6 +834,10 @@ object TelegramFeedRepository {
     private const val KEY_HEALTHY = "feed_healthy_resolvers"
     private const val KEY_HIDDEN = "feed_hidden_channels"
     private const val KEY_PINNED = "feed_pinned_channels"
+    private const val KEY_BOOKMARKS = "feed_bookmarks"
+    private const val KEY_NOTIFIED = "feed_notified_last_msg"
+    private const val NOTIFICATION_CHANNEL_ID = "telegram_feed_new_posts"
+    private const val NOTIFICATION_ID = 4107
 
     // Conservative step up from 1.4.4 (6/2/10): qps also caps in-flight
     // chunk requests in the daemon, so 8 parallelizes fetches a bit
@@ -709,6 +866,22 @@ object TelegramFeedRepository {
 
     private val refreshMutex = Mutex()
     private var prefetchJob: kotlinx.coroutines.Job? = null
+
+    @Volatile
+    private var appForeground = false
+
+    @Volatile
+    private var telegramTabOpen = false
+
+    /** MainActivity lifecycle hook for notification suppression. */
+    fun setAppForeground(foreground: Boolean) {
+        appForeground = foreground
+    }
+
+    /** TelegramScreen visibility hook for notification suppression. */
+    fun setTelegramTabOpen(open: Boolean) {
+        telegramTabOpen = open
+    }
 
     /**
      * First open of the Telegram tab: restore cache instantly, then
@@ -777,6 +950,7 @@ object TelegramFeedRepository {
                 selectedProfileId = profile.id,
                 hiddenChannels = loadHidden(profile.id),
                 pinnedChannels = loadPinned(profile.id),
+                bookmarks = FeedBookmarks.forProfile(loadBookmarks(), profile.id),
                 channels = emptyList(),
                 messages = emptyMap(),
                 error = null,
@@ -826,13 +1000,25 @@ object TelegramFeedRepository {
             val profile = _state.value.selectedProfile ?: return@launch
             _state.update { it.copy(channelLoading = channel.name, channelError = null) }
             try {
+                // Never fetch posts against stale metadata: an old
+                // blocks/contentHash pair happily returns the old post
+                // set and the tab looks frozen. If metadata is stale
+                // or the last refresh failed, refresh it first and use
+                // the fresh channel entry.
+                val stale = System.currentTimeMillis() -
+                    _state.value.lastRefreshAtMs > 120_000L
+                if (stale || _state.value.error != null) {
+                    refreshInternal(waitForInFlight = true)
+                }
+                val fresh = _state.value.channels
+                    .firstOrNull { it.name == channel.name } ?: channel
                 ensureInitialized(profile)
                 val result = daemon().request(
                     "channel",
                     JSONObject().apply {
-                        put("index", channel.index)
-                        put("blocks", channel.blocks)
-                        put("contentHash", channel.contentHash)
+                        put("index", fresh.index)
+                        put("blocks", fresh.blocks)
+                        put("contentHash", fresh.contentHash)
                     },
                     timeoutMs = 120_000L,
                 )
@@ -847,7 +1033,7 @@ object TelegramFeedRepository {
                         channelLoading = null,
                     )
                 }
-                markSeen(channel.copy(lastMsgId = maxOf(channel.lastMsgId, msgs.maxOfOrNull { it.id } ?: 0L)))
+                markSeen(fresh.copy(lastMsgId = maxOf(fresh.lastMsgId, msgs.maxOfOrNull { it.id } ?: 0L)))
                 saveCache(profile)
                 refreshStats()
             } catch (e: FeedDaemonException) {
@@ -952,6 +1138,155 @@ object TelegramFeedRepository {
         savePinned(profile.id, next)
     }
 
+    fun isBookmarked(channelName: String, messageId: Long): Boolean {
+        val profile = _state.value.selectedProfile ?: return false
+        return FeedBookmarks.isBookmarked(
+            _state.value.bookmarks, profile.id, channelName, messageId,
+        )
+    }
+
+    /** Bookmarks/unbookmarks a post (persisted across profiles). */
+    fun toggleBookmark(channel: FeedChannel, message: FeedMessage) {
+        val profile = _state.value.selectedProfile ?: return
+        val bookmark = FeedBookmark(
+            profileId = profile.id,
+            channelName = channel.name,
+            channelTitle = channel.title,
+            message = message,
+            savedAtMs = System.currentTimeMillis(),
+        )
+        val all = FeedBookmarks.toggle(loadBookmarks(), bookmark)
+        saveBookmarks(all)
+        _state.update {
+            it.copy(bookmarks = FeedBookmarks.forProfile(all, profile.id))
+        }
+    }
+
+    fun removeBookmark(bookmark: FeedBookmark) {
+        val profile = _state.value.selectedProfile ?: return
+        val all = loadBookmarks().filterNot { it.key == bookmark.key }
+        saveBookmarks(all)
+        _state.update {
+            it.copy(bookmarks = FeedBookmarks.forProfile(all, profile.id))
+        }
+    }
+
+    private fun loadBookmarks(): List<FeedBookmark> {
+        val ctx = appContext ?: return emptyList()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_BOOKMARKS, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it) }
+                .mapNotNull { FeedBookmark.fromJson(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveBookmarks(bookmarks: List<FeedBookmark>) {
+        val ctx = appContext ?: return
+        val arr = JSONArray()
+        // Cap total stored bookmarks so prefs stay small.
+        bookmarks.take(500).forEach { arr.put(it.toJson()) }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_BOOKMARKS, arr.toString()).apply()
+    }
+
+    private fun loadNotified(): Map<String, Long> {
+        val ctx = appContext ?: return emptyMap()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_NOTIFIED, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            obj.keys().asSequence().associateWith { obj.optLong(it, 0L) }
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun saveNotified(notified: Map<String, Long>) {
+        val ctx = appContext ?: return
+        val obj = JSONObject()
+        notified.forEach { (k, v) -> obj.put(k, v) }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_NOTIFIED, obj.toString()).apply()
+    }
+
+    /**
+     * Lightweight new-post notification: evaluated only when a feed
+     * refresh/warm-up already fetched fresh metadata (no periodic
+     * polling). One summary notification for pinned channels with
+     * newer posts, suppressed while the Telegram tab is open.
+     */
+    private fun maybeNotifyNewPosts(
+        previous: List<FeedChannel>,
+        current: List<FeedChannel>,
+    ) {
+        val ctx = appContext ?: return
+        val permissionGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+        val st = _state.value
+        val notified = loadNotified()
+        val targets = FeedNotificationPolicy.channelsToNotify(
+            previous = previous,
+            current = current,
+            pinned = st.pinnedChannels,
+            seen = st.seen,
+            notified = notified,
+            telegramTabOpen = telegramTabOpen && appForeground,
+            permissionGranted = permissionGranted,
+        )
+        if (targets.isEmpty()) return
+        val isFa = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString("language", AppLanguage.FA.name) == AppLanguage.FA.name
+        val title = if (isFa) "پست جدید در تلگرام" else "New Telegram posts"
+        val names = targets.joinToString("، ") { it.title }
+        val text = if (targets.size == 1) {
+            if (isFa) "کانال سنجاق‌شدهٔ ${targets.first().title} پست جدید داره"
+            else "Pinned channel ${targets.first().title} has a new post"
+        } else {
+            if (isFa) "${targets.size} کانال سنجاق‌شده پست جدید دارن: $names"
+            else "${targets.size} pinned channels have new posts: $names"
+        }
+        runCatching {
+            val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
+                as NotificationManager
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                nm.createNotificationChannel(
+                    NotificationChannel(
+                        NOTIFICATION_CHANNEL_ID,
+                        if (isFa) "پست‌های جدید تلگرام" else "New Telegram posts",
+                        NotificationManager.IMPORTANCE_DEFAULT,
+                    ),
+                )
+            }
+            val intent = Intent(ctx, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP
+                putExtra(EXTRA_OPEN_TELEGRAM, true)
+            }
+            val pending = PendingIntent.getActivity(
+                ctx,
+                NOTIFICATION_ID,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            val notification = NotificationCompat.Builder(ctx, NOTIFICATION_CHANNEL_ID)
+                .setSmallIcon(R.drawable.ic_stat_scan)
+                .setContentTitle(title)
+                .setContentText(text)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_SOCIAL)
+                .build()
+            nm.notify(NOTIFICATION_ID, notification)
+            saveNotified(
+                notified + targets.associate { it.name to it.lastMsgId },
+            )
+        }
+    }
+
     private fun loadPinned(profileId: String): List<String> {
         val ctx = appContext ?: return emptyList()
         val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1003,9 +1338,21 @@ object TelegramFeedRepository {
     private fun daemon(): FeedDaemon =
         daemon ?: throw FeedDaemonException(FeedError.DaemonMissing)
 
-    private suspend fun refreshInternal() {
-        if (!refreshMutex.tryLock()) return
+    private suspend fun refreshInternal(waitForInFlight: Boolean = false) {
+        if (waitForInFlight) {
+            refreshMutex.lock()
+        } else if (!refreshMutex.tryLock()) {
+            return
+        }
         try {
+            // A waited-for in-flight refresh may already have made
+            // metadata fresh; do not fetch it twice.
+            if (waitForInFlight && _state.value.error == null &&
+                System.currentTimeMillis() - _state.value.lastRefreshAtMs <= 120_000L &&
+                _state.value.channels.isNotEmpty()
+            ) {
+                return
+            }
             val hasContent = _state.value.channels.isNotEmpty()
             _state.update {
                 it.copy(
@@ -1022,6 +1369,7 @@ object TelegramFeedRepository {
                         FeedError.Remote("no feed profile available"),
                     )
                 ensureInitialized(profile)
+                val previousChannels = _state.value.channels
                 val meta = daemon().request("metadata", timeoutMs = 120_000L)
                 val arr = meta.optJSONArray("channels") ?: JSONArray()
                 val channels = (0 until arr.length())
@@ -1038,6 +1386,7 @@ object TelegramFeedRepository {
                     )
                 }
                 saveCache(profile)
+                maybeNotifyNewPosts(previousChannels, channels)
                 refreshStats()
                 prefetchTopChannels(profile)
             } catch (e: FeedDaemonException) {
@@ -1085,6 +1434,9 @@ object TelegramFeedRepository {
                 selectedProfileId = selected,
                 hiddenChannels = selected?.let { loadHidden(it) } ?: st.hiddenChannels,
                 pinnedChannels = selected?.let { loadPinned(it) } ?: st.pinnedChannels,
+                bookmarks = selected?.let {
+                    FeedBookmarks.forProfile(loadBookmarks(), it)
+                } ?: st.bookmarks,
                 daemonVersion = hello.optString("version"),
             )
         }
@@ -1207,6 +1559,9 @@ object TelegramFeedRepository {
                 selectedProfileId = savedSelected,
                 hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
                 pinnedChannels = savedSelected?.let { id -> loadPinned(id) } ?: emptyList(),
+                bookmarks = savedSelected?.let { id ->
+                    FeedBookmarks.forProfile(loadBookmarks(), id)
+                } ?: emptyList(),
             )
         }
         // Cache for the last selected profile (if it is an imported one

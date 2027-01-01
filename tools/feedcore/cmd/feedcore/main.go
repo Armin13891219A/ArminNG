@@ -52,6 +52,10 @@ type daemon struct {
 	cancel   context.CancelFunc
 	ctx      context.Context
 	scanDone atomic.Bool
+	// Cached channel titles: fetched at most once per daemon/profile
+	// (titles change rarely) so metadata refresh never waits on them.
+	titlesCache   map[string]string
+	titlesFetched time.Time
 }
 
 func (d *daemon) stopFetcher() {
@@ -113,6 +117,8 @@ func (d *daemon) init(p initParams) error {
 	f.SetLogFunc(logLine)
 
 	d.stopFetcher()
+	d.titlesCache = nil
+	d.titlesFetched = time.Time{}
 	ctx, cancel := context.WithCancel(context.Background())
 	d.ctx, d.cancel, d.fetcher = ctx, cancel, f
 	f.Start(ctx)
@@ -226,10 +232,27 @@ func (d *daemon) handle(req request) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		// Real channel titles from TitlesChannel (0xFFF9). Optional:
-		// FetchTitles returns an empty map when unsupported/unreachable,
-		// and the UI falls back to the @username.
-		titles, _ := d.fetcher.FetchTitles(d.ctx)
+		// Real channel titles from TitlesChannel (0xFFF9). Optional and
+		// strictly non-blocking for refresh: cached after the first
+		// success, and a fetch is capped at 8s. In 1.4.7 this ran
+		// uncapped (FetchTitles allows itself a minute) on EVERY
+		// metadata refresh; on slow DNS that pushed the app's metadata
+		// request past its timeout, refresh failed, and the tab kept
+		// showing stale cached posts. Titles must never do that again:
+		// any failure just falls back to @usernames.
+		titles := d.titlesCache
+		if len(titles) == 0 || time.Since(d.titlesFetched) > 30*time.Minute {
+			titlesCtx, cancelTitles := context.WithTimeout(d.ctx, 8*time.Second)
+			fetched, _ := d.fetcher.FetchTitles(titlesCtx)
+			cancelTitles()
+			if len(fetched) > 0 {
+				d.titlesCache = fetched
+				d.titlesFetched = time.Now()
+				titles = fetched
+			} else if titles == nil {
+				titles = map[string]string{}
+			}
+		}
 		type channel struct {
 			Index       int    `json:"index"`
 			Name        string `json:"name"`

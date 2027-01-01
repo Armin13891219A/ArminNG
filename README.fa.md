@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.4.7-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.4.8-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -31,7 +31,7 @@
 - ✅ **آپدیت امضاشده** — GitHub Releases + مانیفست Ed25519 + فینگرپرینت پین‌شده
 - ✅ **فارسی و انگلیسی** — رابط کامل FA/EN با وزیرمتن و Material You
 
-> 📌 نسخه‌های فعلی: **اندروید 1.4.7** ‏(versionCode 62) · **ویندوز 2.1.0** ‏(x64). نام نمایشی **ArminNg** است؛ `applicationId` اندروید برای حفظ آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` مانده است.
+> 📌 نسخه‌های فعلی: **اندروید 1.4.8** ‏(versionCode 63) · **ویندوز 2.1.0** ‏(x64). نام نمایشی **ArminNg** است؛ `applicationId` اندروید برای حفظ آپدیت روی نصب‌های قبلی و سازگاری بکاپ‌ها همچنان `app.subscanner.android` مانده است.
 
 ## 🔄 چطور کار می‌کند؟
 
@@ -92,7 +92,7 @@
 ## 🚀 شروع سریع / نصب
 
 **اندروید** 🤖
-۱. APK امضاشده را از [ریلیز v1.4.7](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.7) دانلود کنید ⬇️
+۱. APK امضاشده را از [ریلیز v1.4.8](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.8) دانلود کنید ⬇️
 ۲. معماری مناسب را انتخاب کنید: `arm64-v8a` برای بیشتر گوشی‌های جدید 📱 و `armeabi-v7a` برای دستگاه‌های قدیمی‌تر
 ۳. نصب کنید، مجوز VPN را تأیید کنید، کانفیگ یا ساب را بچسبانید، اسکن و وصل شوید ✅
 

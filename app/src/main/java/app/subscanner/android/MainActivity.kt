@@ -67,9 +67,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Notification extra: open the Telegram tab. */
+const val EXTRA_OPEN_TELEGRAM = "app.subscanner.android.extra.OPEN_TELEGRAM"
+
 class MainActivity : ComponentActivity() {
     private val pendingOpenTxtUri = mutableStateOf<Uri?>(null)
     private val pendingSharedText = mutableStateOf<String?>(null)
+    private val pendingOpenTelegram = mutableStateOf(false)
+
+    companion object {
+        /** Set only while an activity recreation is a configuration change. */
+        @Volatile
+        private var suppressNextEntryScanForConfigChange = false
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         // Drop retained saved state when the app version changed. Android
@@ -86,6 +96,8 @@ class MainActivity : ComponentActivity() {
         val effectiveSavedState = if (versionChanged) null else savedInstanceState
         super.onCreate(effectiveSavedState)
         enableEdgeToEdge()
+        pendingOpenTelegram.value =
+            intent?.getBooleanExtra(EXTRA_OPEN_TELEGRAM, false) == true
         if (effectiveSavedState == null) {
             pendingOpenTxtUri.value = extractIncomingTxtUri(intent)
             if (pendingOpenTxtUri.value == null) {
@@ -124,14 +136,40 @@ class MainActivity : ComponentActivity() {
                     onConsumeIncomingTxtUri = { pendingOpenTxtUri.value = null },
                     incomingSharedText = pendingSharedText.value,
                     onConsumeIncomingSharedText = { pendingSharedText.value = null },
+                    openTelegramRequested = pendingOpenTelegram.value,
+                    onConsumeOpenTelegram = { pendingOpenTelegram.value = false },
                 )
             }
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        app.subscanner.android.core.TelegramFeedRepository.setAppForeground(true)
+        if (suppressNextEntryScanForConfigChange) {
+            // Rotation/config recreation is not a new app entry.
+            suppressNextEntryScanForConfigChange = false
+        } else {
+            // Cold start and every process-alive return to the app:
+            // refresh subs immediately and scan for newly added configs.
+            ScanManager.autoStartOnLaunch(applicationContext)
+        }
+    }
+
+    override fun onStop() {
+        if (isChangingConfigurations) {
+            suppressNextEntryScanForConfigChange = true
+        }
+        app.subscanner.android.core.TelegramFeedRepository.setAppForeground(false)
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_OPEN_TELEGRAM, false)) {
+            pendingOpenTelegram.value = true
+        }
         val uri = extractIncomingTxtUri(intent)
         if (uri != null) {
             pendingOpenTxtUri.value = uri
@@ -172,6 +210,8 @@ private fun SubScannerRoot(
     onConsumeIncomingTxtUri: () -> Unit,
     incomingSharedText: String?,
     onConsumeIncomingSharedText: () -> Unit,
+    openTelegramRequested: Boolean,
+    onConsumeOpenTelegram: () -> Unit,
 ) {
     val context = LocalContext.current
     val c = LocalSubColors.current
@@ -183,6 +223,12 @@ private fun SubScannerRoot(
     val fxState by app.subscanner.android.firefox.FirefoxCoreManager.state.collectAsStateWithLifecycle()
 
     var currentTab by rememberSaveable(stateSaver = enumSaver(AppTab.HOME)) { mutableStateOf(AppTab.HOME) }
+    LaunchedEffect(openTelegramRequested) {
+        if (openTelegramRequested) {
+            currentTab = AppTab.TELEGRAM
+            onConsumeOpenTelegram()
+        }
+    }
     var selectedCountryCode by rememberSaveable { mutableStateOf<String?>(null) }
     var pendingSaveContent by remember { mutableStateOf<String?>(null) }
     var splitTunnelOpen by rememberSaveable { mutableStateOf(false) }
