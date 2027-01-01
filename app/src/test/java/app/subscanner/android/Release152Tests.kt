@@ -71,7 +71,7 @@ class Release152Tests {
     }
 
     @Test
-    fun mutedPinnedChannelDoesNotNotify() {
+    fun nonOptedInChannelDoesNotNotify() {
         fun ch(name: String, last: Long) = FeedChannel(
             index = 1, name = name, displayName = "",
             blocks = 1, lastMsgId = last, contentHash = 0L,
@@ -81,12 +81,11 @@ class Release152Tests {
         val targets = FeedNotificationPolicy.channelsToNotify(
             previous = previous,
             current = current,
-            pinned = listOf("@a", "@b"),
+            enabled = setOf("@b"),
             seen = emptyMap(),
             notified = emptyMap(),
             telegramTabOpen = false,
             permissionGranted = true,
-            muted = setOf("@a"),
         )
         assertEquals(listOf("@b"), targets.map { it.name })
     }

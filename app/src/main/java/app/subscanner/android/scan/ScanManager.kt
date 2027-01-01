@@ -1259,6 +1259,9 @@ object ScanManager {
             pinnedNodes = st.pinnedNodes,
             settings = st.settings,
             importedFiles = imported,
+            telegramJson =
+                app.subscanner.android.core.TelegramFeedRepository
+                    .exportTelegramBackupJson(),
         )
     }
 
@@ -1285,6 +1288,8 @@ object ScanManager {
         savePrivateSubs(restoredSubs)
         savePinnedNodes(payload.pinnedNodes)
         updateSettings { payload.settings }
+        app.subscanner.android.core.TelegramFeedRepository
+            .applyTelegramBackupJson(payload.telegramJson)
 
         val oldImported = _state.value.importedFiles
         val restoredImported = if (payload.importedFiles.isEmpty()) {

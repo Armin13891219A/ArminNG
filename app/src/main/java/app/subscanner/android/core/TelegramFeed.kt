@@ -233,8 +233,15 @@ data class TelegramFeedState(
     val downloadedBytes: Long = 0L,
     /** Pure-black AMOLED theme for the Telegram tab only (1.5.2). */
     val amoledBlack: Boolean = false,
-    /** Channel names muted for notifications (selected profile). */
-    val mutedChannels: Set<String> = emptySet(),
+    /** Channels the user opted IN to new-post notifications for
+     *  (selected profile). Default: none — opt-in model (1.5.4). */
+    val notifyChannels: Set<String> = emptySet(),
+    /** Data saver: caps auto-download, skips avatar refresh (1.5.4). */
+    val dataSaver: Boolean = false,
+    /** Downloaded-content breakdown for settings (1.5.4). */
+    val downloadedMediaBytes: Long = 0L,
+    val downloadedAvatarBytes: Long = 0L,
+    val downloadedCacheBytes: Long = 0L,
 ) {
     val selectedProfile: FeedProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -513,30 +520,28 @@ object FeedBookmarks {
 /** Pure new-post notification decision, unit-tested. */
 object FeedNotificationPolicy {
     /**
-     * Pinned channels whose latest message advanced beyond both the
-     * previous metadata snapshot and what the user has seen / already
-     * been notified about. The first snapshot (no previous channels)
-     * never notifies, and nothing notifies while the Telegram tab is
-     * open or notification permission is missing.
+     * Opt-in model (1.5.4, Armin: «نوتیف همه چنل ها پیش فرض بسته
+     * باشه به جز چیز هایی که کاربر انتخاب میکنه»): ONLY channels
+     * the user explicitly enabled notify, and only when their latest
+     * message advanced beyond the previous snapshot and what the
+     * user has seen / already been notified about. Pins no longer
+     * imply notifications. First snapshot never notifies; nothing
+     * notifies while the Telegram tab is open or permission missing.
      */
     fun channelsToNotify(
         previous: List<FeedChannel>,
         current: List<FeedChannel>,
-        pinned: List<String>,
+        enabled: Set<String>,
         seen: Map<String, Long>,
         notified: Map<String, Long>,
         telegramTabOpen: Boolean,
         permissionGranted: Boolean,
-        muted: Set<String> = emptySet(),
     ): List<FeedChannel> {
-        if (previous.isEmpty() || pinned.isEmpty()) return emptyList()
+        if (previous.isEmpty() || enabled.isEmpty()) return emptyList()
         if (telegramTabOpen || !permissionGranted) return emptyList()
         val previousByName = previous.associateBy { it.name }
-        val pinnedNames = pinned.toSet()
         return current.filter { channel ->
-            if (channel.name !in pinnedNames || channel.name in muted ||
-                channel.lastMsgId <= 0L
-            ) {
+            if (channel.name !in enabled || channel.lastMsgId <= 0L) {
                 false
             } else {
                 val before = previousByName[channel.name]?.lastMsgId ?: 0L
@@ -545,6 +550,29 @@ object FeedNotificationPolicy {
                     channel.lastMsgId > (notified[channel.name] ?: 0L)
             }
         }
+    }
+}
+
+/** Pure channel-swipe direction, unit-tested (1.5.4). */
+object FeedChannelSwipe {
+    /**
+     * Index to move to for a horizontal drag of [dragPx] in a list of
+     * [count] visible channels, or -1 to stay. LTR: swipe left =
+     * next, right = previous. RTL mirrors it (next is to the left,
+     * so a rightward swipe advances). Below [thresholdPx] = stay.
+     */
+    fun targetIndex(
+        current: Int,
+        count: Int,
+        dragPx: Float,
+        thresholdPx: Float,
+        rtl: Boolean,
+    ): Int {
+        if (count <= 1 || current !in 0 until count) return -1
+        if (kotlin.math.abs(dragPx) < thresholdPx) return -1
+        val forward = if (rtl) dragPx > 0 else dragPx < 0
+        val next = if (forward) current + 1 else current - 1
+        return if (next in 0 until count) next else -1
     }
 }
 
@@ -1357,7 +1385,17 @@ object TelegramFeedRepository {
     private const val KEY_AUTO_DL_KB = "feed_auto_download_max_kb"
     private const val KEY_TRANSLATE = "feed_translate_enabled"
     private const val KEY_AMOLED = "feed_amoled_black"
-    private const val KEY_MUTED = "feed_muted_channels"
+    private const val KEY_MUTED_LEGACY = "feed_muted_channels"
+    private const val KEY_NOTIFY = "feed_notify_channels"
+    private const val KEY_DATA_SAVER = "feed_data_saver"
+    private val TELEGRAM_BACKUP_KEYS = listOf(
+        KEY_HIDDEN, KEY_PINNED, KEY_NOTIFY, KEY_BOOKMARKS,
+        KEY_FONT_SIZE, KEY_BUBBLE_STYLE, KEY_AUTO_DL, KEY_AUTO_DL_KB,
+        KEY_TRANSLATE, KEY_AMOLED, KEY_DATA_SAVER,
+        KEY_WIDGET_SOURCE, KEY_WIDGET_CHANNEL, KEY_WIDGET_COUNT,
+        KEY_WIDGET_THEME, KEY_WIDGET_OPACITY, KEY_WIDGET_REFRESH_MIN,
+        KEY_WIDGET_TAP,
+    )
     private const val NOTIFICATION_CHANNEL_ID = "telegram_feed_new_posts"
     private const val NOTIFICATION_ID = 4107
 
@@ -1485,23 +1523,29 @@ object TelegramFeedRepository {
         _state.update { it.copy(amoledBlack = enabled) }
     }
 
-    /** Mutes/unmutes one channel's new-post notifications (per profile). */
-    fun toggleMuteChannel(channel: FeedChannel) {
+    /** Opts one channel in/out of new-post notifications (per profile). */
+    fun toggleNotifyChannel(channel: FeedChannel) {
         val profile = _state.value.selectedProfile ?: return
-        val current = _state.value.mutedChannels
+        val current = _state.value.notifyChannels
         val next = if (channel.name in current) {
             current - channel.name
         } else {
             current + channel.name
         }
-        _state.update { it.copy(mutedChannels = next) }
-        saveMuted(profile.id, next)
+        _state.update { it.copy(notifyChannels = next) }
+        saveNotify(profile.id, next)
     }
 
-    private fun loadMuted(profileId: String): Set<String> {
+    private fun loadNotify(profileId: String): Set<String> {
         val ctx = appContext ?: return emptySet()
-        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getString(KEY_MUTED, null) ?: return emptySet()
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        // 1.5.4 migration: the old mute model is gone. Drop its data
+        // so nothing from the pinned+mute era can keep notifying;
+        // opt-ins start empty until the user enables channels.
+        if (prefs.contains(KEY_MUTED_LEGACY)) {
+            prefs.edit().remove(KEY_MUTED_LEGACY).apply()
+        }
+        val raw = prefs.getString(KEY_NOTIFY, null) ?: return emptySet()
         return runCatching {
             val arr = JSONObject(raw).optJSONArray(profileId) ?: JSONArray()
             (0 until arr.length())
@@ -1510,14 +1554,82 @@ object TelegramFeedRepository {
         }.getOrDefault(emptySet())
     }
 
-    private fun saveMuted(profileId: String, muted: Set<String>) {
+    private fun saveNotify(profileId: String, enabled: Set<String>) {
         val ctx = appContext ?: return
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val root = runCatching {
-            JSONObject(prefs.getString(KEY_MUTED, "{}") ?: "{}")
+            JSONObject(prefs.getString(KEY_NOTIFY, "{}") ?: "{}")
         }.getOrDefault(JSONObject())
-        root.put(profileId, JSONArray(muted.toList()))
-        prefs.edit().putString(KEY_MUTED, root.toString()).apply()
+        root.put(profileId, JSONArray(enabled.toList()))
+        prefs.edit().putString(KEY_NOTIFY, root.toString()).apply()
+    }
+
+    /** Data saver toggle (persisted, default off — 1.5.4). */
+    fun setDataSaver(enabled: Boolean) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_DATA_SAVER, enabled).apply()
+        _state.update { it.copy(dataSaver = enabled) }
+    }
+
+    /**
+     * Telegram data for the app backup (1.5.4): bookmarks, pins,
+     * hidden + notification opt-ins and Telegram settings as one
+     * JSON string. Imported-profile keys are never included.
+     */
+    fun exportTelegramBackupJson(): String? {
+        val ctx = appContext ?: return null
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val root = JSONObject()
+        for (key in TELEGRAM_BACKUP_KEYS) {
+            when (val v = prefs.all[key]) {
+                is String -> root.put(key, v)
+                is Boolean -> root.put(key, v)
+                is Int -> root.put(key, v)
+                is Float -> root.put(key, v.toDouble())
+                is Long -> root.put(key, v)
+                else -> Unit
+            }
+        }
+        return if (root.length() == 0) null else root.toString()
+    }
+
+    /** Restores [exportTelegramBackupJson] output; false if invalid. */
+    fun applyTelegramBackupJson(json: String?): Boolean {
+        if (json.isNullOrBlank()) return false
+        val ctx = appContext ?: return false
+        val root = runCatching { JSONObject(json) }.getOrNull() ?: return false
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val edit = prefs.edit()
+        var applied = 0
+        for (key in TELEGRAM_BACKUP_KEYS) {
+            if (!root.has(key)) continue
+            when (val v = root.opt(key)) {
+                is String -> { edit.putString(key, v.take(2_000_000)); applied++ }
+                is Boolean -> { edit.putBoolean(key, v); applied++ }
+                is Int -> { edit.putInt(key, v); applied++ }
+                is Double -> { edit.putFloat(key, v.toFloat()); applied++ }
+                is Long -> { edit.putLong(key, v); applied++ }
+                else -> Unit
+            }
+        }
+        if (applied == 0) return false
+        edit.apply()
+        restorePersisted(ctx)
+        val selected = _state.value.selectedProfileId
+        if (selected != null) {
+            _state.update {
+                it.copy(
+                    hiddenChannels = loadHidden(selected),
+                    pinnedChannels = loadPinned(selected),
+                    notifyChannels = loadNotify(selected),
+                    bookmarks = FeedBookmarks.forProfile(
+                        loadBookmarks(), selected,
+                    ),
+                )
+            }
+        }
+        return true
     }
 
     /** Directories counted as downloaded content. */
@@ -1531,16 +1643,23 @@ object TelegramFeedRepository {
     fun refreshDownloadedSize() {
         val ctx = appContext ?: return
         scope.launch {
-            val bytes = withContext(Dispatchers.IO) {
-                FeedDownloadedContent.totalBytes(downloadedDirs(ctx))
+            val parts = withContext(Dispatchers.IO) {
+                downloadedDirs(ctx).map { FeedDownloadedContent.totalBytes(listOf(it)) }
             }
-            _state.update { it.copy(downloadedBytes = bytes) }
+            _state.update {
+                it.copy(
+                    downloadedBytes = parts.sum(),
+                    downloadedMediaBytes = parts.getOrElse(0) { 0L },
+                    downloadedAvatarBytes = parts.getOrElse(1) { 0L },
+                    downloadedCacheBytes = parts.getOrElse(2) { 0L },
+                )
+            }
         }
     }
 
     /**
      * Clears downloaded media, avatars and the post cache (1.5.2).
-     * Bookmarks, pins, hidden/muted channels and settings stay.
+     * Bookmarks, pins, hidden channels, notification opt-ins and settings stay.
      */
     fun clearDownloadedContent() {
         val ctx = appContext ?: return
@@ -1549,7 +1668,11 @@ object TelegramFeedRepository {
                 FeedDownloadedContent.clear(downloadedDirs(ctx))
             }
             _state.update {
-                it.copy(downloadedBytes = 0L, avatars = emptyMap())
+                it.copy(
+                    downloadedBytes = 0L, downloadedMediaBytes = 0L,
+                    downloadedAvatarBytes = 0L, downloadedCacheBytes = 0L,
+                    avatars = emptyMap(),
+                )
             }
             refreshDownloadedSize()
         }
@@ -1682,7 +1805,7 @@ object TelegramFeedRepository {
                 selectedProfileId = profile.id,
                 hiddenChannels = loadHidden(profile.id),
                 pinnedChannels = loadPinned(profile.id),
-                mutedChannels = loadMuted(profile.id),
+                notifyChannels = loadNotify(profile.id),
                 bookmarks = FeedBookmarks.forProfile(loadBookmarks(), profile.id),
                 channels = emptyList(),
                 messages = emptyMap(),
@@ -1948,7 +2071,7 @@ object TelegramFeedRepository {
     /**
      * Lightweight new-post notification: evaluated only when a feed
      * refresh/warm-up already fetched fresh metadata (no periodic
-     * polling). One summary notification for pinned channels with
+     * polling). One summary notification for opted-in channels with
      * newer posts, suppressed while the Telegram tab is open.
      */
     private fun maybeNotifyNewPosts(
@@ -1965,12 +2088,11 @@ object TelegramFeedRepository {
         val targets = FeedNotificationPolicy.channelsToNotify(
             previous = previous,
             current = current,
-            pinned = st.pinnedChannels,
+            enabled = st.notifyChannels,
             seen = st.seen,
             notified = notified,
             telegramTabOpen = telegramTabOpen && appForeground,
             permissionGranted = permissionGranted,
-            muted = st.mutedChannels,
         )
         if (targets.isEmpty()) return
         val isFa = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1978,11 +2100,11 @@ object TelegramFeedRepository {
         val title = if (isFa) "پست جدید در تلگرام" else "New Telegram posts"
         val names = targets.joinToString("، ") { it.title }
         val text = if (targets.size == 1) {
-            if (isFa) "کانال سنجاق‌شدهٔ ${targets.first().title} پست جدید داره"
-            else "Pinned channel ${targets.first().title} has a new post"
+            if (isFa) "کانال ${targets.first().title} پست جدید داره"
+            else "Channel ${targets.first().title} has a new post"
         } else {
-            if (isFa) "${targets.size} کانال سنجاق‌شده پست جدید دارن: $names"
-            else "${targets.size} pinned channels have new posts: $names"
+            if (isFa) "${targets.size} کانال پست جدید دارن: $names"
+            else "${targets.size} channels have new posts: $names"
         }
         runCatching {
             val nm = ctx.getSystemService(Context.NOTIFICATION_SERVICE)
@@ -2154,7 +2276,7 @@ object TelegramFeedRepository {
 
 
     /**
-     * Drops per-profile data (hidden/pinned/muted/bookmarks/cache)
+     * Drops per-profile data (hidden/pinned/notify/bookmarks/cache)
      * for profiles that no longer exist (1.5.3 removed collections).
      * Kept and user-imported profiles are never touched.
      */
@@ -2164,7 +2286,7 @@ object TelegramFeedRepository {
         runCatching {
             val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val edit = prefs.edit()
-            for (key in listOf(KEY_HIDDEN, KEY_PINNED, KEY_MUTED)) {
+            for (key in listOf(KEY_HIDDEN, KEY_PINNED, KEY_NOTIFY)) {
                 val raw = prefs.getString(key, null) ?: continue
                 val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
                 val orphans = FeedProfilePrune.orphanKeys(
@@ -2216,7 +2338,7 @@ object TelegramFeedRepository {
                 selectedProfileId = selected,
                 hiddenChannels = selected?.let { loadHidden(it) } ?: st.hiddenChannels,
                 pinnedChannels = selected?.let { loadPinned(it) } ?: st.pinnedChannels,
-                mutedChannels = selected?.let { loadMuted(it) } ?: st.mutedChannels,
+                notifyChannels = selected?.let { loadNotify(it) } ?: st.notifyChannels,
                 bookmarks = selected?.let {
                     FeedBookmarks.forProfile(loadBookmarks(), it)
                 } ?: st.bookmarks,
@@ -2308,6 +2430,8 @@ object TelegramFeedRepository {
      * Sequential and capped — avatars must never starve post fetches.
      */
     private fun fetchAvatars(profile: FeedProfile) {
+        // Data saver (1.5.4): cached avatars still show, no refresh.
+        if (_state.value.dataSaver) return
         if (avatarJob?.isActive == true) return
         val ctx = appContext ?: return
         avatarJob = scope.launch {
@@ -2473,7 +2597,7 @@ object TelegramFeedRepository {
                 ).sanitized(),
                 hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
                 pinnedChannels = savedSelected?.let { id -> loadPinned(id) } ?: emptyList(),
-                mutedChannels = savedSelected?.let { id -> loadMuted(id) } ?: emptySet(),
+                notifyChannels = savedSelected?.let { id -> loadNotify(id) } ?: emptySet(),
                 translateEnabled = prefs.getBoolean(KEY_TRANSLATE, false),
                 translatePackState = if (prefs.getBoolean(KEY_TRANSLATE, false)) {
                     "downloading"
@@ -2481,6 +2605,7 @@ object TelegramFeedRepository {
                     "off"
                 },
                 amoledBlack = prefs.getBoolean(KEY_AMOLED, false),
+                dataSaver = prefs.getBoolean(KEY_DATA_SAVER, false),
                 bookmarks = savedSelected?.let { id ->
                     FeedBookmarks.forProfile(loadBookmarks(), id)
                 } ?: emptyList(),

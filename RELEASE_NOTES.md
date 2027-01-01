@@ -1,3 +1,21 @@
+# ArminNg v1.5.4 (versionCode 68)
+
+Notification opt-in, channel swipe, data saver, Telegram backup:
+
+- **Notifications off by default:** new-post notifications are
+  opt-in per channel (long-press a channel -> enable); enabled
+  channels are listed in Telegram settings -> Notifications.
+  Pinning no longer notifies; the old mute model and its data are
+  removed, so nothing keeps notifying after the update.
+- **Swipe between channels:** horizontal swipe in a channel moves
+  to the previous/next visible channel (RTL-aware).
+- **Data saver + cache breakdown:** caps auto-download at 100 KB,
+  skips avatar refresh; downloaded size split into media /
+  avatars / post cache.
+- **Telegram data in app backup:** bookmarks, pins, hidden
+  channels, notification opt-ins and Telegram settings ride the
+  encrypted backup (format v3) and restore with it.
+
 # ArminNg v1.5.3 (versionCode 67)
 
 Back to the two original feed collections:

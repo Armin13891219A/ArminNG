@@ -60,7 +60,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -320,14 +322,56 @@ fun TelegramScreen(language: AppLanguage) {
                     },
                 )
             } else {
-                TelegramChannelView(
-                    state = state,
-                    channel = channel,
-                    isFa = isFa,
-                    jumpToMessageId = pendingJumpMessageId,
-                    onJumpConsumed = { pendingJumpMessageId = null },
-                    onBack = { openChannelName = null },
-                )
+                // Swipe between visible channels (1.5.4): horizontal
+                // drag past a threshold moves to prev/next; vertical
+                // post scroll, long-press menu and media taps are
+                // unaffected (horizontal slop only).
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(channel.name, state.visibleChannels, isFa) {
+                            var dragPx = 0f
+                            detectHorizontalDragGestures(
+                                onDragStart = { dragPx = 0f },
+                                onHorizontalDrag = { change, amount ->
+                                    dragPx += amount
+                                    change.consume()
+                                },
+                                onDragEnd = {
+                                    val visible = state.visibleChannels
+                                    val current = visible.indexOfFirst {
+                                        it.name == channel.name
+                                    }
+                                    val target =
+                                        app.subscanner.android.core
+                                            .FeedChannelSwipe.targetIndex(
+                                                current = current,
+                                                count = visible.size,
+                                                dragPx = dragPx,
+                                                thresholdPx = 72.dp.toPx(),
+                                                rtl = isFa,
+                                            )
+                                    if (target >= 0) {
+                                        val next = visible[target]
+                                        pendingJumpMessageId = null
+                                        openChannelName = next.name
+                                        TelegramFeedRepository.openChannel(next)
+                                    }
+                                    dragPx = 0f
+                                },
+                                onDragCancel = { dragPx = 0f },
+                            )
+                        },
+                ) {
+                    TelegramChannelView(
+                        state = state,
+                        channel = channel,
+                        isFa = isFa,
+                        jumpToMessageId = pendingJumpMessageId,
+                        onJumpConsumed = { pendingJumpMessageId = null },
+                        onBack = { openChannelName = null },
+                    )
+                }
             }
         }
     }
@@ -824,14 +868,14 @@ private fun TelegramChannelList(
                         )
                     }
                     TextButton(onClick = {
-                        TelegramFeedRepository.toggleMuteChannel(menuChannel)
+                        TelegramFeedRepository.toggleNotifyChannel(menuChannel)
                         menuChannelName = null
                     }) {
                         Text(
-                            if (menuChannel.name in state.mutedChannels) {
-                                s.telegram.unmuteChannel
+                            if (menuChannel.name in state.notifyChannels) {
+                                s.telegram.notifyOffChannel
                             } else {
-                                s.telegram.muteChannel
+                                s.telegram.notifyOnChannel
                             },
                             fontFamily = VazirmatnFontFamily,
                         )
@@ -1277,12 +1321,12 @@ private fun ChannelRow(
                             maxLines = 1,
                         )
                     }
-                    if (channel.name in state.mutedChannels) {
+                    if (channel.name in state.notifyChannels) {
                         Spacer(Modifier.width(7.dp))
                         Text(
-                            text = s.telegram.mutedBadge,
+                            text = s.telegram.notifyBadge,
                             fontFamily = VazirmatnFontFamily,
-                            color = c.inkMuted,
+                            color = c.accent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -2792,7 +2836,13 @@ private fun MediaDownloadBlock(parsed: ParsedFeedText, isFa: Boolean) {
     ) {
         if (!autoAttempted && feedState.autoDownloadPhotos &&
             kind == FeedMediaKind.IMAGE &&
-            parsed.mediaSizeBytes in 1..(feedState.autoDownloadMaxKb * 1024L)
+            parsed.mediaSizeBytes in 1..(
+                (if (feedState.dataSaver) {
+                    minOf(feedState.autoDownloadMaxKb, 100)
+                } else {
+                    feedState.autoDownloadMaxKb
+                }) * 1024L
+            )
         ) {
             autoAttempted = true
             startDownload(saveCopy = false)
@@ -3191,6 +3241,33 @@ private fun TelegramDisplaySheet(
                 }
             }
 
+            // ---- Data saver (1.5.4) ----
+            Text(
+                text = s.telegram.dataSaverLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = s.telegram.dataSaverHint,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.autoDownloadOff,
+                    selected = !state.dataSaver,
+                    onClick = { TelegramFeedRepository.setDataSaver(false) },
+                )
+                FeedViewChip(
+                    label = s.telegram.autoDownloadOn,
+                    selected = state.dataSaver,
+                    onClick = { TelegramFeedRepository.setDataSaver(true) },
+                )
+            }
+
             // ---- Clear downloaded content (1.5.2) ----
             Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
             Text(
@@ -3207,6 +3284,17 @@ private fun TelegramDisplaySheet(
                 fontFamily = VazirmatnFontFamily,
                 color = c.inkMuted,
                 fontSize = 12.sp,
+            )
+            Text(
+                text = s.telegram.cacheMediaLabel + ": " +
+                    formatBytes(state.downloadedMediaBytes) + " · " +
+                    s.telegram.cacheAvatarsLabel + ": " +
+                    formatBytes(state.downloadedAvatarBytes) + " · " +
+                    s.telegram.cacheFeedLabel + ": " +
+                    formatBytes(state.downloadedCacheBytes),
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
             )
             PrimaryPillButton(
                 text = s.telegram.clearDownloadsBtn,
@@ -3349,16 +3437,16 @@ private fun TelegramDisplaySheet(
                 color = c.inkMuted,
                 fontSize = 11.5.sp,
             )
-            if (state.mutedChannels.isEmpty()) {
+            if (state.notifyChannels.isEmpty()) {
                 Text(
-                    text = s.telegram.noMutedChannels,
+                    text = s.telegram.noNotifyChannels,
                     fontFamily = VazirmatnFontFamily,
                     color = c.inkMuted,
                     fontSize = 12.sp,
                 )
             } else {
                 state.channels
-                    .filter { it.name in state.mutedChannels }
+                    .filter { it.name in state.notifyChannels }
                     .forEach { channel ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -3373,10 +3461,10 @@ private fun TelegramDisplaySheet(
                                 fontWeight = FontWeight.SemiBold,
                             )
                             TextButton(onClick = {
-                                TelegramFeedRepository.toggleMuteChannel(channel)
+                                TelegramFeedRepository.toggleNotifyChannel(channel)
                             }) {
                                 Text(
-                                    s.telegram.unmuteChannel,
+                                    s.telegram.notifyOffChannel,
                                     fontFamily = VazirmatnFontFamily,
                                     color = c.accent,
                                 )

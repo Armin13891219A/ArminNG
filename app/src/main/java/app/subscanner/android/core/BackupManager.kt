@@ -25,12 +25,12 @@ object BackupManager {
     const val FORMAT_TAG = "subscanner-backup"
 
     /**
-     * v1: links/subs/pins/settings. v2: adds importedFiles (locally imported
-     * config files). Export still writes v1 when there are no imported files
-     * so older builds can restore such backups; import accepts both, and a
-     * v1 payload decodes with importedFiles = emptyList().
+     * v1: links/subs/pins/settings. v2: adds importedFiles. v3: adds
+     * telegramJson (Telegram bookmarks/pins/hidden/notify opt-ins/
+     * settings, 1.5.4). Export writes the lowest version that carries
+     * the payload so older builds can restore simpler backups.
      */
-    const val CURRENT_FORMAT_VERSION = 2
+    const val CURRENT_FORMAT_VERSION = 3
     private const val FORMAT_VERSION_V1 = 1
 
     // Restore bounds: a crafted/corrupt backup must not be able to exhaust
@@ -46,6 +46,7 @@ object BackupManager {
     private const val MAX_IMPORTED_FILE_CHARS = 2 * 1024 * 1024
     private const val MAX_IMPORTED_TOTAL_CHARS = 8 * 1024 * 1024
     private const val MAX_SPLIT_PACKAGES = 1000
+    private const val MAX_TELEGRAM_JSON_CHARS = 4 * 1024 * 1024
     private const val MAX_SHORT_FIELD_CHARS = 512
     private const val MAX_URL_CHARS = 4096
     private const val KDF_NAME = "PBKDF2WithHmacSHA256"
@@ -78,6 +79,7 @@ object BackupManager {
         val pinnedNodes: List<PinnedNode>,
         val settings: ScanSettings,
         val importedFiles: List<ImportedSourceBackup> = emptyList(),
+        val telegramJson: String? = null,
     )
 
     fun exportEncrypted(
@@ -93,8 +95,11 @@ object BackupManager {
         }
         // Only claim v2 when the payload actually carries imported files,
         // so backups without them stay restorable by older (v1) builds.
-        val formatVersion =
-            if (payload.importedFiles.isEmpty()) FORMAT_VERSION_V1 else CURRENT_FORMAT_VERSION
+        val formatVersion = when {
+            !payload.telegramJson.isNullOrBlank() -> CURRENT_FORMAT_VERSION
+            payload.importedFiles.isNotEmpty() -> 2
+            else -> FORMAT_VERSION_V1
+        }
         val plainJson = encodePayload(payload).toString().toByteArray(StandardCharsets.UTF_8)
         val rng = SecureRandom()
         val salt = ByteArray(SALT_BYTES).also { rng.nextBytes(it) }
@@ -272,6 +277,7 @@ object BackupManager {
             .put("pinnedNodes", pinsArr)
             .put("settings", settingsObj)
             .put("importedFiles", importedArr)
+            .put("telegramJson", p.telegramJson?.take(MAX_TELEGRAM_JSON_CHARS) ?: "")
     }
 
     private fun corrupt(message: String): Nothing =
@@ -391,7 +397,11 @@ object BackupManager {
             batchTestConcurrency = sObj.optInt("batchTestConcurrency", 32),
             subAutoUpdateInterval = enumOrDefault(sObj.optString("subAutoUpdateInterval"), SubAutoUpdateInterval.DAILY),
         ).normalized()
-        return BackupPayload(linksText, subs, pins, settings, importedFiles)
+        val telegramJson = obj.optString("telegramJson")
+            .take(MAX_TELEGRAM_JSON_CHARS).takeIf { it.isNotBlank() }
+        return BackupPayload(
+            linksText, subs, pins, settings, importedFiles, telegramJson,
+        )
     }
 
     private inline fun <reified T : Enum<T>> enumOrDefault(name: String, fallback: T): T {

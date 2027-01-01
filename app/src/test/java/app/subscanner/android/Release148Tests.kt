@@ -101,13 +101,13 @@ class Release148Tests {
     // -- notification decision -------------------------------------------
 
     @Test
-    fun notifiesOnlyPinnedAdvancedUnseen() {
+    fun notifiesOnlyOptedInAdvancedUnseen() {
         val previous = listOf(channel("@pin", 10), channel("@other", 10))
         val current = listOf(channel("@pin", 12), channel("@other", 12))
         val targets = FeedNotificationPolicy.channelsToNotify(
             previous = previous,
             current = current,
-            pinned = listOf("@pin"),
+            enabled = setOf("@pin"),
             seen = mapOf("@pin" to 10L),
             notified = emptyMap(),
             telegramTabOpen = false,
@@ -127,7 +127,7 @@ class Release148Tests {
             tabOpen: Boolean = false,
             permission: Boolean = true,
         ) = FeedNotificationPolicy.channelsToNotify(
-            prev, current, listOf("@pin"), seen, notified, tabOpen, permission,
+            prev, current, setOf("@pin"), seen, notified, tabOpen, permission,
         )
         assertTrue(decide(prev = emptyList()).isEmpty()) // first snapshot
         assertTrue(decide(seen = mapOf("@pin" to 12L)).isEmpty()) // already seen
