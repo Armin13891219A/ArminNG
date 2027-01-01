@@ -283,9 +283,11 @@ class MihomoEngineTests {
             pw,
             root.getJSONArray("proxies").getJSONObject(0).getString("password"),
         )
+        // Plain-IP nameserver first, DoH second (perf: filtered DoH
+        // must not stall lookups); the DoH URL still round-trips.
         assertEquals(
             "https://example.com/dns-query?x=</y>",
-            root.getJSONObject("dns").getJSONArray("nameserver").getString(0),
+            root.getJSONObject("dns").getJSONArray("nameserver").getString(1),
         )
     }
 
@@ -403,5 +405,105 @@ class MihomoEngineTests {
             SubParser.normalizeCertPin(("AB:".repeat(31) + "AB")),
         )
         assertEquals("", SubParser.normalizeCertPin("not-a-pin"))
+    }
+
+    private val realityUuid = "11111111-1111-1111-1111-111111111111"
+    private val realityPbk = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
+    @Test
+    fun htmlEscapedQueryKeepsRealityKey() {
+        // &amp;-escaped panel links renamed pbk to "amp;pbk" and the
+        // node dialed plain TLS into the REALITY dest (x509 mismatch).
+        val d = SubParser.parseConfig(
+            "vless://$realityUuid@node.example.ir:8080?security=reality" +
+                "&amp;sni=graphs.4cdn.de&amp;fp=chrome&amp;pbk=$realityPbk&amp;sid=abcd" +
+                "&amp;flow=xtls-rprx-vision&amp;type=tcp",
+        )!!
+        assertEquals("reality", d.security)
+        assertEquals(realityPbk, d.pbk)
+        assertEquals("abcd", d.sid)
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals(realityPbk, proxy.getJSONObject("reality-opts").getString("public-key"))
+    }
+
+    @Test
+    fun duplicateQueryKeysPreferNonEmpty() {
+        val d = SubParser.parseConfig(
+            "vless://$realityUuid@node.example.ir:8080?security=tls&pbk=" +
+                "&sni=graphs.4cdn.de&pbk=$realityPbk&sid=&sid=abcd&type=tcp",
+        )!!
+        assertEquals(realityPbk, d.pbk)
+        assertEquals("abcd", d.sid)
+        assertEquals("reality", d.security)
+    }
+
+    @Test
+    fun realityKeyEncodingsNormalize() {
+        // Standard base64 with padding and hex forms of 32 zero bytes.
+        val std = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="
+        val d1 = SubParser.parseConfig(
+            "vless://$realityUuid@node.example.ir:8080?security=reality&sni=x.example" +
+                "&pbk=" + java.net.URLEncoder.encode(std, "UTF-8") + "&type=tcp",
+        )!!
+        assertEquals(realityPbk, d1.pbk)
+        assertNotNull(MihomoConfigBuilder.buildProxy(d1, "n"))
+        val d2 = SubParser.parseConfig(
+            "vless://$realityUuid@node.example.ir:8080?security=reality&sni=x.example" +
+                "&pbk=" + "00".repeat(32) + "&type=tcp",
+        )!!
+        assertEquals(realityPbk, d2.pbk)
+        assertTrue(SubParser.isValidRealityKey(realityPbk))
+        assertFalse(SubParser.isValidRealityKey("not-a-key"))
+    }
+
+    @Test
+    fun invalidRealityShapeRefusedNotFatal() {
+        // A malformed pbk/sid must refuse the node, not emit a config
+        // mihomo rejects wholesale (killing a scanner batch).
+        val badPbk = app.subscanner.android.core.NodeDetails(
+            protocol = "vless", host = "node.example.ir", port = 8080,
+            uuid = realityUuid, security = "reality", sni = "x.example",
+            pbk = "!!!invalid!!!", sid = "abcd",
+        )
+        assertNull(MihomoConfigBuilder.buildProxy(badPbk, "n"))
+        val badSid = badPbk.copy(pbk = realityPbk, sid = "xyz")
+        assertNull(MihomoConfigBuilder.buildProxy(badSid, "n"))
+        val longSid = badPbk.copy(pbk = realityPbk, sid = "ab".repeat(16))
+        assertNull(MihomoConfigBuilder.buildProxy(longSid, "n"))
+        // Uppercase sid normalizes instead of failing auth.
+        val upperSid = badPbk.copy(pbk = realityPbk, sid = "ABCD")
+        val proxy = MihomoConfigBuilder.buildProxy(upperSid, "n")!!
+        assertEquals("abcd", proxy.getJSONObject("reality-opts").getString("short-id"))
+    }
+
+    @Test
+    fun fingerprintSanitizedAndSpiderXEmitted() {
+        val d = app.subscanner.android.core.NodeDetails(
+            protocol = "vless", host = "node.example.ir", port = 8080,
+            uuid = realityUuid, security = "reality", sni = "graphs.4cdn.de",
+            fp = "Chrome", pbk = realityPbk, sid = "abcd", spx = "/spider",
+            alpn = "h2,http/1.1", flow = "xtls-rprx-vision",
+        )
+        val proxy = MihomoConfigBuilder.buildProxy(d, "n")!!
+        assertEquals("chrome", proxy.getString("client-fingerprint"))
+        assertEquals("/spider", proxy.getJSONObject("reality-opts").getString("spider-x"))
+        // Reality ClientHello carries no ALPN, matching Xray.
+        assertFalse(proxy.has("alpn"))
+    }
+
+    @Test
+    fun perfConfigShape() {
+        val d = SubParser.parseConfig(
+            "vless://$realityUuid@node.example.ir:8080?security=reality" +
+                "&sni=graphs.4cdn.de&pbk=$realityPbk&sid=abcd&type=tcp",
+        )!!
+        val cfg = JSONObject(MihomoConfigBuilder.buildConfig(listOf(23100 to d))!!)
+        assertTrue(cfg.getBoolean("tcp-concurrent"))
+        assertEquals("off", cfg.getString("find-process-mode"))
+        assertTrue(cfg.getBoolean("ipv6"))
+        val dns = cfg.getJSONObject("dns")
+        assertFalse(dns.getBoolean("ipv6"))
+        // Plain-IP nameserver first, DoH second.
+        assertEquals("1.1.1.1", dns.getJSONArray("nameserver").getString(0))
     }
 }

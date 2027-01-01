@@ -90,6 +90,52 @@ object SubParser {
         return ""
     }
 
+    /**
+     * Normalizes a REALITY public key to unpadded base64url. Panels
+     * occasionally emit standard base64 (with `+`/`/`/`=` padding) or
+     * hex; Xray tolerates those, but mihomo rejects the whole config
+     * ("invalid REALITY public key") — one such node would kill the
+     * core and every other node in a scanner batch with it. Returns
+     * the input trimmed when it cannot be recognized as a 32-byte key
+     * (builder-side validation then refuses it for mihomo only).
+     */
+    fun normalizeRealityKey(raw: String): String {
+        val cleaned = raw.trim()
+        if (cleaned.isEmpty()) return ""
+        if (cleaned.length == 64 &&
+            cleaned.all { it in '0'..'9' || it in 'a'..'f' || it in 'A'..'F' }
+        ) {
+            val bytes = ByteArray(32) { i ->
+                cleaned.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+            }
+            return Base64Compat.encodeUrlNoPad(bytes)
+        }
+        val bytes = runCatching {
+            Base64Compat.decode(cleaned.replace('-', '+').replace('_', '/'))
+        }.getOrNull()
+        if (bytes != null && bytes.size == 32) {
+            return Base64Compat.encodeUrlNoPad(bytes)
+        }
+        return cleaned
+    }
+
+    /** True when [pbk] is a decodable 32-byte REALITY public key. */
+    fun isValidRealityKey(pbk: String): Boolean {
+        val n = normalizeRealityKey(pbk)
+        if (n.length != 43) return false
+        val bytes = runCatching {
+            Base64Compat.decode(n.replace('-', '+').replace('_', '/'))
+        }.getOrNull()
+        return bytes != null && bytes.size == 32
+    }
+
+    /** True when [sid] is a usable REALITY short id (even hex, <= 8 bytes). */
+    fun isValidShortId(sid: String): Boolean {
+        val s = sid.trim().lowercase().removePrefix("0x")
+        return s.isEmpty() || (s.length <= 16 && s.length % 2 == 0 &&
+            s.all { it in '0'..'9' || it in 'a'..'f' })
+    }
+
     private val INLINE_CONFIG_REGEX = Regex(
         "(?:vless|vmess|trojan|ss|hy2|hysteria2)://[^\\s<>\"'`\\)\\]]+",
         RegexOption.IGNORE_CASE,
@@ -1291,9 +1337,14 @@ object SubParser {
                 extra("plugin-opts", "plugin-opts")
             }
         }
-        val skipCert = listOf("insecure", "allowinsecure", "skip-cert-verify", "skipcertverify")
-            .any { q(it) in setOf("1", "true", "yes") }
-        val pbk = q("pbk").ifEmpty { q("publickey") }.ifEmpty { q("public-key") }
+        val skipCert = listOf(
+            "insecure", "allowinsecure", "allow-insecure", "allow_insecure",
+            "skip-cert-verify", "skipcertverify", "tls-insecure",
+        ).any { q(it).lowercase() in setOf("1", "true", "yes") }
+        val pbk = normalizeRealityKey(
+            q("pbk").ifEmpty { q("publickey") }.ifEmpty { q("public-key") }
+                .ifEmpty { q("public_key") }.ifEmpty { q("reality-pbk") },
+        )
         // Some panels emit REALITY nodes as security=tls (or omit
         // security) while still carrying pbk/sid. The server is a
         // REALITY inbound: plain TLS gets forwarded to the dest site
@@ -1321,14 +1372,20 @@ object SubParser {
             fp = q("fp", "chrome"),
             alpn = q("alpn", ""),
             pbk = pbk,
-            sid = q("sid").ifEmpty { q("shortid") }.ifEmpty { q("short-id") },
-            spx = q("spx").ifEmpty { q("spiderx") }.ifEmpty { q("spider-x") },
+            sid = q("sid").ifEmpty { q("shortid") }.ifEmpty { q("short-id") }
+                .ifEmpty { q("short_id") }.lowercase().removePrefix("0x"),
+            spx = q("spx").ifEmpty { q("spiderx") }.ifEmpty { q("spider-x") }
+                .ifEmpty { q("spider_x") },
             flow = q("flow", ""),
             encryption = q("encryption", "none"),
             mode = q("mode", ""),
             serviceName = q("serviceName").ifEmpty { q("path", "") },
-            pcs = normalizeCertPin(q("pcs").ifEmpty { q("pinsha256", "") }),
-            vcn = q("vcn", ""),
+            pcs = normalizeCertPin(
+                q("pcs").ifEmpty { q("pinsha256", "") }.ifEmpty { q("pin-sha256", "") }
+                    .ifEmpty { q("pinnedpeercertsha256", "") },
+            ),
+            vcn = q("vcn", "").ifEmpty { q("verifypeercertbyname", "") }
+                .ifEmpty { q("verify-peer-cert-by-name", "") },
             obfs = q("obfs", ""),
             obfsPassword = q("obfs-password", ""),
             portHopping = portHopping,
@@ -1456,8 +1513,12 @@ object SubParser {
 
     fun parseQueryParams(rawQuery: String?): Map<String, String> {
         if (rawQuery.isNullOrBlank()) return emptyMap()
+        // Some panels/aggregators HTML-escape the query (&amp;), which
+        // would rename every key after the first to "amp;pbk" etc. and
+        // silently drop the REALITY key while sni/security survive.
+        val cleaned = rawQuery.replace("&amp;", "&", ignoreCase = true)
         val out = LinkedHashMap<String, String>()
-        for (pair in rawQuery.split("&")) {
+        for (pair in cleaned.split("&")) {
             if (pair.isEmpty()) continue
             val idx = pair.indexOf("=")
             val rawKey = if (idx == -1) pair else pair.substring(0, idx)
@@ -1465,7 +1526,11 @@ object SubParser {
             if (lower.isEmpty()) continue
             val k = CANONICAL_QUERY_KEYS[lower] ?: lower
             val v = if (idx == -1) "" else urlDecode(pair.substring(idx + 1))
-            out.putIfAbsent(k, v)
+            // Duplicate keys: first non-empty wins (panels emit e.g.
+            // "pbk=&...&pbk=<real>" or the reverse).
+            val existing = out[k]
+            if (existing.isNullOrEmpty() && v.isNotEmpty()) out[k] = v
+            else if (existing == null) out[k] = v
         }
         return out
     }

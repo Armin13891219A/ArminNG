@@ -68,6 +68,22 @@ object MihomoConfigBuilder {
     /** Pinned upstream core; bump deliberately, with the fetch script. */
     const val CORE_VERSION = "v1.19.36"
 
+    private val VALID_FINGERPRINTS = setOf(
+        "chrome", "firefox", "safari", "ios", "android", "edge", "360", "qq",
+        "random", "randomized",
+    )
+
+    /**
+     * A malformed REALITY key/short-id makes mihomo reject the WHOLE
+     * config at startup ("invalid REALITY public key"), killing every
+     * other node in a scanner batch. Refuse such nodes here instead;
+     * the scanner filters null proxies and the VPN path reports the
+     * node as unsupported rather than dying silently.
+     */
+    private fun realityShapeUsable(d: NodeDetails): Boolean =
+        d.pbk.isBlank() ||
+            (SubParser.isValidRealityKey(d.pbk) && SubParser.isValidShortId(d.sid))
+
     fun buildConfig(
         entries: List<Pair<Int, NodeDetails>>,
         dnsPreset: DnsPreset = DnsPreset.CLOUDFLARE,
@@ -97,15 +113,35 @@ object MihomoConfigBuilder {
             .put("ipv6", true)
             .put("allow-lan", false)
             .put("bind-address", "127.0.0.1")
+            // Dial every resolved IP concurrently (node hostnames on
+            // Iranian networks often resolve to a dead/filtered first
+            // address; sequential dialing stalls connect for seconds).
+            .put("tcp-concurrent", true)
+            // No process rules exist in this config; matching only
+            // costs per-connection work on Android.
+            .put("find-process-mode", "off")
+            .put("unified-delay", true)
+            .put(
+                "profile",
+                JSONObject().put("store-selected", false).put("store-fake-ip", false),
+            )
             .put("proxies", proxies)
             .put("listeners", listeners)
             .put(
                 "dns",
                 JSONObject()
                     .put("enable", true)
-                    .put("ipv6", true)
+                    // Xray side already forces UseIPv4 for app DNS;
+                    // AAAA answers here only add happy-eyeballs stalls
+                    // on IPv6-broken mobile networks. Top-level ipv6
+                    // stays on so literal IPv6 destinations still dial.
+                    .put("ipv6", false)
                     .put("enhanced-mode", "normal")
-                    .put("nameserver", JSONArray().put(doh).put(dnsPreset.ip))
+                    // Plain IP first: DoH to 1.1.1.1/8.8.8.8 is often
+                    // filtered direct from Iran, and a nameserver that
+                    // must time out before fallback slows every lookup
+                    // (incl. the node hostname at connect time).
+                    .put("nameserver", JSONArray().put(dnsPreset.ip).put(doh))
                     .put("default-nameserver", JSONArray().put(dnsPreset.ip).put("8.8.8.8")),
             )
         return toYamlSafeJson(root)
@@ -236,9 +272,17 @@ object MihomoConfigBuilder {
                 p.put("tls", true)
                 putIf("servername", d.sni.ifBlank { d.host })
                 // REALITY is based on uTLS: mihomo refuses to dial
-                // without a client-fingerprint.
-                putIf("client-fingerprint", d.fp.ifBlank { if (isReality) "chrome" else "" })
-                alpnList()?.let { p.put("alpn", it) }
+                // without a client-fingerprint, and rejects values
+                // outside its whitelist (even "Chrome") at dial time.
+                // Sanitize exactly like the Xray builder.
+                val fp = d.fp.trim().lowercase()
+                putIf(
+                    "client-fingerprint",
+                    if (fp in VALID_FINGERPRINTS) fp else if (isReality) "chrome" else "",
+                )
+                // Xray's realitySettings carries no ALPN; match it so
+                // the ClientHello shape is the same on both engines.
+                if (!isReality) alpnList()?.let { p.put("alpn", it) }
                 if (d.skipCertVerify) p.put("skip-cert-verify", true)
                 putIf("fingerprint", SubParser.normalizeCertPin(d.pcs))
                 // Fake-SNI nodes: SNI is a cover name (e.g. graphs.4cdn.de)
@@ -255,8 +299,13 @@ object MihomoConfigBuilder {
                 p.put(
                     "reality-opts",
                     JSONObject()
-                        .put("public-key", d.pbk)
-                        .apply { if (d.sid.isNotBlank()) put("short-id", d.sid) },
+                        .put("public-key", SubParser.normalizeRealityKey(d.pbk))
+                        .apply {
+                            if (d.sid.isNotBlank()) {
+                                put("short-id", d.sid.trim().lowercase().removePrefix("0x"))
+                            }
+                            if (d.spx.startsWith("/")) put("spider-x", d.spx)
+                        },
                 )
             }
         }
@@ -319,6 +368,7 @@ object MihomoConfigBuilder {
                 }
                 tlsCommon(defaultTls = false)
                 if (d.security.equals("reality", ignoreCase = true) && d.pbk.isBlank()) return null
+                if (!realityShapeUsable(d)) return null
                 if (!transport()) return null
                 if (p.optString("network").isEmpty() && d.net.lowercase() !in setOf("", "tcp", "raw")) return null
             }
@@ -337,6 +387,7 @@ object MihomoConfigBuilder {
                 p.put("type", "trojan").put("password", pw)
                 tlsCommon(defaultTls = true)
                 if (d.security.equals("reality", ignoreCase = true) && d.pbk.isBlank()) return null
+                if (!realityShapeUsable(d)) return null
                 if (!transport()) return null
             }
             "shadowsocks" -> {

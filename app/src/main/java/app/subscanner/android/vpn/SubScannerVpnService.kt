@@ -571,12 +571,25 @@ class SubScannerVpnService : VpnService() {
                 // one (e.g. an x509 name mismatch) instead of only the
                 // generic message.
                 val dialErr = if (mihomoRunning) mihomoCore?.lastDialError.orEmpty() else ""
+                // A REALITY node failing with an x509 name mismatch was
+                // forwarded to its dest site: the server did not accept
+                // this link's pbk/sid/SNI (stale or rotated config).
+                // Say so plainly instead of leaving a raw cert error
+                // that looks like an engine bug.
+                val realityRejected = mihomoRunning &&
+                    effectiveNode.details.pbk.isNotBlank() &&
+                    dialErr.contains("x509", ignoreCase = true)
                 stopVpnLocked(
                     gen,
-                    if (dialErr.isNotBlank()) {
-                        "Tunnel did not become ready — mihomo: ${dialErr.take(160)}"
-                    } else {
-                        "Tunnel did not become ready — try again or pick another config"
+                    when {
+                        realityRejected ->
+                            "Server rejected this REALITY config (pbk/sid/SNI) — " +
+                                "it may be stale; rescan or pick another config. " +
+                                "mihomo: ${dialErr.take(120)}"
+                        dialErr.isNotBlank() ->
+                            "Tunnel did not become ready — mihomo: ${dialErr.take(160)}"
+                        else ->
+                            "Tunnel did not become ready — try again or pick another config"
                     },
                 )
                 return

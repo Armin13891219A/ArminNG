@@ -15,7 +15,7 @@ object ConnectProbe {
     const val READY_TIMEOUT_MS = 20_000L
 
     /** Pause between probe attempts while the tunnel warms up. */
-    const val RETRY_DELAY_MS = 600L
+    const val RETRY_DELAY_MS = 250L
 
     /**
      * Repeatedly runs [probe] (returns delay ms, <= 0 on failure) until it
