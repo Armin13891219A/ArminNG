@@ -36,6 +36,11 @@ Telegram feed without VPN + profile pictures + post polish + Configs fixes:
   and it is configurable in VPN settings (every entry / 1h / 3h /
   6h / 12h / daily). Manual Scan All always works and resets the
   clock.
+- **Telegram-style global search:** searching in the Telegram tab
+  now matches channel names/@usernames and message text across all
+  visible channels' cached posts and bookmarks, grouped into
+  Channels and Messages with highlighted snippets; tapping a
+  message opens its channel scrolled to that post.
 - **Batch 3:** downloaded-media gallery per channel, home-screen
   headlines widget (latest cached posts, tap opens Telegram tab),
   and post text-size + bubble-style settings.

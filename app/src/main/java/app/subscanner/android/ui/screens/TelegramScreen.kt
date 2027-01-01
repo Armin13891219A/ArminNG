@@ -131,7 +131,9 @@ import app.subscanner.android.core.FeedMediaKind
 import app.subscanner.android.core.FeedMessage
 import app.subscanner.android.core.FeedAvatarKey
 import app.subscanner.android.core.FeedBookmark
+import app.subscanner.android.core.FeedGlobalSearch
 import app.subscanner.android.core.FeedPostSearch
+import app.subscanner.android.core.FeedSearchMessageHit
 import app.subscanner.android.core.FeedRichText
 import app.subscanner.android.core.FeedReplyTarget
 import app.subscanner.android.core.FeedTimeline
@@ -200,6 +202,7 @@ fun TelegramScreen(language: AppLanguage) {
     val isFa = language == AppLanguage.FA
 
     var openChannelName by rememberSaveable { mutableStateOf<String?>(null) }
+    var pendingJumpMessageId by rememberSaveable { mutableStateOf<Long?>(null) }
 
     LaunchedEffect(Unit) {
         TelegramFeedRepository.ensureLoaded(context)
@@ -243,6 +246,12 @@ fun TelegramScreen(language: AppLanguage) {
                     state = state,
                     isFa = isFa,
                     onOpenChannel = { ch ->
+                        pendingJumpMessageId = null
+                        openChannelName = ch.name
+                        TelegramFeedRepository.openChannel(ch)
+                    },
+                    onOpenMessage = { ch, messageId ->
+                        pendingJumpMessageId = messageId
                         openChannelName = ch.name
                         TelegramFeedRepository.openChannel(ch)
                     },
@@ -252,6 +261,8 @@ fun TelegramScreen(language: AppLanguage) {
                     state = state,
                     channel = channel,
                     isFa = isFa,
+                    jumpToMessageId = pendingJumpMessageId,
+                    onJumpConsumed = { pendingJumpMessageId = null },
                     onBack = { openChannelName = null },
                 )
             }
@@ -269,6 +280,7 @@ private fun TelegramChannelList(
     state: TelegramFeedState,
     isFa: Boolean,
     onOpenChannel: (FeedChannel) -> Unit,
+    onOpenMessage: (FeedChannel, Long) -> Unit = { _, _ -> },
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -280,6 +292,24 @@ private fun TelegramChannelList(
     var menuChannelName by rememberSaveable { mutableStateOf<String?>(null) }
     var hiddenDialogOpen by rememberSaveable { mutableStateOf(false) }
     var feedView by rememberSaveable { mutableStateOf("channels") }
+    var debouncedQuery by remember { mutableStateOf("") }
+    LaunchedEffect(query) {
+        delay(250L)
+        debouncedQuery = query
+    }
+    val searchResults = remember(
+        state.channels, state.hiddenChannels, state.messages,
+        state.bookmarks, debouncedQuery,
+    ) {
+        FeedGlobalSearch.search(
+            channels = state.channels,
+            hidden = state.hiddenChannels,
+            messages = state.messages,
+            bookmarks = state.bookmarks,
+            query = debouncedQuery,
+        )
+    }
+    val searching = feedView == "channels" && debouncedQuery.isNotBlank()
     val filtered = remember(state.channels, state.hiddenChannels, state.pinnedChannels, query) {
         val visible = state.visibleChannels
         val q = query.trim().lowercase()
@@ -549,6 +579,75 @@ private fun TelegramChannelList(
                             onClick = { TelegramFeedRepository.refresh() },
                             modifier = Modifier.widthIn(min = 150.dp),
                         )
+                    }
+                }
+                searching && searchResults.isEmpty -> {
+                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                        Spacer(Modifier.height(28.dp))
+                        MinimalEmptyState(
+                            title = s.telegram.noResultsTitle,
+                            subtitle = s.telegram.noResultsSubtitle,
+                        )
+                    }
+                }
+                searching -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 18.dp, end = 18.dp, top = 8.dp, bottom = 124.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        if (searchResults.channels.isNotEmpty()) {
+                            item(key = "search-channels-header") {
+                                Text(
+                                    text = s.telegram.searchChannelsSection,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 4.dp, top = 2.dp),
+                                )
+                            }
+                            items(searchResults.channels, key = { "ch:" + it.name }) { channel ->
+                                ChannelRow(
+                                    state = state,
+                                    channel = channel,
+                                    isFa = isFa,
+                                    pinned = channel.name in state.pinnedChannels,
+                                    onClick = { onOpenChannel(channel) },
+                                    onLongClick = { menuChannelName = channel.name },
+                                )
+                            }
+                        }
+                        if (searchResults.messages.isNotEmpty()) {
+                            item(key = "search-messages-header") {
+                                Text(
+                                    text = s.telegram.searchMessagesSection,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.accent,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 4.dp, top = 6.dp),
+                                )
+                            }
+                            items(
+                                searchResults.messages,
+                                key = { "msg:" + it.channel.name + ":" + it.message.id },
+                            ) { hit ->
+                                SearchMessageRow(
+                                    state = state,
+                                    hit = hit,
+                                    query = debouncedQuery,
+                                    isFa = isFa,
+                                    onClick = {
+                                        if (hit.channel.index >= 0) {
+                                            onOpenMessage(hit.channel, hit.message.id)
+                                        }
+                                    },
+                                )
+                            }
+                        }
                     }
                 }
                 filtered.isEmpty() -> {
@@ -1122,6 +1221,99 @@ private fun ChannelRow(
 }
 
 @Composable
+private fun SearchMessageRow(
+    state: TelegramFeedState,
+    hit: FeedSearchMessageHit,
+    query: String,
+    isFa: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    MachinedCard(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        cornerRadius = 18.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            ChannelAvatar(
+                channel = hit.channel,
+                size = 42.dp,
+                avatarPath = state.avatars[FeedAvatarKey.of(hit.channel.name)],
+            )
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = hit.channel.title,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (hit.bookmarked) {
+                        Spacer(Modifier.width(6.dp))
+                        BookmarkIcon(color = c.accent, size = 12.dp)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = relativeLabel(hit.message.timestampSec, isFa, s),
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = highlightedSnippet(hit.snippet, query, c.accent),
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkSecondary,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+}
+
+/** Snippet with every query occurrence highlighted (case-insensitive). */
+private fun highlightedSnippet(
+    snippet: String,
+    query: String,
+    accent: Color,
+): androidx.compose.ui.text.AnnotatedString {
+    val q = query.trim().removePrefix("@")
+    if (q.isEmpty()) return buildAnnotatedString { append(snippet) }
+    return buildAnnotatedString {
+        var from = 0
+        while (from < snippet.length) {
+            val idx = snippet.indexOf(q, from, ignoreCase = true)
+            if (idx < 0) {
+                append(snippet.substring(from))
+                break
+            }
+            append(snippet.substring(from, idx))
+            withStyle(
+                SpanStyle(
+                    background = accent.copy(alpha = 0.35f),
+                    fontWeight = FontWeight.Bold,
+                ),
+            ) { append(snippet.substring(idx, idx + q.length)) }
+            from = idx + q.length
+        }
+    }
+}
+
+@Composable
 private fun ChannelSkeletonRow() {
     val c = LocalSubColors.current
     val reducedMotion = LocalReducedMotion.current
@@ -1236,6 +1428,8 @@ private fun TelegramChannelView(
     state: TelegramFeedState,
     channel: FeedChannel,
     isFa: Boolean,
+    jumpToMessageId: Long? = null,
+    onJumpConsumed: () -> Unit = {},
     onBack: () -> Unit,
 ) {
     val c = LocalSubColors.current
@@ -1250,6 +1444,13 @@ private fun TelegramChannelView(
     }
     var pendingReplyTargetId by rememberSaveable(channel.name) {
         mutableStateOf<Long?>(null)
+    }
+    // Global-search jump: reuse the reply-jump scroll+highlight.
+    LaunchedEffect(channel.name, jumpToMessageId) {
+        if (jumpToMessageId != null) {
+            postQuery = ""
+            pendingReplyTargetId = jumpToMessageId
+        }
     }
     var galleryOpen by rememberSaveable(channel.name) { mutableStateOf(false) }
     val displayMessages = remember(messages, postQuery) {
@@ -1272,6 +1473,7 @@ private fun TelegramChannelView(
             listState.animateScrollToItem(index)
             highlightedMessageId = targetId
             pendingReplyTargetId = null
+            onJumpConsumed()
             delay(1_600L)
             if (highlightedMessageId == targetId) highlightedMessageId = null
         }

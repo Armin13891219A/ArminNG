@@ -1,7 +1,10 @@
 package app.subscanner.android
 
 import app.subscanner.android.core.FeedAvatarKey
+import app.subscanner.android.core.FeedBookmark
+import app.subscanner.android.core.FeedChannel
 import app.subscanner.android.core.FeedGallery
+import app.subscanner.android.core.FeedGlobalSearch
 import app.subscanner.android.core.FeedMessage
 import app.subscanner.android.core.FeedRichText
 import app.subscanner.android.core.ImportedTextSource
@@ -225,5 +228,76 @@ class Release150Tests {
                 isRunning = true,
             ),
         )
+    }
+
+    // -- global search (1.5.0) ------------------------------------------
+
+    private fun ch(name: String, title: String) =
+        FeedChannel(index = 0, name = name, displayName = title, blocks = 1, lastMsgId = 9L, contentHash = 0L)
+
+    @Test
+    fun `global search matches channels and messages grouped`() {
+        val a = ch("@alpha", "Alpha News")
+        val b = ch("@beta", "Beta")
+        val hidden = ch("@secret", "Alpha Secret")
+        val messages = mapOf(
+            "@alpha" to listOf(
+                FeedMessage(1L, 100L, "hello **world** today"),
+                FeedMessage(2L, 300L, "another WORLD post"),
+            ),
+            "@beta" to listOf(FeedMessage(3L, 200L, "world from beta")),
+            "@secret" to listOf(FeedMessage(4L, 400L, "world secret")),
+        )
+        val r = FeedGlobalSearch.search(
+            channels = listOf(a, b, hidden), hidden = setOf("@secret"),
+            messages = messages, bookmarks = emptyList(), query = "world",
+        )
+        assertEquals(emptyList<FeedChannel>(), r.channels)
+        // newest first, hidden channel excluded, markdown markers stripped
+        assertEquals(listOf(2L, 3L, 1L), r.messages.map { it.message.id })
+        assertTrue(r.messages.last().snippet.contains("hello world today"))
+        val byTitle = FeedGlobalSearch.search(
+            channels = listOf(a, b, hidden), hidden = setOf("@secret"),
+            messages = messages, bookmarks = emptyList(), query = "alpha",
+        )
+        assertEquals(listOf("@alpha"), byTitle.channels.map { it.name })
+        val byUser = FeedGlobalSearch.search(
+            channels = listOf(a, b), hidden = emptySet(),
+            messages = messages, bookmarks = emptyList(), query = "@bet",
+        )
+        assertEquals(listOf("@beta"), byUser.channels.map { it.name })
+    }
+
+    @Test
+    fun `global search includes bookmarks deduped and empty query`() {
+        val a = ch("@alpha", "Alpha")
+        val msg = FeedMessage(7L, 500L, "saved needle here")
+        val bookmark = FeedBookmark("p1", "@alpha", "Alpha", msg, 1L)
+        val orphan = FeedBookmark("p1", "@gone", "Gone", FeedMessage(8L, 600L, "needle orphan"), 2L)
+        val r = FeedGlobalSearch.search(
+            channels = listOf(a), hidden = emptySet(),
+            messages = mapOf("@alpha" to listOf(msg)),
+            bookmarks = listOf(bookmark, orphan), query = "needle",
+        )
+        assertEquals(listOf(8L, 7L), r.messages.map { it.message.id })
+        assertTrue(r.messages.all { it.bookmarked })
+        assertTrue(
+            FeedGlobalSearch.search(
+                listOf(a), emptySet(), emptyMap(), emptyList(), "  ",
+            ).isEmpty,
+        )
+        assertTrue(
+            FeedGlobalSearch.search(
+                listOf(a), emptySet(), emptyMap(), emptyList(), "absent",
+            ).isEmpty,
+        )
+    }
+
+    @Test
+    fun `snippet centers on match with ellipses`() {
+        val body = "x".repeat(200) + " needle " + "y".repeat(200)
+        val s = FeedGlobalSearch.snippet(body, "needle", radius = 10)
+        assertTrue(s.startsWith("…") && s.endsWith("…") && s.contains("needle"))
+        assertTrue(s.length < 60)
     }
 }

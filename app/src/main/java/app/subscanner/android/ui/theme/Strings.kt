@@ -110,6 +110,8 @@ data class TelegramStrings(
     val bubbleAccent: String,
     val galleryTitle: String,
     val galleryEmpty: String,
+    val searchChannelsSection: String,
+    val searchMessagesSection: String,
 )
 
 /** Configs-section strings added in 1.5.0, nested for the same
@@ -674,7 +676,7 @@ data class Strings(
             telegram = TelegramStrings(
                 title = "Telegram",
                 subtitle = "Public channels over DNS — works when the internet is cut",
-                searchHint = "Search channels",
+                searchHint = "Search channels and messages",
                 channelsCount = { n -> "$n channels" },
                 resolversHealthy = { ok, total -> "$ok/$total resolvers answering" },
                 refreshing = "Refreshing over DNS…",
@@ -767,6 +769,8 @@ data class Strings(
                 bubbleAccent = "Accent",
                 galleryTitle = "Downloaded media",
                 galleryEmpty = "No downloaded photos in this channel yet. Tap a photo in a post to download it.",
+                searchChannelsSection = "Channels",
+                searchMessagesSection = "Messages",
             ),
             configs = ConfigStrings(
                 pastedSection = "Pasted",
@@ -1060,7 +1064,7 @@ data class Strings(
             telegram = TelegramStrings(
                 title = "تلگرام",
                 subtitle = "کانال‌های عمومی روی DNS — وقتی اینترنت قطعه هم کار می‌کنه",
-                searchHint = "جستجوی کانال",
+                searchHint = "جستجو در کانال‌ها و پیام‌ها",
                 channelsCount = { n -> "$n کانال" },
                 resolversHealthy = { ok, total -> "$ok از $total ریزالور جواب می‌دن" },
                 refreshing = "در حال بروزرسانی روی DNS…",
@@ -1153,6 +1157,8 @@ data class Strings(
                 bubbleAccent = "رنگی",
                 galleryTitle = "رسانه‌های دانلودشده",
                 galleryEmpty = "هنوز عکسی از این کانال دانلود نشده. روی عکس یه پست بزن تا دانلود بشه.",
+                searchChannelsSection = "کانال‌ها",
+                searchMessagesSection = "پیام‌ها",
             ),
             configs = ConfigStrings(
                 pastedSection = "پیست‌شده‌ها",

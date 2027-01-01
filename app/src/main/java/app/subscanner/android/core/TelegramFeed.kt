@@ -275,6 +275,98 @@ object FeedPostSearch {
     }
 }
 
+/** One message hit in global search, with a ready-to-show snippet. */
+data class FeedSearchMessageHit(
+    val channel: FeedChannel,
+    val message: FeedMessage,
+    val snippet: String,
+    val bookmarked: Boolean,
+)
+
+/** Grouped global-search results: channels first, then messages. */
+data class FeedSearchResults(
+    val channels: List<FeedChannel> = emptyList(),
+    val messages: List<FeedSearchMessageHit> = emptyList(),
+) {
+    val isEmpty: Boolean get() = channels.isEmpty() && messages.isEmpty()
+}
+
+/**
+ * Pure Telegram-style global search, unit-tested. Matches channel
+ * titles/@usernames and message text across visible channels'
+ * cached/prefetched posts plus bookmarks (deduplicated). Message
+ * hits are newest first. Hidden channels never contribute cached
+ * posts; a bookmarked post still surfaces (it is the user's own
+ * saved copy) with its channel resolved when known.
+ */
+object FeedGlobalSearch {
+    fun search(
+        channels: List<FeedChannel>,
+        hidden: Set<String>,
+        messages: Map<String, List<FeedMessage>>,
+        bookmarks: List<FeedBookmark>,
+        query: String,
+        messageLimit: Int = 100,
+    ): FeedSearchResults {
+        val q = query.trim().removePrefix("@")
+        if (q.isEmpty()) return FeedSearchResults()
+        val visible = channels.filterNot { it.name in hidden }
+        val channelHits = visible.filter {
+            it.title.contains(q, ignoreCase = true) ||
+                it.name.removePrefix("@").contains(q, ignoreCase = true)
+        }
+        val bookmarkKeys = bookmarks.mapTo(HashSet()) { it.channelName to it.message.id }
+        val seen = HashSet<Pair<String, Long>>()
+        val hits = ArrayList<FeedSearchMessageHit>()
+        fun consider(channel: FeedChannel, message: FeedMessage) {
+            if (!seen.add(channel.name to message.id)) return
+            val body = FeedRichText.plainText(FeedTextParser.parse(message.text).body)
+            if (!body.contains(q, ignoreCase = true)) return
+            hits += FeedSearchMessageHit(
+                channel = channel,
+                message = message,
+                snippet = snippet(body, q),
+                bookmarked = (channel.name to message.id) in bookmarkKeys,
+            )
+        }
+        for (channel in visible) {
+            for (message in messages[channel.name].orEmpty()) consider(channel, message)
+        }
+        val byName = channels.associateBy { it.name }
+        for (bookmark in bookmarks) {
+            val channel = byName[bookmark.channelName] ?: FeedChannel(
+                index = -1,
+                name = bookmark.channelName,
+                displayName = bookmark.channelTitle,
+                blocks = 0,
+                lastMsgId = bookmark.message.id,
+                contentHash = 0L,
+            )
+            consider(channel, bookmark.message)
+        }
+        val sorted = hits.sortedWith(
+            compareByDescending<FeedSearchMessageHit> { it.message.timestampSec }
+                .thenByDescending { it.message.id }
+                .thenBy { it.channel.name },
+        ).take(messageLimit.coerceAtLeast(0))
+        return FeedSearchResults(channels = channelHits, messages = sorted)
+    }
+
+    /** One-line excerpt around the first match, ellipsized. */
+    fun snippet(body: String, query: String, radius: Int = 60): String {
+        val flat = body.replace(Regex("\\s+"), " ").trim()
+        val idx = flat.indexOf(query.trim().removePrefix("@"), ignoreCase = true)
+        if (idx < 0) return flat.take(radius * 2)
+        val start = (idx - radius).coerceAtLeast(0)
+        val end = (idx + query.trim().length + radius).coerceAtMost(flat.length)
+        return buildString {
+            if (start > 0) append("…")
+            append(flat.substring(start, end).trim())
+            if (end < flat.length) append("…")
+        }
+    }
+}
+
 /** One post in the combined timeline, with its source channel. */
 data class FeedTimelinePost(
     val channel: FeedChannel,
