@@ -1,7 +1,8 @@
 package main
 
 // Default public feed profiles + shared resolver preset, copied verbatim
-// (all five default profiles) from thefeed internal/web/defaultconfigs.go
+// (only the first two default profiles;
+// the other upstream collections were removed in 1.5.3) from thefeed internal/web/defaultconfigs.go
 // at pinned commit 97372e4 (MIT, see ../../LICENSE-thefeed).
 // Domain/key/extra domains stay base64-encoded exactly as upstream so the
 // plain values are not indexed by code search.
@@ -50,27 +51,6 @@ var defaultProfiles = []profile{
 			b64("Y2ZnLmZlZWR0aGVmZWVkLnN0b3Jl"),
 			b64("Y2cyLmZlZWR0aGVmZWVkLnN0b3Jl"),
 		},
-	},
-	{
-		Nickname:  "توییتر",
-		Domain:    b64("dC5oYXBweWxldHMud2lu"),
-		Key:       b64("SXJhbmVBemFk"),
-		ServerKey: "P13ug6RkRVySwdPJY-ba3JYms7HoeWj49YkTLgANG8w",
-	},
-	{
-		Nickname:  "پیامرسان | messenger",
-		Domain:    b64("Y2h0LnNhcnRvLnNicw=="),
-		Key:       b64("c2FydG8="),
-		ServerKey: "nifmrv8q9YC5iKQl-dc2wnsymscLbqpykNaIdh2PGMI",
-		ExtraDomains: []string{
-			b64("Y2h0LnNhcnRvLndlYnNpdGU="),
-		},
-	},
-	{
-		Nickname:  "پروکسی تلگرام | telegram proxy",
-		Domain:    b64("dGxnLmZlZWRwcnguc3BhY2U="),
-		Key:       b64("c2FydG8="),
-		ServerKey: "YDruZYhR_EtIhTmlUwXSVzWNhLNsOnOrtFaHkfoOjUo",
 	},
 }
 

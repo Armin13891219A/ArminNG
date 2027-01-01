@@ -1,3 +1,19 @@
+# ArminNg v1.5.3 (versionCode 67)
+
+Back to the two original feed collections:
+
+- **Extra collections removed:** the Twitter, messenger and
+  telegram-proxy feed collections added in 1.5.2 are gone; the
+  Telegram tab again carries only «اخبار و تحلیل» (news) and
+  «فیلترشکن» (configs). If a removed collection was selected, the
+  app falls back to the news collection and cleans up that
+  collection's cache, pins, hidden/muted channels and bookmarks;
+  the two kept collections and imported profiles are untouched.
+- Everything else from 1.5.2 stays: optional offline translation,
+  clear downloaded content, add-to-app-as-config, sectioned
+  Telegram settings, widget RTL/LTR fix, AMOLED black and
+  per-channel notification mute.
+
 # ArminNg v1.5.2 (versionCode 66)
 
 Offline translation, all feed collections, add-as-config:

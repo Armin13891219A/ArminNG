@@ -455,6 +455,37 @@ data class FeedBookmark(
 }
 
 /** Pure bookmark list operations, unit-tested. */
+/**
+ * 1.5.3: the extra upstream feed collections (Twitter / messenger /
+ * telegram proxy) were removed, leaving only the first two default
+ * profiles. Pure helpers for pruning per-profile data that belonged
+ * to profiles which no longer exist; kept/imported profiles are
+ * untouched. Unit-tested.
+ */
+object FeedProfilePrune {
+    /** Keys of a per-profile JSON root that must be dropped. */
+    fun orphanKeys(keys: Collection<String>, validIds: Set<String>): List<String> =
+        keys.filterNot { it in validIds }
+
+    /** Cache file name for a profile id (matches repository naming). */
+    fun cacheFileName(profileId: String): String {
+        val digest = java.security.MessageDigest.getInstance("SHA-256")
+            .digest(profileId.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+        return "cache_$hex.json"
+    }
+
+    /** Cache files in the feed dir that belong to removed profiles. */
+    fun orphanCacheFiles(fileNames: Collection<String>, validIds: Set<String>): List<String> {
+        val keep = validIds.map { cacheFileName(it) }.toSet()
+        return fileNames.filter { it.startsWith("cache_") && it.endsWith(".json") && it !in keep }
+    }
+
+    /** Selected profile after removal: keep if valid, else first. */
+    fun resolveSelected(saved: String?, validIds: List<String>): String? =
+        saved?.takeIf { it in validIds } ?: validIds.firstOrNull()
+}
+
 object FeedBookmarks {
     fun isBookmarked(
         bookmarks: List<FeedBookmark>,
@@ -2121,6 +2152,45 @@ object TelegramFeedRepository {
         }
     }
 
+
+    /**
+     * Drops per-profile data (hidden/pinned/muted/bookmarks/cache)
+     * for profiles that no longer exist (1.5.3 removed collections).
+     * Kept and user-imported profiles are never touched.
+     */
+    private fun pruneOrphanedProfileData(valid: List<FeedProfile>) {
+        val ctx = appContext ?: return
+        val validIds = valid.map { it.id }.toSet()
+        runCatching {
+            val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val edit = prefs.edit()
+            for (key in listOf(KEY_HIDDEN, KEY_PINNED, KEY_MUTED)) {
+                val raw = prefs.getString(key, null) ?: continue
+                val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+                val orphans = FeedProfilePrune.orphanKeys(
+                    root.keys().asSequence().toList(), validIds,
+                )
+                if (orphans.isNotEmpty()) {
+                    orphans.forEach { root.remove(it) }
+                    edit.putString(key, root.toString())
+                }
+            }
+            val saved = prefs.getString(KEY_SELECTED, null)
+            val resolved = FeedProfilePrune.resolveSelected(
+                saved, valid.map { it.id },
+            )
+            if (resolved != saved) edit.putString(KEY_SELECTED, resolved)
+            edit.apply()
+            val bookmarks = loadBookmarks()
+            val kept = bookmarks.filter { it.profileId in validIds }
+            if (kept.size != bookmarks.size) saveBookmarks(kept)
+            val dir = File(ctx.filesDir, "telegram_feed")
+            val names = dir.list()?.toList().orEmpty()
+            FeedProfilePrune.orphanCacheFiles(names, validIds)
+                .forEach { File(dir, it).delete() }
+        }
+    }
+
     private fun applyHello(hello: JSONObject) {
         val ctx = appContext ?: return
         val arr = hello.optJSONArray("profiles") ?: JSONArray()
@@ -2132,6 +2202,7 @@ object TelegramFeedRepository {
         val all = defaults + imported.filterNot { imp ->
             defaults.any { it.id == imp.id }
         }
+        pruneOrphanedProfileData(all)
         val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val savedSelected = prefs.getString(KEY_SELECTED, null)
         _state.update { st ->

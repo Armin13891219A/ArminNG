@@ -19,12 +19,11 @@ pinned at commit **97372e4**. Copied files:
   `media_header.go`, `metadata_ext.go`, `relay.go`,
   `profile_pics.go` (directory encode/decode + entry verify;
   re-implemented in the same wire layout, 1.5.0)
-- `cmd/feedcore/profiles.go` ← all five default profiles
-  («اخبار و تحلیل», «فیلترشکن», «توییتر», «پیامرسان | messenger»,
-  «پروکسی تلگرام | telegram proxy») and the shared resolver preset
-  from upstream `internal/web/defaultconfigs.go` (1.5.2; the last
-  three were added at the user's request — read-only feed access,
-  no X/messenger client code is vendored).
+- `cmd/feedcore/profiles.go` ← the first two default profiles
+  («اخبار و تحلیل», «فیلترشکن») and the shared resolver preset
+  from upstream `internal/web/defaultconfigs.go` (the other three
+  upstream collections were briefly added in 1.5.2 and removed
+  again in 1.5.3 at the app owner's request).
 
 Everything else upstream (web UI, messenger, MTProto-over-DNS login,
 server, X fetching) is not vendored.
