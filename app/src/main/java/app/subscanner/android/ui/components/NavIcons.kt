@@ -517,3 +517,166 @@ fun QrIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
         drawCircle(color, radius = w * 0.055f, center = Offset(w * 0.62f, w * 0.80f))
     }
 }
+
+/** Paper plane in a circle — Telegram tab, same monoline style as the nav. */
+@Composable
+fun TelegramPlaneIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 22.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val c = Offset(w / 2f, w / 2f)
+        val st = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color, radius = w * 0.40f, center = c, style = st)
+        // Paper plane pointing up-right, centered in the circle.
+        val plane = Path().apply {
+            moveTo(w * 0.70f, w * 0.31f)          // nose
+            lineTo(w * 0.35f, w * 0.47f)          // left wing tip
+            lineTo(w * 0.47f, w * 0.55f)          // inner fold
+            lineTo(w * 0.52f, w * 0.70f)          // tail
+            lineTo(w * 0.59f, w * 0.58f)          // right fold
+            close()
+        }
+        drawPath(plane, color, style = st)
+        drawLine(
+            color,
+            Offset(w * 0.47f, w * 0.55f),
+            Offset(w * 0.70f, w * 0.31f),
+            st.width,
+            StrokeCap.Round,
+        )
+    }
+}
+
+/** Back chevron (points to the start side; mirrors in RTL). */
+@Composable
+fun ChevronStartIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    val dir = androidx.compose.ui.platform.LocalLayoutDirection.current
+    val rtl = dir == androidx.compose.ui.unit.LayoutDirection.Rtl
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.11f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val p = Path().apply {
+            if (rtl) {
+                // Start side is right in RTL, so back points right.
+                moveTo(w * 0.38f, w * 0.24f)
+                lineTo(w * 0.64f, w * 0.50f)
+                lineTo(w * 0.38f, w * 0.76f)
+            } else {
+                moveTo(w * 0.62f, w * 0.24f)
+                lineTo(w * 0.36f, w * 0.50f)
+                lineTo(w * 0.62f, w * 0.76f)
+            }
+        }
+        drawPath(p, color, style = st)
+    }
+}
+
+@Composable
+fun PhotoIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.14f, w * 0.18f),
+            size = Size(w * 0.72f, w * 0.64f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = st,
+        )
+        drawCircle(color, radius = w * 0.07f, center = Offset(w * 0.34f, w * 0.38f))
+        val hills = Path().apply {
+            moveTo(w * 0.16f, w * 0.78f)
+            lineTo(w * 0.42f, w * 0.52f)
+            lineTo(w * 0.58f, w * 0.66f)
+            lineTo(w * 0.68f, w * 0.56f)
+            lineTo(w * 0.84f, w * 0.78f)
+        }
+        drawPath(hills, color, style = st)
+    }
+}
+
+@Composable
+fun VideoIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(w * 0.12f, w * 0.24f),
+            size = Size(w * 0.52f, w * 0.52f),
+            cornerRadius = CornerRadius(w * 0.10f, w * 0.10f),
+            style = st,
+        )
+        val lens = Path().apply {
+            moveTo(w * 0.64f, w * 0.42f)
+            lineTo(w * 0.88f, w * 0.30f)
+            lineTo(w * 0.88f, w * 0.70f)
+            lineTo(w * 0.64f, w * 0.58f)
+        }
+        drawPath(lens, color, style = st)
+    }
+}
+
+@Composable
+fun AudioIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        // Music note: stem + flag + head.
+        drawLine(color, Offset(w * 0.62f, w * 0.18f), Offset(w * 0.62f, w * 0.66f), st.width, StrokeCap.Round)
+        val flag = Path().apply {
+            moveTo(w * 0.62f, w * 0.18f)
+            cubicTo(w * 0.74f, w * 0.22f, w * 0.82f, w * 0.30f, w * 0.84f, w * 0.42f)
+        }
+        drawPath(flag, color, style = st)
+        drawOval(
+            color = color,
+            topLeft = Offset(w * 0.30f, w * 0.62f),
+            size = Size(w * 0.34f, w * 0.24f),
+            style = st,
+        )
+    }
+}
+
+@Composable
+fun PollIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val sw = w * 0.11f
+        drawLine(color, Offset(w * 0.24f, w * 0.82f), Offset(w * 0.24f, w * 0.52f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.50f, w * 0.82f), Offset(w * 0.50f, w * 0.24f), sw, StrokeCap.Round)
+        drawLine(color, Offset(w * 0.76f, w * 0.82f), Offset(w * 0.76f, w * 0.40f), sw, StrokeCap.Round)
+    }
+}
+
+@Composable
+fun LocationIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val pin = Path().apply {
+            moveTo(w * 0.50f, w * 0.88f)
+            cubicTo(w * 0.50f, w * 0.88f, w * 0.20f, w * 0.60f, w * 0.20f, w * 0.40f)
+            cubicTo(w * 0.20f, w * 0.24f, w * 0.33f, w * 0.13f, w * 0.50f, w * 0.13f)
+            cubicTo(w * 0.67f, w * 0.13f, w * 0.80f, w * 0.24f, w * 0.80f, w * 0.40f)
+            cubicTo(w * 0.80f, w * 0.60f, w * 0.50f, w * 0.88f, w * 0.50f, w * 0.88f)
+            close()
+        }
+        drawPath(pin, color, style = st)
+        drawCircle(color, radius = w * 0.10f, center = Offset(w * 0.50f, w * 0.40f), style = st)
+    }
+}
+
+@Composable
+fun PersonIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 16.dp) {
+    Canvas(modifier = modifier.size(size)) {
+        val w = this.size.width
+        val st = Stroke(width = w * 0.09f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        drawCircle(color, radius = w * 0.16f, center = Offset(w * 0.50f, w * 0.34f), style = st)
+        val shoulders = Path().apply {
+            moveTo(w * 0.18f, w * 0.84f)
+            cubicTo(w * 0.22f, w * 0.64f, w * 0.36f, w * 0.56f, w * 0.50f, w * 0.56f)
+            cubicTo(w * 0.64f, w * 0.56f, w * 0.78f, w * 0.64f, w * 0.82f, w * 0.84f)
+        }
+        drawPath(shoulders, color, style = st)
+    }
+}

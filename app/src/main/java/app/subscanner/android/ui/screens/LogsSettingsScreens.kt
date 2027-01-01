@@ -83,6 +83,7 @@ fun LogsScreen(
     onCopyLogs: () -> Unit,
     onExportSanitizedLogs: () -> Unit,
     onClearLogs: () -> Unit,
+    onBack: (() -> Unit)? = null,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -118,7 +119,26 @@ fun LogsScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                if (onBack != null) {
+                    MachinedCard(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clickable(onClick = onBack),
+                        cornerRadius = 12.dp,
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            app.subscanner.android.ui.components.ChevronStartIcon(
+                                color = c.inkPrimary,
+                                size = 16.dp,
+                            )
+                        }
+                    }
+                }
+                Column {
                 Text(
                     text = s.logsTitle,
                     fontFamily = VazirmatnFontFamily,
@@ -130,6 +150,7 @@ fun LogsScreen(
                     text = s.linesCount(state.logs.size),
                     style = TextStyle(fontFamily = VazirmatnFontFamily, color = c.inkMuted, fontSize = 12.sp),
                 )
+                }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 MachinedCard(
@@ -288,6 +309,7 @@ fun SettingsScreen(
     signerFingerprint: String,
     onCopyFingerprint: () -> Unit,
     showMigrationBanner: Boolean,
+    onOpenLogs: () -> Unit = {},
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -307,13 +329,35 @@ fun SettingsScreen(
                 .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(
-                text = s.settingsTitle,
-                fontFamily = VazirmatnFontFamily,
-                color = c.inkPrimary,
-                fontSize = 24.sp,
-                fontWeight = FontWeight.Bold,
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = s.settingsTitle,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                // Logs live here now (the bottom nav slot went to
+                // Telegram): terminal icon at the header's end side —
+                // top-left in RTL.
+                MachinedCard(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clickable(onClick = onOpenLogs),
+                    cornerRadius = 12.dp,
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                        app.subscanner.android.ui.components.TerminalIcon(
+                            color = c.inkPrimary,
+                            size = 17.dp,
+                        )
+                    }
+                }
+            }
             SlidingGlassSegmentedControl(
                 options = listOf(
                     SettingsTab.GENERAL to s.settingsTabGeneral,

@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.4.1-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.4.3-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -30,7 +30,7 @@
 - ✅ **Три движка** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE, auto-failover 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 Версии: **Android 1.4.1** (versionCode 56) · **Windows 2.1.0** (x64). `applicationId` Android остаётся `app.subscanner.android` для совместимости обновлений и бэкапов.
+> 📌 Версии: **Android 1.4.3** (versionCode 58) · **Windows 2.1.0** (x64). `applicationId` Android остаётся `app.subscanner.android` для совместимости обновлений и бэкапов.
 
 <a id="features"></a>
 ## 💡 Возможности
@@ -40,12 +40,20 @@
 - 📊 Subscription usage / remaining / expiry, pin & batch test
 - 🛠️ **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2** · **TUIC** · **AnyTLS** · **WireGuard/AmneziaWG** · **SSR** · **Mieru** · **SOCKS5/HTTP** (TUIC и далее — движок mihomo); live engine switching, Next Node
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass, DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU, QS tile
+
+### ✈️ Вкладка Telegram (публичные каналы через DNS)
+- 📡 Вкладка **Telegram** в нижней навигации читает **посты публичных каналов Telegram** через обычные DNS-запросы — без VPN-туннеля и **без входа в Telegram**
+- 🆘 Создана для отключений интернета: когда от соединения остаётся немногим больше, чем DNS, посты каналов всё равно проходят, фрагмент за фрагментом
+- 🧩 Работает на встроенном подмножестве читалки лент [thefeed](https://github.com/sartoopjj/thefeed) (MIT, закреплено на коммите `97372e4`), запущенном как небольшой демон на самом устройстве — только публичные каналы, без аккаунта и без мессенджера
+- 🖼️ Медиавложения пока показываются заглушками; текст постов, список каналов и офлайн-кэш работают уже сейчас
+- 🗒️ Логи убраны из нижней навигации — открывайте их по значку терминала вверху **Настроек**
+
 - 🗄️ Android Keystore encrypted storage, password-encrypted backup, sanitized bug reports
 
 <a id="install"></a>
 ## 🚀 Установка
 
-**Android** 🤖 подписанный APK из [релиза v1.4.1](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.1) (`arm64-v8a` / `armeabi-v7a`, Android 7.0+), установить, разрешить VPN, вставить конфиг или подписку, сканировать, подключиться ✅
+**Android** 🤖 подписанный APK из [релиза v1.4.3](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.3) (`arm64-v8a` / `armeabi-v7a`, Android 7.0+), установить, разрешить VPN, вставить конфиг или подписку, сканировать, подключиться ✅
 
 **Windows** 🪟 `ArminNg_2.1.0_x64-setup.exe` из [релиза windows-v2.1.0](https://github.com/ArminDevA/ArminNG/releases/tag/windows-v2.1.0) (x64, Windows 10/11); если SmartScreen предупредит — продолжайте только для файла с официальной страницы релиза ⚠️
 

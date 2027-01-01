@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.4.1-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.4.3-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -30,7 +30,7 @@
 - ✅ **ثلاثة محركات** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE مع Auto-Failover 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 الإصدارات: **أندرويد 1.4.1** ‏(versionCode 56) · **ويندوز 2.1.0** ‏(x64). يبقى `applicationId` لأندرويد `app.subscanner.android` لتوافق التحديثات والنسخ الاحتياطية.
+> 📌 الإصدارات: **أندرويد 1.4.3** ‏(versionCode 58) · **ويندوز 2.1.0** ‏(x64). يبقى `applicationId` لأندرويد `app.subscanner.android` لتوافق التحديثات والنسخ الاحتياطية.
 
 <a id="features"></a>
 ## 💡 الميزات
@@ -40,12 +40,20 @@
 - 📊 Subscription usage / remaining / expiry, pin & batch test
 - 🛠️ **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2** · **TUIC** · **AnyTLS** · **WireGuard/AmneziaWG** · **SSR** · **Mieru** · **SOCKS5/HTTP** ‏(TUIC وما بعده عبر محرك mihomo)؛ تبديل المحرك مباشرة وNext Node
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass, DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU, QS tile
+
+### ✈️ تبويب تيليغرام (القنوات العامة عبر DNS)
+- 📡 يقرأ تبويب **تيليغرام** في شريط التنقل السفلي **منشورات قنوات تيليغرام العامة** عبر استعلامات DNS عادية — دون نفق VPN ودون الحاجة إلى **تسجيل الدخول إلى تيليغرام**
+- 🆘 صُمّم لأيام انقطاع الإنترنت: عندما لا يتبقى من الاتصال سوى ما يقارب DNS، تصل منشورات القنوات جزءاً بعد جزء
+- 🧩 يعمل بمجموعة فرعية مدمجة لقراءة الخلاصات من [thefeed](https://github.com/sartoopjj/thefeed) ‏(MIT، مثبّتة عند الالتزام `97372e4`) تعمل كخدمة صغيرة على الجهاز نفسه — قنوات عامة فقط، دون حساب ودون مراسلة
+- 🖼️ تُعرض مرفقات الوسائط حالياً كعناصر نائبة؛ أما نص المنشورات وقائمة القنوات والذاكرة المؤقتة دون اتصال فتعمل اليوم
+- 🗒️ انتقلت السجلات من شريط التنقل السفلي — افتحها من أيقونة الطرفية في أعلى **الإعدادات**
+
 - 🗄️ Android Keystore encrypted storage, password-encrypted backup, sanitized bug reports
 
 <a id="install"></a>
 ## 🚀 التثبيت
 
-**أندرويد** 🤖 نزّل APK الموقّع من [إصدار v1.4.1](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.1) ‏(`arm64-v8a` / `armeabi-v7a`، أندرويد 7.0+)، ثبّته، وافق على إذن VPN، الصق إعداداً أو اشتراكاً، امسح واتصل ✅
+**أندرويد** 🤖 نزّل APK الموقّع من [إصدار v1.4.3](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.3) ‏(`arm64-v8a` / `armeabi-v7a`، أندرويد 7.0+)، ثبّته، وافق على إذن VPN، الصق إعداداً أو اشتراكاً، امسح واتصل ✅
 
 **ويندوز** 🪟 نزّل `ArminNg_2.1.0_x64-setup.exe` من [إصدار windows-v2.1.0](https://github.com/ArminDevA/ArminNG/releases/tag/windows-v2.1.0) ‏(x64، ويندوز 10/11)؛ إذا حذّر SmartScreen فلا تتابع إلا لملف من صفحة الإصدار الرسمية ⚠️
 

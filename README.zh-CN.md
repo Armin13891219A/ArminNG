@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.4.1-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.4.3-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -30,7 +30,7 @@
 - ✅ **三个引擎** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE，自动故障转移 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 当前版本：**Android 1.4.1**（versionCode 56）· **Windows 2.1.0**（x64）。Android 的 `applicationId` 仍为 `app.subscanner.android`，以保证更新与备份兼容。
+> 📌 当前版本：**Android 1.4.3**（versionCode 58）· **Windows 2.1.0**（x64）。Android 的 `applicationId` 仍为 `app.subscanner.android`，以保证更新与备份兼容。
 
 <a id="features"></a>
 ## 💡 功能
@@ -40,12 +40,20 @@
 - 📊 Subscription usage / remaining / expiry, pin & batch test
 - 🛠️ **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2** · **TUIC** · **AnyTLS** · **WireGuard/AmneziaWG** · **SSR** · **Mieru** · **SOCKS5/HTTP**（TUIC 及之后由 mihomo 引擎提供）；实时切换引擎、Next Node
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass, DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU, QS tile
+
+### ✈️ Telegram 标签页（通过 DNS 读取公开频道）
+- 📡 底部导航的 **Telegram** 标签页通过普通 DNS 查询读取 **Telegram 公开频道帖子** —— 无需 VPN 隧道，也**无需登录 Telegram**
+- 🆘 为断网情形而设计：当连接只剩下 DNS 左右时，频道帖子仍能逐段传达
+- 🧩 由内置的 [thefeed](https://github.com/sartoopjj/thefeed) 订阅阅读子集驱动（MIT，固定在提交 `97372e4`），作为设备上的小型守护进程运行 —— 仅限公开频道，无账号、无即时通讯
+- 🖼️ 媒体附件目前以占位符显示；帖子文本、频道列表和离线缓存现已可用
+- 🗒️ 日志已移出底部导航 —— 从**设置**顶部的终端图标打开
+
 - 🗄️ Android Keystore encrypted storage, password-encrypted backup, sanitized bug reports
 
 <a id="install"></a>
 ## 🚀 安装
 
-**Android** 🤖 从 [v1.4.1 发布](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.1) 下载签名 APK（`arm64-v8a` / `armeabi-v7a`，Android 7.0+），安装、批准 VPN 权限、粘贴配置或订阅、扫描、连接 ✅
+**Android** 🤖 从 [v1.4.3 发布](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.3) 下载签名 APK（`arm64-v8a` / `armeabi-v7a`，Android 7.0+），安装、批准 VPN 权限、粘贴配置或订阅、扫描、连接 ✅
 
 **Windows** 🪟 从 [windows-v2.1.0 发布](https://github.com/ArminDevA/ArminNG/releases/tag/windows-v2.1.0) 下载 `ArminNg_2.1.0_x64-setup.exe`（x64，Windows 10/11）；若 SmartScreen 警告，仅对官方发布页下载的文件继续 ⚠️
 

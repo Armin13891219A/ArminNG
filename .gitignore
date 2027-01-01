@@ -38,3 +38,6 @@ Thumbs.db
 # mihomo core binary: fetched pinned+verified by tools/fetch_mihomo.sh, never committed
 app/src/main/jniLibs/*/libmihomo.so
 app/libs/libv2ray.aar
+
+# feed core binary: built by tools/build_feedcore.sh, never committed
+app/src/main/jniLibs/*/libfeedcore.so

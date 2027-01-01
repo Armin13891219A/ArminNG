@@ -875,7 +875,7 @@ fun MinimalEmptyState(
     }
 }
 
-enum class AppTab { HOME, CONFIGS, LOGS, SETTINGS }
+enum class AppTab { HOME, CONFIGS, TELEGRAM, SETTINGS }
 
 /**
  * Real Liquid Glass floating navigation dock inspired by Telegram's Liquid Glass tab bar:
@@ -896,7 +896,7 @@ fun BottomNavBar(
     val items = listOf(
         AppTab.HOME to s.navHome,
         AppTab.CONFIGS to s.navConfigs,
-        AppTab.LOGS to s.navLogs,
+        AppTab.TELEGRAM to s.navTelegram,
         AppTab.SETTINGS to s.navSettings,
     )
 
@@ -995,7 +995,7 @@ fun BottomNavBar(
                                 when (tab) {
                                     AppTab.HOME -> ReticleIcon(iconTint, filled = selected, size = 18.dp)
                                     AppTab.CONFIGS -> GlobeIcon(iconTint, size = 18.dp)
-                                    AppTab.LOGS -> TerminalIcon(iconTint, size = 18.dp)
+                                    AppTab.TELEGRAM -> TelegramPlaneIcon(iconTint, size = 18.dp)
                                     AppTab.SETTINGS -> SlidersIcon(iconTint, size = 18.dp)
                                 }
                                 Text(

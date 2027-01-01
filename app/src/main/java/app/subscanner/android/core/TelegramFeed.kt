@@ -1,0 +1,1043 @@
+package app.subscanner.android.core
+
+import android.content.Context
+import app.subscanner.android.scan.ScanManager
+import java.io.BufferedReader
+import java.io.BufferedWriter
+import java.io.File
+import java.io.InputStreamReader
+import java.io.OutputStreamWriter
+import java.net.URLDecoder
+import java.security.MessageDigest
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * Telegram tab data layer: public Telegram channel posts fetched over
+ * plain DNS by the bundled feed daemon (`libfeedcore.so`, a trimmed
+ * thefeed client — MIT; see tools/feedcore). No Telegram login, no
+ * messenger, no X: the daemon only reads public channels from a
+ * thefeed server outside the censored network, which is exactly what
+ * still works when the international internet is cut but DNS answers.
+ *
+ * The daemon is a child process from nativeLibraryDir (same pattern as
+ * libmihomo.so / libarmancore.so: legacy packaging extracts it with the
+ * exec bit, and the app UID is already excluded from our own TUN, so
+ * its DNS queries never loop into the VPN). It speaks JSON-lines on
+ * stdin/stdout; see [FeedDaemon] for the contract.
+ *
+ * Everything user-visible is cached on disk per profile so the tab
+ * opens instantly (and offline) and refreshes in the background.
+ */
+
+// ---------------------------------------------------------------------
+// Models
+// ---------------------------------------------------------------------
+
+data class FeedProfile(
+    val nickname: String,
+    val domain: String,
+    val key: String,
+    val serverKey: String = "",
+    val extraDomains: List<String> = emptyList(),
+    /** Resolvers carried by an imported thefeed:// URI (empty = shared bank). */
+    val resolvers: List<String> = emptyList(),
+    /** True for profiles the user imported; false for daemon defaults. */
+    val imported: Boolean = false,
+) {
+    /** Stable identity across restarts (domain+key define a server). */
+    val id: String get() = "$domain\n$key"
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("nickname", nickname)
+        put("domain", domain)
+        put("key", key)
+        put("serverKey", serverKey)
+        put("extraDomains", JSONArray(extraDomains))
+        put("resolvers", JSONArray(resolvers))
+        put("imported", imported)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): FeedProfile? {
+            val domain = o.optString("domain").trim()
+            val key = o.optString("key")
+            if (domain.isEmpty() || key.isEmpty()) return null
+            return FeedProfile(
+                nickname = o.optString("nickname").ifBlank { domain },
+                domain = domain,
+                key = key,
+                serverKey = o.optString("serverKey"),
+                extraDomains = o.optJSONArray("extraDomains").toStringList(),
+                resolvers = o.optJSONArray("resolvers").toStringList(),
+                imported = o.optBoolean("imported", false),
+            )
+        }
+    }
+}
+
+data class FeedChannel(
+    val index: Int,
+    val name: String,
+    val displayName: String,
+    val blocks: Int,
+    val lastMsgId: Long,
+    val contentHash: Long,
+) {
+    val title: String get() = displayName.ifBlank { name.removePrefix("@") }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("index", index)
+        put("name", name)
+        put("displayName", displayName)
+        put("blocks", blocks)
+        put("lastMsgId", lastMsgId)
+        put("contentHash", contentHash)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): FeedChannel = FeedChannel(
+            index = o.optInt("index", -1),
+            name = o.optString("name"),
+            displayName = o.optString("displayName"),
+            blocks = o.optInt("blocks", 0),
+            lastMsgId = o.optLong("lastMsgId", 0L),
+            contentHash = o.optLong("contentHash", 0L),
+        )
+    }
+}
+
+data class FeedMessage(
+    val id: Long,
+    val timestampSec: Long,
+    val text: String,
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("timestamp", timestampSec)
+        put("text", text)
+    }
+
+    companion object {
+        fun fromJson(o: JSONObject): FeedMessage = FeedMessage(
+            id = o.optLong("id", 0L),
+            timestampSec = o.optLong("timestamp", 0L),
+            text = o.optString("text"),
+        )
+    }
+}
+
+data class FeedResolverStat(
+    val addr: String,
+    val score: Double,
+    val success: Long,
+    val failure: Long,
+    val avgMs: Double,
+)
+
+data class FeedStats(
+    val responses: Long = 0,
+    val errors: Long = 0,
+    val resolvers: List<FeedResolverStat> = emptyList(),
+) {
+    /** Resolvers that have answered at least once and mostly succeed. */
+    val healthyCount: Int
+        get() = resolvers.count { it.success > 0 && it.success >= it.failure }
+}
+
+/** Honest, user-mappable failure kinds for the Telegram tab. */
+sealed class FeedError {
+    /** libfeedcore.so is not in this build (or not executable). */
+    data object DaemonMissing : FeedError()
+
+    /** Daemon process died / pipe broke; [detail] is its own last words. */
+    data class DaemonDied(val detail: String) : FeedError()
+
+    /** No answer within the budget — DNS path is very slow or cut. */
+    data object Timeout : FeedError()
+
+    /** Daemon answered with an error (DNS unreachable, bad config, …). */
+    data class Remote(val detail: String) : FeedError()
+}
+
+data class TelegramFeedState(
+    /** First load (no cache yet): show skeleton. */
+    val loading: Boolean = false,
+    /** Background refresh over existing content. */
+    val refreshing: Boolean = false,
+    val error: FeedError? = null,
+    val profiles: List<FeedProfile> = emptyList(),
+    val selectedProfileId: String? = null,
+    val channels: List<FeedChannel> = emptyList(),
+    /** channel name -> cached messages, oldest first. */
+    val messages: Map<String, List<FeedMessage>> = emptyMap(),
+    /** channel name -> highest message id the user has seen. */
+    val seen: Map<String, Long> = emptyMap(),
+    /** channel name currently fetching its posts. */
+    val channelLoading: String? = null,
+    val channelError: FeedError? = null,
+    val stats: FeedStats? = null,
+    val daemonVersion: String = "",
+    val lastRefreshAtMs: Long = 0L,
+) {
+    val selectedProfile: FeedProfile?
+        get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
+
+    fun isUnread(channel: FeedChannel): Boolean =
+        channel.lastMsgId > (seen[channel.name] ?: 0L) && channel.lastMsgId > 0L
+
+    fun previewOf(channel: FeedChannel): FeedMessage? =
+        messages[channel.name]?.maxByOrNull { it.id }
+}
+
+private fun JSONArray?.toStringList(): List<String> {
+    if (this == null) return emptyList()
+    return (0 until length()).mapNotNull { optString(it).trim().takeIf { s -> s.isNotEmpty() } }
+}
+
+// ---------------------------------------------------------------------
+// Pure parsers (unit-tested)
+// ---------------------------------------------------------------------
+
+object FeedUriParser {
+    /**
+     * Parses a thefeed:// import URI:
+     * `thefeed://<domain>/<key>?n=<nickname>&sk=<serverKey>&d=<extra,domains>&r=<resolvers>`
+     * Domain/key/nickname/extra-domains/resolvers are percent-encoded;
+     * resolvers may omit the default :53 port. Returns null on anything
+     * that is not a usable config (wrong scheme, missing domain/key).
+     */
+    fun parse(raw: String): FeedProfile? {
+        val uri = raw.trim()
+        if (!uri.startsWith("thefeed://", ignoreCase = true)) return null
+        val body = uri.substring("thefeed://".length)
+        val qIdx = body.indexOf('?')
+        val path = if (qIdx >= 0) body.substring(0, qIdx) else body
+        val params = if (qIdx >= 0) body.substring(qIdx + 1) else ""
+        val parts = path.split('/')
+        val domain = decode(parts.getOrNull(0).orEmpty()).trim()
+        val key = decode(parts.getOrNull(1).orEmpty())
+        if (domain.isEmpty() || key.isEmpty()) return null
+        if (domain.any { it.isWhitespace() } || !domain.contains('.')) return null
+
+        var nickname = ""
+        var serverKey = ""
+        var extraDomains = emptyList<String>()
+        var resolvers = emptyList<String>()
+        for (kv in params.split('&')) {
+            val eq = kv.indexOf('=')
+            if (eq <= 0) continue
+            val k = kv.substring(0, eq)
+            val v = kv.substring(eq + 1)
+            when (k) {
+                "n" -> nickname = decode(v).trim().take(48)
+                "sk" -> serverKey = v.trim()
+                "d" -> extraDomains = decode(v).split(',')
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                "r" -> resolvers = decode(v).split(',')
+                    .map { it.trim() }.filter { it.isNotEmpty() }
+                    .map { if (it.contains(':')) it else "$it:53" }
+            }
+        }
+        return FeedProfile(
+            nickname = nickname.ifBlank { domain },
+            domain = domain,
+            key = key,
+            serverKey = serverKey,
+            extraDomains = extraDomains,
+            resolvers = resolvers,
+            imported = true,
+        )
+    }
+
+    private fun decode(s: String): String =
+        runCatching { URLDecoder.decode(s, Charsets.UTF_8.name()) }.getOrDefault(s)
+}
+
+enum class FeedMediaKind { IMAGE, VIDEO, FILE, AUDIO, STICKER, GIF, POLL, CONTACT, LOCATION }
+
+data class ParsedFeedText(
+    val media: FeedMediaKind? = null,
+    /** Media size in bytes when the marker carries one, else 0. */
+    val mediaSizeBytes: Long = 0L,
+    val mediaFilename: String = "",
+    /** Message id this post replies to, when marked. */
+    val replyToId: Long? = null,
+    /** Clean caption/body text — never contains raw markers. */
+    val body: String = "",
+)
+
+object FeedTextParser {
+    private val mediaTags = mapOf(
+        "[IMAGE]" to FeedMediaKind.IMAGE,
+        "[VIDEO]" to FeedMediaKind.VIDEO,
+        "[FILE]" to FeedMediaKind.FILE,
+        "[AUDIO]" to FeedMediaKind.AUDIO,
+        "[STICKER]" to FeedMediaKind.STICKER,
+        "[GIF]" to FeedMediaKind.GIF,
+        "[POLL]" to FeedMediaKind.POLL,
+        "[CONTACT]" to FeedMediaKind.CONTACT,
+        "[LOCATION]" to FeedMediaKind.LOCATION,
+    )
+
+    /**
+     * Strips thefeed wire markers from a message:
+     *  - optional first line `[REPLY]:<id>` (or `[REPLY]`)
+     *  - optional media line `[IMAGE]<size>:<flags>:<ch>:<blk>:<crc>[:<filename>]`
+     *    (same shape for VIDEO/FILE/AUDIO/STICKER/GIF; POLL/CONTACT/
+     *    LOCATION may carry free text after the tag instead)
+     * Everything after that is the caption, returned verbatim.
+     */
+    fun parse(raw: String): ParsedFeedText {
+        var rest = raw
+        var replyToId: Long? = null
+
+        // Reply marker: "[REPLY]:123\n…" or "[REPLY]\n…"
+        if (rest.startsWith("[REPLY]")) {
+            val nl = rest.indexOf('\n')
+            val head = if (nl >= 0) rest.substring(0, nl) else rest
+            replyToId = head.removePrefix("[REPLY]").removePrefix(":")
+                .trim().toLongOrNull()
+            rest = if (nl >= 0) rest.substring(nl + 1) else ""
+        }
+
+        for ((tag, kind) in mediaTags) {
+            if (!rest.startsWith(tag)) continue
+            val nl = rest.indexOf('\n')
+            val head = if (nl >= 0) rest.substring(tag.length, nl) else rest.substring(tag.length)
+            val caption = if (nl >= 0) rest.substring(nl + 1) else ""
+            // Wire meta: <size>:<flags>:<dnsCh>:<dnsBlk>:<crc32hex>[:<filename>]
+            val fields = head.trim().split(':')
+            val size = fields.getOrNull(0)?.toLongOrNull()
+            return if (size != null && fields.size >= 5) {
+                ParsedFeedText(
+                    media = kind,
+                    mediaSizeBytes = size,
+                    mediaFilename = fields.drop(5).joinToString(":").trim(),
+                    replyToId = replyToId,
+                    body = caption.trim(),
+                )
+            } else {
+                // Tag with free-text payload (poll question, contact, …):
+                // keep that text as part of the body, drop only the tag.
+                val inline = head.trim()
+                ParsedFeedText(
+                    media = kind,
+                    replyToId = replyToId,
+                    body = listOf(inline, caption.trim())
+                        .filter { it.isNotEmpty() }.joinToString("\n"),
+                )
+            }
+        }
+        return ParsedFeedText(replyToId = replyToId, body = rest.trim())
+    }
+}
+
+/** Relative-time buckets; the UI localizes them (FA/EN). */
+sealed class RelativeTime {
+    data object Now : RelativeTime()
+    data class Minutes(val value: Long) : RelativeTime()
+    data class Hours(val value: Long) : RelativeTime()
+    data class Days(val value: Long) : RelativeTime()
+    /** Older than a week (or in the future): show an absolute date. */
+    data class Absolute(val timestampSec: Long) : RelativeTime()
+}
+
+object FeedTime {
+    fun relative(timestampSec: Long, nowSec: Long): RelativeTime {
+        if (timestampSec <= 0L) return RelativeTime.Absolute(timestampSec)
+        val diff = nowSec - timestampSec
+        return when {
+            diff < -300L -> RelativeTime.Absolute(timestampSec)
+            diff < 60L -> RelativeTime.Now
+            diff < 3_600L -> RelativeTime.Minutes(diff / 60L)
+            diff < 86_400L -> RelativeTime.Hours(diff / 3_600L)
+            diff < 7L * 86_400L -> RelativeTime.Days(diff / 86_400L)
+            else -> RelativeTime.Absolute(timestampSec)
+        }
+    }
+
+    /** True when both timestamps fall on the same local calendar day. */
+    fun sameDay(aSec: Long, bSec: Long, zone: java.util.TimeZone): Boolean {
+        val cal = java.util.Calendar.getInstance(zone)
+        cal.timeInMillis = aSec * 1000L
+        val ay = cal.get(java.util.Calendar.YEAR)
+        val ad = cal.get(java.util.Calendar.DAY_OF_YEAR)
+        cal.timeInMillis = bSec * 1000L
+        return ay == cal.get(java.util.Calendar.YEAR) &&
+            ad == cal.get(java.util.Calendar.DAY_OF_YEAR)
+    }
+}
+
+// ---------------------------------------------------------------------
+// Daemon process (JSON-lines over stdin/stdout)
+// ---------------------------------------------------------------------
+
+private class FeedDaemonException(val error: FeedError) : Exception(error.toString())
+
+/**
+ * One libfeedcore.so child process.
+ *
+ * Contract (one JSON object per line):
+ *  request:  {"id":int,"method":str,"params":{}}
+ *  response: {"id":int,"result":{}} | {"id":int,"error":str}
+ *  log:      {"log":str}
+ * Methods: hello, init, metadata, channel, stats, shutdown.
+ */
+private class FeedDaemon(context: Context) {
+    private val appContext = context.applicationContext
+    private val workDir: File = File(appContext.filesDir, "telegram_feed")
+
+    @Volatile
+    private var process: Process? = null
+    private var writer: BufferedWriter? = null
+    private val writeMutex = Mutex()
+    private val nextId = AtomicInteger(1)
+    private val pending = ConcurrentHashMap<Int, CompletableDeferred<JSONObject>>()
+
+    @Volatile
+    var lastLogLine: String = ""
+        private set
+
+    val isAlive: Boolean get() = process?.isAlive == true
+
+    fun binaryFile(): File =
+        File(appContext.applicationInfo.nativeLibraryDir, "libfeedcore.so")
+
+    /** Starts the process if needed. Throws FeedDaemonException(DaemonMissing). */
+    suspend fun ensureStarted() {
+        if (isAlive) return
+        writeMutex.withLock {
+            if (isAlive) return
+            val binary = binaryFile()
+            if (!binary.exists() || !binary.canExecute()) {
+                throw FeedDaemonException(FeedError.DaemonMissing)
+            }
+            try {
+                workDir.mkdirs()
+                val pb = ProcessBuilder(binary.absolutePath)
+                pb.directory(workDir)
+                pb.environment()["HOME"] = workDir.absolutePath
+                pb.environment()["TMPDIR"] = workDir.absolutePath
+                // stderr stays separate: a Go panic must not corrupt the
+                // JSON-lines stream; it is drained into the app log.
+                pb.redirectErrorStream(false)
+                val proc = pb.start()
+                process = proc
+                writer = BufferedWriter(
+                    OutputStreamWriter(proc.outputStream, Charsets.UTF_8),
+                )
+                startReader(proc)
+                startStderrDrain(proc)
+            } catch (e: Exception) {
+                process = null
+                writer = null
+                throw FeedDaemonException(
+                    FeedError.DaemonDied(
+                        "feed daemon start failed: ${(e.message ?: e.javaClass.simpleName).take(160)}",
+                    ),
+                )
+            }
+        }
+    }
+
+    /**
+     * Sends one request and awaits its response. DNS fetches are slow
+     * by nature, so callers pass generous budgets; a timeout leaves the
+     * daemon alive (its late answer is dropped by id).
+     */
+    suspend fun request(
+        method: String,
+        params: JSONObject = JSONObject(),
+        timeoutMs: Long = 90_000L,
+    ): JSONObject {
+        ensureStarted()
+        val id = nextId.getAndIncrement()
+        val deferred = CompletableDeferred<JSONObject>()
+        pending[id] = deferred
+        try {
+            val line = JSONObject().apply {
+                put("id", id)
+                put("method", method)
+                put("params", params)
+            }.toString()
+            writeMutex.withLock {
+                val w = writer ?: throw FeedDaemonException(
+                    FeedError.DaemonDied(lastLogLine.ifBlank { "feed daemon not running" }),
+                )
+                try {
+                    w.write(line)
+                    w.newLine()
+                    w.flush()
+                } catch (e: Exception) {
+                    throw FeedDaemonException(
+                        FeedError.DaemonDied(
+                            lastLogLine.ifBlank { "feed daemon pipe broken" },
+                        ),
+                    )
+                }
+            }
+            val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
+                ?: throw FeedDaemonException(FeedError.Timeout)
+            return result
+        } finally {
+            pending.remove(id)
+        }
+    }
+
+    fun shutdown() {
+        val proc = process
+        process = null
+        writer = null
+        failAllPending(FeedError.DaemonDied("feed daemon stopped"))
+        if (proc != null) {
+            runCatching { proc.destroy() }
+            runCatching {
+                if (!proc.waitFor(600L, java.util.concurrent.TimeUnit.MILLISECONDS)) {
+                    proc.destroyForcibly()
+                }
+            }
+        }
+    }
+
+    private fun failAllPending(error: FeedError) {
+        val waiting = pending.values.toList()
+        pending.clear()
+        waiting.forEach { it.completeExceptionally(FeedDaemonException(error)) }
+    }
+
+    private fun startReader(proc: Process) {
+        val t = Thread {
+            var lastForwarded = ""
+            runCatching {
+                BufferedReader(InputStreamReader(proc.inputStream, Charsets.UTF_8))
+                    .forEachLine { line ->
+                        val trimmed = line.trim()
+                        if (trimmed.isEmpty()) return@forEachLine
+                        val obj = runCatching { JSONObject(trimmed) }.getOrNull()
+                        if (obj == null) {
+                            // Non-JSON stdout is a daemon bug; surface it
+                            // in the log instead of swallowing it.
+                            forwardLog(trimmed)
+                            return@forEachLine
+                        }
+                        when {
+                            obj.has("log") -> {
+                                val msg = obj.optString("log").trim()
+                                if (msg.isNotEmpty() && msg != lastForwarded) {
+                                    lastForwarded = msg
+                                    lastLogLine = msg
+                                    forwardLog(msg)
+                                }
+                            }
+                            obj.has("id") -> {
+                                val id = obj.optInt("id", -1)
+                                val deferred = pending.remove(id)
+                                if (deferred != null) {
+                                    val err = obj.optString("error")
+                                    if (err.isNotEmpty()) {
+                                        deferred.completeExceptionally(
+                                            FeedDaemonException(FeedError.Remote(err)),
+                                        )
+                                    } else {
+                                        deferred.complete(
+                                            obj.optJSONObject("result") ?: JSONObject(),
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+            // EOF: process exited (or pipe broke). Fail everything in
+            // flight; the next request restarts the daemon lazily.
+            if (process === proc) {
+                process = null
+                writer = null
+            }
+            failAllPending(
+                FeedError.DaemonDied(
+                    lastLogLine.ifBlank { "feed daemon exited" },
+                ),
+            )
+        }
+        t.isDaemon = true
+        t.name = "feedcore-reader"
+        t.start()
+    }
+
+    private fun startStderrDrain(proc: Process) {
+        val t = Thread {
+            runCatching {
+                BufferedReader(InputStreamReader(proc.errorStream, Charsets.UTF_8))
+                    .forEachLine { line ->
+                        val trimmed = line.trim()
+                        if (trimmed.isNotEmpty()) {
+                            lastLogLine = trimmed
+                            forwardLog(trimmed)
+                        }
+                    }
+            }
+        }
+        t.isDaemon = true
+        t.name = "feedcore-stderr"
+        t.start()
+    }
+
+    private fun forwardLog(message: String) {
+        runCatching {
+            val level = when {
+                message.contains("error", ignoreCase = true) ||
+                    message.contains("fail", ignoreCase = true) ||
+                    message.contains("panic", ignoreCase = true) -> LogLevel.WARN
+                else -> LogLevel.INFO
+            }
+            ScanManager.logExternal("feed: ${message.take(220)}", level)
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Repository
+// ---------------------------------------------------------------------
+
+object TelegramFeedRepository {
+    private const val PREFS_NAME = "subscanner_prefs"
+    private const val KEY_SELECTED = "feed_selected_profile"
+    private const val KEY_IMPORTED = "feed_imported_profiles"
+    private const val KEY_SEEN = "feed_seen_last_msg"
+
+    // thefeed's own defaults: 6 queries/sec, scatter over 2 resolvers.
+    private const val QPS = 6.0
+    private const val TIMEOUT_SEC = 10
+    private const val SCATTER = 2
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val _state = MutableStateFlow(TelegramFeedState())
+    val state: StateFlow<TelegramFeedState> = _state.asStateFlow()
+
+    @Volatile
+    private var appContext: Context? = null
+    private var daemon: FeedDaemon? = null
+
+    /** Profile id the running daemon was last init'ed with. */
+    @Volatile
+    private var initializedProfileId: String? = null
+
+    /** Shared resolver bank from the daemon's hello. */
+    @Volatile
+    private var bankResolvers: List<String> = emptyList()
+
+    private val refreshMutex = Mutex()
+
+    /**
+     * First open of the Telegram tab: restore cache instantly, then
+     * refresh from the network in the background. Safe to call on
+     * every tab entry — later calls only refresh when stale.
+     */
+    fun ensureLoaded(context: Context) {
+        val ctx = context.applicationContext
+        val first = appContext == null
+        appContext = ctx
+        if (daemon == null) daemon = FeedDaemon(ctx)
+        if (first) {
+            restorePersisted(ctx)
+        }
+        val st = _state.value
+        val stale = System.currentTimeMillis() - st.lastRefreshAtMs > 120_000L
+        if (first || stale || st.channels.isEmpty()) {
+            refresh()
+        }
+    }
+
+    fun refresh() {
+        scope.launch { refreshInternal() }
+    }
+
+    fun selectProfile(profile: FeedProfile) {
+        val ctx = appContext ?: return
+        if (_state.value.selectedProfileId == profile.id) return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_SELECTED, profile.id).apply()
+        initializedProfileId = null
+        _state.update {
+            it.copy(
+                selectedProfileId = profile.id,
+                channels = emptyList(),
+                messages = emptyMap(),
+                error = null,
+                channelError = null,
+            )
+        }
+        loadCacheFor(profile)
+        refresh()
+    }
+
+    /** Imports a thefeed:// URI. Returns false when the URI is invalid. */
+    fun importProfile(rawUri: String): Boolean {
+        val profile = FeedUriParser.parse(rawUri) ?: return false
+        val ctx = appContext ?: return false
+        val imported = loadImported(ctx)
+            .filterNot { it.id == profile.id } + profile
+        saveImported(ctx, imported)
+        _state.update { st ->
+            val defaults = st.profiles.filterNot { it.imported }
+            st.copy(profiles = defaults + imported)
+        }
+        selectProfile(profile)
+        return true
+    }
+
+    fun removeImportedProfile(profile: FeedProfile) {
+        if (!profile.imported) return
+        val ctx = appContext ?: return
+        val imported = loadImported(ctx).filterNot { it.id == profile.id }
+        saveImported(ctx, imported)
+        val wasSelected = _state.value.selectedProfileId == profile.id
+        _state.update { st ->
+            st.copy(
+                profiles = st.profiles.filterNot { it.id == profile.id },
+                selectedProfileId = if (wasSelected) null else st.selectedProfileId,
+            )
+        }
+        if (wasSelected) {
+            _state.value.selectedProfile?.let { selectProfile(it) }
+        }
+    }
+
+    /** Fetches (or revalidates) one channel's posts and marks it seen. */
+    fun openChannel(channel: FeedChannel) {
+        markSeen(channel)
+        scope.launch {
+            val profile = _state.value.selectedProfile ?: return@launch
+            _state.update { it.copy(channelLoading = channel.name, channelError = null) }
+            try {
+                ensureInitialized(profile)
+                val result = daemon().request(
+                    "channel",
+                    JSONObject().apply {
+                        put("index", channel.index)
+                        put("blocks", channel.blocks)
+                        put("contentHash", channel.contentHash)
+                    },
+                    timeoutMs = 120_000L,
+                )
+                val arr = result.optJSONArray("messages") ?: JSONArray()
+                val msgs = (0 until arr.length())
+                    .mapNotNull { arr.optJSONObject(it) }
+                    .map { FeedMessage.fromJson(it) }
+                    .sortedBy { it.id }
+                _state.update { st ->
+                    st.copy(
+                        messages = st.messages + (channel.name to msgs),
+                        channelLoading = null,
+                    )
+                }
+                markSeen(channel.copy(lastMsgId = maxOf(channel.lastMsgId, msgs.maxOfOrNull { it.id } ?: 0L)))
+                saveCache(profile)
+                refreshStats()
+            } catch (e: FeedDaemonException) {
+                _state.update {
+                    it.copy(channelLoading = null, channelError = e.error)
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        channelLoading = null,
+                        channelError = FeedError.Remote(
+                            (e.message ?: e.javaClass.simpleName).take(200),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun markSeen(channel: FeedChannel) {
+        if (channel.lastMsgId <= 0L) return
+        val ctx = appContext ?: return
+        val current = _state.value.seen[channel.name] ?: 0L
+        if (channel.lastMsgId <= current) return
+        val next = _state.value.seen + (channel.name to channel.lastMsgId)
+        _state.update { it.copy(seen = next) }
+        val obj = JSONObject()
+        next.forEach { (k, v) -> obj.put(k, v) }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_SEEN, obj.toString()).apply()
+    }
+
+    // -- internals -----------------------------------------------------
+
+    private fun daemon(): FeedDaemon =
+        daemon ?: throw FeedDaemonException(FeedError.DaemonMissing)
+
+    private suspend fun refreshInternal() {
+        if (!refreshMutex.tryLock()) return
+        try {
+            val hasContent = _state.value.channels.isNotEmpty()
+            _state.update {
+                it.copy(
+                    loading = !hasContent,
+                    refreshing = hasContent,
+                    error = null,
+                )
+            }
+            try {
+                val hello = daemon().request("hello", timeoutMs = 15_000L)
+                applyHello(hello)
+                val profile = _state.value.selectedProfile
+                    ?: throw FeedDaemonException(
+                        FeedError.Remote("no feed profile available"),
+                    )
+                ensureInitialized(profile)
+                val meta = daemon().request("metadata", timeoutMs = 120_000L)
+                val arr = meta.optJSONArray("channels") ?: JSONArray()
+                val channels = (0 until arr.length())
+                    .mapNotNull { arr.optJSONObject(it) }
+                    .map { FeedChannel.fromJson(it) }
+                    .filter { it.index >= 0 && it.name.isNotBlank() }
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = null,
+                        channels = channels,
+                        lastRefreshAtMs = System.currentTimeMillis(),
+                    )
+                }
+                saveCache(profile)
+                refreshStats()
+            } catch (e: FeedDaemonException) {
+                if (e.error is FeedError.DaemonDied) initializedProfileId = null
+                _state.update {
+                    it.copy(loading = false, refreshing = false, error = e.error)
+                }
+            } catch (e: Exception) {
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        refreshing = false,
+                        error = FeedError.Remote(
+                            (e.message ?: e.javaClass.simpleName).take(200),
+                        ),
+                    )
+                }
+            }
+        } finally {
+            refreshMutex.unlock()
+        }
+    }
+
+    private fun applyHello(hello: JSONObject) {
+        val ctx = appContext ?: return
+        val arr = hello.optJSONArray("profiles") ?: JSONArray()
+        val defaults = (0 until arr.length())
+            .mapNotNull { arr.optJSONObject(it) }
+            .mapNotNull { FeedProfile.fromJson(it) }
+        bankResolvers = hello.optJSONArray("resolvers").toStringList()
+        val imported = loadImported(ctx)
+        val all = defaults + imported.filterNot { imp ->
+            defaults.any { it.id == imp.id }
+        }
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val savedSelected = prefs.getString(KEY_SELECTED, null)
+        _state.update { st ->
+            val selected = when {
+                all.any { it.id == st.selectedProfileId } -> st.selectedProfileId
+                all.any { it.id == savedSelected } -> savedSelected
+                else -> all.firstOrNull()?.id
+            }
+            st.copy(
+                profiles = all,
+                selectedProfileId = selected,
+                daemonVersion = hello.optString("version"),
+            )
+        }
+        // Default profiles only become known here; pull their cache in
+        // so a restart shows saved channels/posts before DNS answers.
+        _state.value.selectedProfile?.let { loadCacheFor(it) }
+    }
+
+    private suspend fun ensureInitialized(profile: FeedProfile) {
+        if (initializedProfileId == profile.id && daemon().isAlive) return
+        val resolvers = (profile.resolvers + bankResolvers).distinct()
+        daemon().request(
+            "init",
+            JSONObject().apply {
+                put("domain", profile.domain)
+                put("key", profile.key)
+                put("serverKey", profile.serverKey)
+                put("extraDomains", JSONArray(profile.extraDomains))
+                put("resolvers", JSONArray(resolvers))
+                put("qps", QPS)
+                put("timeoutSec", TIMEOUT_SEC)
+                put("scatter", SCATTER)
+            },
+            timeoutMs = 30_000L,
+        )
+        initializedProfileId = profile.id
+    }
+
+    private suspend fun refreshStats() {
+        runCatching {
+            val result = daemon().request("stats", timeoutMs = 10_000L)
+            val arr = result.optJSONArray("resolvers") ?: JSONArray()
+            val resolvers = (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it) }
+                .map {
+                    FeedResolverStat(
+                        addr = it.optString("addr"),
+                        score = it.optDouble("score", 0.0),
+                        success = it.optLong("success", 0L),
+                        failure = it.optLong("failure", 0L),
+                        avgMs = it.optDouble("avgMs", 0.0),
+                    )
+                }
+            _state.update {
+                it.copy(
+                    stats = FeedStats(
+                        responses = result.optLong("responses", 0L),
+                        errors = result.optLong("errors", 0L),
+                        resolvers = resolvers,
+                    ),
+                )
+            }
+        }
+    }
+
+    // -- persistence ---------------------------------------------------
+
+    private fun restorePersisted(ctx: Context) {
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val seen = runCatching {
+            val obj = JSONObject(prefs.getString(KEY_SEEN, "{}") ?: "{}")
+            obj.keys().asSequence().associateWith { obj.optLong(it, 0L) }
+        }.getOrDefault(emptyMap())
+        val imported = loadImported(ctx)
+        _state.update {
+            it.copy(
+                seen = seen,
+                profiles = imported,
+                selectedProfileId = prefs.getString(KEY_SELECTED, null),
+            )
+        }
+        // Cache for the last selected profile (if it is an imported one
+        // we already know it; defaults arrive with hello, then the
+        // refresh path re-saves — load what we can right now).
+        _state.value.selectedProfile?.let { loadCacheFor(it) }
+    }
+
+    private fun loadImported(ctx: Context): List<FeedProfile> {
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return runCatching {
+            val arr = JSONArray(prefs.getString(KEY_IMPORTED, "[]") ?: "[]")
+            (0 until arr.length())
+                .mapNotNull { arr.optJSONObject(it) }
+                .mapNotNull { FeedProfile.fromJson(it) }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveImported(ctx: Context, imported: List<FeedProfile>) {
+        val arr = JSONArray()
+        imported.forEach { arr.put(it.toJson()) }
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_IMPORTED, arr.toString()).apply()
+    }
+
+    private fun cacheFile(ctx: Context, profile: FeedProfile): File {
+        val digest = MessageDigest.getInstance("SHA-256")
+            .digest(profile.id.toByteArray(Charsets.UTF_8))
+        val hex = digest.joinToString("") { "%02x".format(it) }.take(24)
+        val dir = File(ctx.filesDir, "telegram_feed").apply { mkdirs() }
+        return File(dir, "cache_$hex.json")
+    }
+
+    private fun loadCacheFor(profile: FeedProfile) {
+        val ctx = appContext ?: return
+        scope.launch {
+            val parsed = withContext(Dispatchers.IO) {
+                runCatching {
+                    val file = cacheFile(ctx, profile)
+                    if (!file.isFile) return@runCatching null
+                    val root = JSONObject(file.readText(Charsets.UTF_8))
+                    val chArr = root.optJSONArray("channels") ?: JSONArray()
+                    val channels = (0 until chArr.length())
+                        .mapNotNull { chArr.optJSONObject(it) }
+                        .map { FeedChannel.fromJson(it) }
+                    val msgObj = root.optJSONObject("messages") ?: JSONObject()
+                    val messages = msgObj.keys().asSequence().associateWith { name ->
+                        val arr = msgObj.optJSONArray(name) ?: JSONArray()
+                        (0 until arr.length())
+                            .mapNotNull { arr.optJSONObject(it) }
+                            .map { FeedMessage.fromJson(it) }
+                            .sortedBy { it.id }
+                    }
+                    channels to messages
+                }.getOrNull()
+            } ?: return@launch
+            // Only apply if this profile is still the selected one and
+            // the network has not already delivered fresher channels.
+            _state.update { st ->
+                if (st.selectedProfileId != profile.id) {
+                    st
+                } else {
+                    st.copy(
+                        channels = if (st.channels.isEmpty()) parsed.first else st.channels,
+                        messages = parsed.second + st.messages,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun saveCache(profile: FeedProfile) {
+        val ctx = appContext ?: return
+        val st = _state.value
+        if (st.selectedProfileId != profile.id) return
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val root = JSONObject().apply {
+                        put(
+                            "channels",
+                            JSONArray().apply { st.channels.forEach { put(it.toJson()) } },
+                        )
+                        put(
+                            "messages",
+                            JSONObject().apply {
+                                st.messages.forEach { (name, msgs) ->
+                                    put(
+                                        name,
+                                        JSONArray().apply {
+                                            // Keep the newest 200 per channel.
+                                            msgs.takeLast(200).forEach { put(it.toJson()) }
+                                        },
+                                    )
+                                }
+                            },
+                        )
+                    }
+                    val file = cacheFile(ctx, profile)
+                    val tmp = File(file.parentFile, file.name + ".tmp")
+                    tmp.writeText(root.toString(), Charsets.UTF_8)
+                    tmp.renameTo(file)
+                }
+            }
+        }
+    }
+}

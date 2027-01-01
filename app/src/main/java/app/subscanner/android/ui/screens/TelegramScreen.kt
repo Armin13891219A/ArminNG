@@ -1,0 +1,1449 @@
+package app.subscanner.android.ui.screens
+
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.subscanner.android.core.AppLanguage
+import app.subscanner.android.core.FeedChannel
+import app.subscanner.android.core.FeedError
+import app.subscanner.android.core.FeedMediaKind
+import app.subscanner.android.core.FeedMessage
+import app.subscanner.android.core.FeedProfile
+import app.subscanner.android.core.FeedTextParser
+import app.subscanner.android.core.FeedTime
+import app.subscanner.android.core.RelativeTime
+import app.subscanner.android.core.TelegramFeedRepository
+import app.subscanner.android.core.TelegramFeedState
+import app.subscanner.android.ui.components.AudioIcon
+import app.subscanner.android.ui.components.ChevronEndIcon
+import app.subscanner.android.ui.components.ChevronStartIcon
+import app.subscanner.android.ui.components.CloseIcon
+import app.subscanner.android.ui.components.FileTxtIcon
+import app.subscanner.android.ui.components.LocationIcon
+import app.subscanner.android.ui.components.MachinedCard
+import app.subscanner.android.ui.components.MinimalEmptyState
+import app.subscanner.android.ui.components.PersonIcon
+import app.subscanner.android.ui.components.PhotoIcon
+import app.subscanner.android.ui.components.PollIcon
+import app.subscanner.android.ui.components.PrimaryPillButton
+import app.subscanner.android.ui.components.RefreshIcon
+import app.subscanner.android.ui.components.SearchIcon
+import app.subscanner.android.ui.components.TelegramPlaneIcon
+import app.subscanner.android.ui.components.TrashIcon
+import app.subscanner.android.ui.components.VideoIcon
+import app.subscanner.android.ui.components.WavyIndeterminateProgressIndicator
+import app.subscanner.android.ui.theme.LocalReducedMotion
+import app.subscanner.android.ui.theme.LocalStrings
+import app.subscanner.android.ui.theme.LocalSubColors
+import app.subscanner.android.ui.theme.Strings
+import app.subscanner.android.ui.theme.VazirmatnFontFamily
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
+
+/**
+ * Telegram tab: public channel posts over DNS (thefeed core).
+ * Read-only by design — no login, no messenger, no X. Fully themed
+ * through LocalSubColors, so theme mode + accent changes restyle it
+ * exactly like Home/Configs/Settings.
+ */
+@Composable
+fun TelegramScreen(language: AppLanguage) {
+    val context = LocalContext.current
+    val reducedMotion = LocalReducedMotion.current
+    val state by TelegramFeedRepository.state.collectAsStateWithLifecycle()
+    val isFa = language == AppLanguage.FA
+
+    var openChannelName by rememberSaveable { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        TelegramFeedRepository.ensureLoaded(context)
+    }
+
+    val openChannel = state.channels.firstOrNull { it.name == openChannelName }
+    BackHandler(enabled = openChannel != null) { openChannelName = null }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Transparent),
+    ) {
+        AnimatedContent(
+            targetState = openChannel?.name,
+            transitionSpec = {
+                val forward = targetState != null
+                val dir = if (forward) 1 else -1
+                (fadeIn(tween(if (reducedMotion) 0 else 220, easing = FastOutSlowInEasing)) +
+                    slideInHorizontally(
+                        tween(if (reducedMotion) 0 else 280, easing = FastOutSlowInEasing),
+                    ) { dir * it / 8 }) togetherWith
+                    (fadeOut(tween(if (reducedMotion) 0 else 160)) +
+                        slideOutHorizontally(
+                            tween(if (reducedMotion) 0 else 240, easing = FastOutSlowInEasing),
+                        ) { -dir * it / 8 }) using
+                    SizeTransform(clip = false) { _, _ ->
+                        spring(dampingRatio = 0.92f, stiffness = 340f)
+                    }
+            },
+            label = "telegramNav",
+            modifier = Modifier.fillMaxSize(),
+        ) { channelName ->
+            val channel = state.channels.firstOrNull { it.name == channelName }
+            if (channel == null) {
+                TelegramChannelList(
+                    state = state,
+                    isFa = isFa,
+                    onOpenChannel = { ch ->
+                        openChannelName = ch.name
+                        TelegramFeedRepository.openChannel(ch)
+                    },
+                )
+            } else {
+                TelegramChannelView(
+                    state = state,
+                    channel = channel,
+                    isFa = isFa,
+                    onBack = { openChannelName = null },
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Channel list
+// ---------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TelegramChannelList(
+    state: TelegramFeedState,
+    isFa: Boolean,
+    onOpenChannel: (FeedChannel) -> Unit,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val context = LocalContext.current
+    var query by rememberSaveable { mutableStateOf("") }
+    var profileSheetOpen by rememberSaveable { mutableStateOf(false) }
+
+    val filtered = remember(state.channels, query) {
+        val q = query.trim().lowercase()
+        if (q.isEmpty()) {
+            state.channels
+        } else {
+            state.channels.filter {
+                it.title.lowercase().contains(q) || it.name.lowercase().contains(q)
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Header
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 18.dp, end = 18.dp, top = 16.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+                    Text(
+                        text = s.telegramTitle,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        text = s.telegramSubtitle,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 11.5.sp,
+                        lineHeight = 17.sp,
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HeaderIconButton(
+                        onClick = { profileSheetOpen = true },
+                    ) {
+                        TelegramPlaneIcon(color = c.inkPrimary, size = 17.dp)
+                    }
+                    HeaderIconButton(
+                        onClick = { TelegramFeedRepository.refresh() },
+                    ) {
+                        RefreshIcon(
+                            color = if (state.refreshing || state.loading) {
+                                c.accent
+                            } else {
+                                c.inkPrimary
+                            },
+                            size = 16.dp,
+                        )
+                    }
+                }
+            }
+
+            // Status line: profile, channel count, resolver health.
+            TelegramStatusLine(state = state, isFa = isFa)
+
+            // Search
+            MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 13.dp) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(9.dp),
+                ) {
+                    SearchIcon(color = c.inkMuted, size = 16.dp)
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (query.isEmpty()) {
+                            Text(
+                                text = s.telegramSearchHint,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkMuted,
+                                fontSize = 13.sp,
+                            )
+                        }
+                        BasicTextField(
+                            value = query,
+                            onValueChange = { query = it },
+                            singleLine = true,
+                            textStyle = TextStyle(
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkPrimary,
+                                fontSize = 13.sp,
+                            ),
+                            cursorBrush = SolidColor(c.accent),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    if (query.isNotEmpty()) {
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .clickable { query = "" },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CloseIcon(color = c.inkMuted, size = 13.dp)
+                        }
+                    }
+                }
+            }
+        }
+
+        // Error banner (only when we also have cached content to show;
+        // with no content the full empty/error state below covers it).
+        AnimatedVisibility(
+            visible = state.error != null && state.channels.isNotEmpty(),
+            enter = expandVertically(tween(220, easing = FastOutSlowInEasing)) + fadeIn(tween(220)),
+            exit = shrinkVertically(tween(180, easing = FastOutSlowInEasing)) + fadeOut(tween(150)),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(c.signalAmber.copy(alpha = if (c.isDark) 0.14f else 0.12f))
+                    .border(
+                        1.dp,
+                        c.signalAmber.copy(alpha = 0.35f),
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    Modifier
+                        .size(7.dp)
+                        .clip(CircleShape)
+                        .background(c.signalAmber),
+                )
+                Text(
+                    text = s.telegramCachedNote,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = s.telegramRetry,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { TelegramFeedRepository.refresh() }
+                        .padding(horizontal = 6.dp, vertical = 3.dp),
+                )
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = state.refreshing,
+            onRefresh = { TelegramFeedRepository.refresh() },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            when {
+                state.loading && state.channels.isEmpty() -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 18.dp, end = 18.dp, top = 8.dp, bottom = 124.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        item {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WavyIndeterminateProgressIndicator(
+                                    color = c.accent,
+                                    trackColor = c.surfaceElevated,
+                                    strokeWidth = 3.2.dp,
+                                    wavelength = 22.dp,
+                                    amplitude = 2.2.dp,
+                                )
+                                Text(
+                                    text = s.telegramRefreshing,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.inkMuted,
+                                    fontSize = 12.sp,
+                                )
+                            }
+                        }
+                        items(6) { ChannelSkeletonRow() }
+                    }
+                }
+                state.channels.isEmpty() -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(28.dp))
+                        MinimalEmptyState(
+                            title = if (state.error != null) {
+                                s.telegramErrorRemote
+                            } else {
+                                s.telegramEmptyTitle
+                            },
+                            subtitle = state.error?.let { errorText(it, s) }
+                                ?: s.telegramEmptySubtitle,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        PrimaryPillButton(
+                            text = s.telegramRetry,
+                            onClick = { TelegramFeedRepository.refresh() },
+                            modifier = Modifier.widthIn(min = 150.dp),
+                        )
+                    }
+                }
+                filtered.isEmpty() -> {
+                    Column(modifier = Modifier.fillMaxSize().padding(horizontal = 18.dp)) {
+                        Spacer(Modifier.height(28.dp))
+                        MinimalEmptyState(
+                            title = s.telegramNoResultsTitle,
+                            subtitle = s.telegramNoResultsSubtitle,
+                        )
+                    }
+                }
+                else -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 18.dp, end = 18.dp, top = 8.dp, bottom = 124.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(filtered, key = { it.name }) { channel ->
+                            Box(
+                                Modifier.animateItem(
+                                    fadeInSpec = tween(180),
+                                    placementSpec = spring(
+                                        dampingRatio = 0.9f,
+                                        stiffness = 350f,
+                                    ),
+                                    fadeOutSpec = tween(140),
+                                ),
+                            ) {
+                                ChannelRow(
+                                    state = state,
+                                    channel = channel,
+                                    isFa = isFa,
+                                    onClick = { onOpenChannel(channel) },
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (profileSheetOpen) {
+        TelegramProfileSheet(
+            state = state,
+            isFa = isFa,
+            onDismiss = { profileSheetOpen = false },
+            onImported = { profile ->
+                Toast.makeText(
+                    context,
+                    s.telegramImportDone(profile.nickname),
+                    Toast.LENGTH_SHORT,
+                ).show()
+            },
+        )
+    }
+}
+
+@Composable
+private fun HeaderIconButton(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    MachinedCard(
+        modifier = Modifier
+            .size(38.dp)
+            .clickable(onClick = onClick),
+        cornerRadius = 12.dp,
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+            content()
+        }
+    }
+}
+
+@Composable
+private fun TelegramStatusLine(state: TelegramFeedState, isFa: Boolean) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val profile = state.selectedProfile
+    val stats = state.stats
+    val dotColor = when {
+        state.loading || state.refreshing -> c.signalAmber
+        state.error != null -> c.statusRed
+        state.channels.isNotEmpty() -> c.statusGreen
+        else -> c.inkMuted
+    }
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+    ) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(dotColor),
+        )
+        Text(
+            text = when {
+                state.loading || state.refreshing -> s.telegramRefreshing
+                profile != null && state.channels.isNotEmpty() ->
+                    "${profile.nickname} · ${s.telegramChannelsCount(state.channels.size)}"
+                profile != null -> profile.nickname
+                else -> s.telegramSubtitle
+            },
+            fontFamily = VazirmatnFontFamily,
+            color = c.inkSecondary,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false),
+        )
+        if (stats != null && stats.resolvers.isNotEmpty()) {
+            Text(
+                text = "· " + s.telegramResolversHealthy(
+                    stats.healthyCount,
+                    stats.resolvers.size,
+                ),
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.sp,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChannelRow(
+    state: TelegramFeedState,
+    channel: FeedChannel,
+    isFa: Boolean,
+    onClick: () -> Unit,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val preview = state.previewOf(channel)
+    val unread = state.isUnread(channel)
+    val parsed = remember(preview?.id, preview?.text) {
+        preview?.let { FeedTextParser.parse(it.text) }
+    }
+    val previewText = when {
+        parsed == null -> channel.name
+        parsed.body.isNotBlank() -> parsed.body.replace('\n', ' ')
+        parsed.media != null -> mediaLabel(parsed.media, s)
+        else -> channel.name
+    }
+
+    MachinedCard(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick),
+        cornerRadius = 18.dp,
+        borderColor = if (unread) c.accent.copy(alpha = 0.35f) else Color.Transparent,
+        borderWidth = if (unread) 1.dp else 0.dp,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ChannelAvatar(channel = channel, size = 46.dp)
+            Spacer(Modifier.width(11.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = channel.title,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (unread) {
+                        Spacer(Modifier.width(7.dp))
+                        Box(
+                            Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(c.accent),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = previewText,
+                    fontFamily = VazirmatnFontFamily,
+                    color = if (unread) c.inkSecondary else c.inkMuted,
+                    fontSize = 12.sp,
+                    fontWeight = if (unread) FontWeight.Medium else FontWeight.Normal,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Column(horizontalAlignment = Alignment.End) {
+                if (preview != null && preview.timestampSec > 0L) {
+                    Text(
+                        text = relativeLabel(preview.timestampSec, isFa, s),
+                        fontFamily = VazirmatnFontFamily,
+                        color = if (unread) c.accent else c.inkMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                    )
+                    Spacer(Modifier.height(5.dp))
+                }
+                ChevronEndIcon(color = c.inkMuted, size = 14.dp)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChannelSkeletonRow() {
+    val c = LocalSubColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val alpha = if (reducedMotion) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "feedSkeleton")
+        val animated by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "feedSkeletonAlpha",
+        )
+        animated
+    }
+    MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+        Row(
+            modifier = Modifier.padding(horizontal = 13.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                Modifier
+                    .size(46.dp)
+                    .clip(CircleShape)
+                    .background(c.surfaceElevated.copy(alpha = alpha)),
+            )
+            Spacer(Modifier.width(11.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    Modifier
+                        .width(130.dp)
+                        .height(13.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(c.surfaceElevated.copy(alpha = alpha)),
+                )
+                Box(
+                    Modifier
+                        .width(190.dp)
+                        .height(11.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(c.surfaceElevated.copy(alpha = alpha)),
+                )
+            }
+        }
+    }
+}
+
+/** Deterministic per-channel avatar: initial on a tinted disc. */
+@Composable
+private fun ChannelAvatar(channel: FeedChannel, size: androidx.compose.ui.unit.Dp) {
+    val c = LocalSubColors.current
+    val hue = remember(channel.name) {
+        val palette = listOf(
+            Color(0xFF2AABEE), Color(0xFF7C6CF0), Color(0xFF3FB97F),
+            Color(0xFFF0A13C), Color(0xFFE56B8C), Color(0xFF3CA6C9),
+            Color(0xFF9B6CF0), Color(0xFF4C9AFF),
+        )
+        palette[(channel.name.hashCode() and Int.MAX_VALUE) % palette.size]
+    }
+    val initial = remember(channel.title) {
+        channel.title.trim().firstOrNull()?.uppercase() ?: "?"
+    }
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(hue.copy(alpha = if (c.isDark) 0.22f else 0.16f))
+            .border(1.dp, hue.copy(alpha = 0.35f), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = initial,
+            fontFamily = VazirmatnFontFamily,
+            color = hue,
+            fontSize = (size.value * 0.42f).sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+// ---------------------------------------------------------------------
+// Channel view (posts)
+// ---------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TelegramChannelView(
+    state: TelegramFeedState,
+    channel: FeedChannel,
+    isFa: Boolean,
+    onBack: () -> Unit,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val messages = state.messages[channel.name].orEmpty()
+    val loading = state.channelLoading == channel.name
+    val listState = rememberLazyListState()
+
+    // Newest at the bottom, like Telegram; land there on open/refresh.
+    LaunchedEffect(channel.name, messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.scrollToItem(messages.lastIndex)
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        // Header
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 14.dp, end = 18.dp, top = 14.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            HeaderIconButton(onClick = onBack) {
+                ChevronStartIcon(color = c.inkPrimary, size = 16.dp)
+            }
+            Spacer(Modifier.width(11.dp))
+            ChannelAvatar(channel = channel, size = 42.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = channel.title,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkPrimary,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                    Text(
+                        text = channel.name,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 11.5.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Start,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            HeaderIconButton(
+                onClick = { TelegramFeedRepository.openChannel(channel) },
+            ) {
+                RefreshIcon(
+                    color = if (loading) c.accent else c.inkPrimary,
+                    size = 16.dp,
+                )
+            }
+        }
+        Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+
+        AnimatedVisibility(
+            visible = loading,
+            enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) + fadeIn(tween(200)),
+            exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) + fadeOut(tween(140)),
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                WavyIndeterminateProgressIndicator(
+                    color = c.accent,
+                    trackColor = c.surfaceElevated,
+                    strokeWidth = 3.dp,
+                    wavelength = 22.dp,
+                    amplitude = 2.2.dp,
+                )
+                Text(
+                    text = s.telegramLoadingPosts,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 11.5.sp,
+                )
+            }
+        }
+
+        PullToRefreshBox(
+            isRefreshing = loading,
+            onRefresh = { TelegramFeedRepository.openChannel(channel) },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            when {
+                messages.isEmpty() && !loading -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 18.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Spacer(Modifier.height(28.dp))
+                        MinimalEmptyState(
+                            title = s.telegramNoPostsTitle,
+                            subtitle = state.channelError?.let { errorText(it, s) }
+                                ?: s.telegramNoPostsSubtitle,
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        PrimaryPillButton(
+                            text = s.telegramRetry,
+                            onClick = { TelegramFeedRepository.openChannel(channel) },
+                            modifier = Modifier.widthIn(min = 150.dp),
+                        )
+                    }
+                }
+                messages.isEmpty() -> {
+                    LazyColumn(
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 18.dp, end = 18.dp, top = 14.dp, bottom = 124.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        items(5) { PostSkeletonCard() }
+                    }
+                }
+                else -> {
+                    val zone = remember { TimeZone.getDefault() }
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = 18.dp, end = 18.dp, top = 14.dp, bottom = 124.dp,
+                        ),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        itemsIndexed(
+                            messages,
+                            key = { _, msg -> "${channel.name}:${msg.id}" },
+                        ) { index, msg ->
+                            Column(
+                                Modifier.animateItem(
+                                    fadeInSpec = tween(180),
+                                    placementSpec = spring(
+                                        dampingRatio = 0.92f,
+                                        stiffness = 360f,
+                                    ),
+                                    fadeOutSpec = tween(140),
+                                ),
+                            ) {
+                                val prev = messages.getOrNull(index - 1)
+                                if (msg.timestampSec > 0L &&
+                                    (prev == null || prev.timestampSec <= 0L ||
+                                        !FeedTime.sameDay(prev.timestampSec, msg.timestampSec, zone))
+                                ) {
+                                    DateSeparator(
+                                        timestampSec = msg.timestampSec,
+                                        isFa = isFa,
+                                    )
+                                    Spacer(Modifier.height(10.dp))
+                                }
+                                PostCard(
+                                    message = msg,
+                                    replyTarget = messages.firstOrNull {
+                                        it.id == FeedTextParser.parse(msg.text).replyToId
+                                    },
+                                    isFa = isFa,
+                                )
+                            }
+                        }
+                        if (state.channelError != null) {
+                            item {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(
+                                            c.signalAmber.copy(
+                                                alpha = if (c.isDark) 0.14f else 0.12f,
+                                            ),
+                                        )
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Text(
+                                        text = s.telegramCachedNote,
+                                        fontFamily = VazirmatnFontFamily,
+                                        color = c.inkPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    Text(
+                                        text = s.telegramRetry,
+                                        fontFamily = VazirmatnFontFamily,
+                                        color = c.accent,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                TelegramFeedRepository.openChannel(channel)
+                                            }
+                                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DateSeparator(timestampSec: Long, isFa: Boolean) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val label = remember(timestampSec, isFa) {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val zone = TimeZone.getDefault()
+        when {
+            FeedTime.sameDay(timestampSec, nowSec, zone) -> s.telegramToday
+            FeedTime.sameDay(timestampSec, nowSec - 86_400L, zone) -> s.telegramYesterday
+            else -> SimpleDateFormat(
+                "d MMM yyyy",
+                if (isFa) Locale("fa") else Locale.ENGLISH,
+            ).format(Date(timestampSec * 1000L))
+        }
+    }
+    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+        Surface(shape = RoundedCornerShape(99.dp), color = c.surfaceElevated) {
+            Text(
+                text = label,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+            )
+        }
+    }
+}
+
+@Composable
+private fun PostCard(message: FeedMessage, replyTarget: FeedMessage?, isFa: Boolean) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val parsed = remember(message.id, message.text) { FeedTextParser.parse(message.text) }
+    val replyParsed = remember(replyTarget?.id, replyTarget?.text) {
+        replyTarget?.let { FeedTextParser.parse(it.text) }
+    }
+
+    MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (parsed.replyToId != null) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(c.surfaceElevated)
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(
+                        Modifier
+                            .width(3.dp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(c.accent),
+                    )
+                    Column {
+                        Text(
+                            text = s.telegramReplyLabel,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.accent,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        val replyBody = replyParsed?.body?.replace('\n', ' ')
+                        if (!replyBody.isNullOrBlank()) {
+                            Text(
+                                text = replyBody,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkMuted,
+                                fontSize = 11.5.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (parsed.media != null) {
+                MediaChip(
+                    kind = parsed.media,
+                    sizeBytes = parsed.mediaSizeBytes,
+                    filename = parsed.mediaFilename,
+                    isFa = isFa,
+                )
+            }
+
+            if (parsed.body.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        text = parsed.body,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkPrimary,
+                        fontSize = 13.5.sp,
+                        lineHeight = 22.sp,
+                        style = TextStyle(textDirection = TextDirection.ContentOrRtl),
+                    )
+                }
+            }
+
+            if (message.timestampSec > 0L) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    Text(
+                        text = timeLabel(message.timestampSec, isFa),
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkMuted,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MediaChip(
+    kind: FeedMediaKind,
+    sizeBytes: Long,
+    filename: String,
+    isFa: Boolean,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val label = buildString {
+        append(mediaLabel(kind, s))
+        if (filename.isNotBlank()) append(" · ").append(filename)
+        if (sizeBytes > 0L) append(" · ").append(formatBytes(sizeBytes))
+    }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(12.dp))
+            .background(c.accent.copy(alpha = if (c.isDark) 0.14f else 0.10f))
+            .border(1.dp, c.accent.copy(alpha = 0.30f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 11.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        when (kind) {
+            FeedMediaKind.IMAGE, FeedMediaKind.GIF, FeedMediaKind.STICKER ->
+                PhotoIcon(color = c.accent, size = 16.dp)
+            FeedMediaKind.VIDEO -> VideoIcon(color = c.accent, size = 16.dp)
+            FeedMediaKind.AUDIO -> AudioIcon(color = c.accent, size = 16.dp)
+            FeedMediaKind.POLL -> PollIcon(color = c.accent, size = 16.dp)
+            FeedMediaKind.LOCATION -> LocationIcon(color = c.accent, size = 16.dp)
+            FeedMediaKind.CONTACT -> PersonIcon(color = c.accent, size = 16.dp)
+            FeedMediaKind.FILE -> FileTxtIcon(color = c.accent, size = 16.dp)
+        }
+        Text(
+            text = label,
+            fontFamily = VazirmatnFontFamily,
+            color = c.inkPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+    }
+}
+
+@Composable
+private fun PostSkeletonCard() {
+    val c = LocalSubColors.current
+    val reducedMotion = LocalReducedMotion.current
+    val alpha = if (reducedMotion) {
+        0.55f
+    } else {
+        val transition = rememberInfiniteTransition(label = "postSkeleton")
+        val animated by transition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 0.75f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 850, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "postSkeletonAlpha",
+        )
+        animated
+    }
+    MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 18.dp) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp),
+        ) {
+            Box(
+                Modifier
+                    .fillMaxWidth(0.92f)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(c.surfaceElevated.copy(alpha = alpha)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.78f)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(c.surfaceElevated.copy(alpha = alpha)),
+            )
+            Box(
+                Modifier
+                    .fillMaxWidth(0.45f)
+                    .height(13.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(c.surfaceElevated.copy(alpha = alpha)),
+            )
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Profile sheet (picker + import)
+// ---------------------------------------------------------------------
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TelegramProfileSheet(
+    state: TelegramFeedState,
+    isFa: Boolean,
+    onDismiss: () -> Unit,
+    onImported: (FeedProfile) -> Unit,
+) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var importText by rememberSaveable { mutableStateOf("") }
+    var importError by rememberSaveable { mutableStateOf(false) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = c.sheetSurface,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = s.telegramProfileLabel,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = s.telegramSubtitle,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 12.sp,
+                )
+            }
+
+            if (state.profiles.isNotEmpty()) {
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(state.profiles, key = { it.id }) { profile ->
+                        val selected = profile.id == state.selectedProfile?.id
+                        Surface(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(99.dp))
+                                .clickable {
+                                    TelegramFeedRepository.selectProfile(profile)
+                                    onDismiss()
+                                },
+                            shape = RoundedCornerShape(99.dp),
+                            color = if (selected) c.accent else c.surfaceElevated,
+                            border = androidx.compose.foundation.BorderStroke(
+                                1.dp,
+                                if (selected) c.accent else c.hairline,
+                            ),
+                        ) {
+                            Text(
+                                text = profile.nickname,
+                                fontFamily = VazirmatnFontFamily,
+                                color = if (selected) c.accentInk else c.inkPrimary,
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    state.profiles.forEach { profile ->
+                        val selected = profile.id == state.selectedProfile?.id
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    if (selected) {
+                                        c.accent.copy(alpha = if (c.isDark) 0.13f else 0.09f)
+                                    } else {
+                                        c.surface
+                                    },
+                                )
+                                .clickable {
+                                    TelegramFeedRepository.selectProfile(profile)
+                                    onDismiss()
+                                }
+                                .padding(horizontal = 13.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = profile.nickname,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.inkPrimary,
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                CompositionLocalProvider(
+                                    LocalLayoutDirection provides LayoutDirection.Ltr,
+                                ) {
+                                    Text(
+                                        text = profile.domain,
+                                        fontFamily = VazirmatnFontFamily,
+                                        color = c.inkMuted,
+                                        fontSize = 11.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Start,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    )
+                                }
+                            }
+                            Text(
+                                text = if (profile.imported) {
+                                    s.telegramImportedProfile
+                                } else {
+                                    s.telegramDefaultProfile
+                                },
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkMuted,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            if (profile.imported) {
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            TelegramFeedRepository
+                                                .removeImportedProfile(profile)
+                                        },
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    TrashIcon(color = c.statusRed, size = 15.dp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = s.telegramImportTitle,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkPrimary,
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = s.telegramImportDesc,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 12.sp,
+                    lineHeight = 18.sp,
+                )
+                MachinedCard(modifier = Modifier.fillMaxWidth(), cornerRadius = 13.dp) {
+                    Box(modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)) {
+                        if (importText.isEmpty()) {
+                            Text(
+                                text = s.telegramImportHint,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkMuted,
+                                fontSize = 12.5.sp,
+                            )
+                        }
+                        BasicTextField(
+                            value = importText,
+                            onValueChange = {
+                                importText = it
+                                importError = false
+                            },
+                            singleLine = false,
+                            maxLines = 3,
+                            textStyle = TextStyle(
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkPrimary,
+                                fontSize = 12.5.sp,
+                                textDirection = TextDirection.Ltr,
+                            ),
+                            cursorBrush = SolidColor(c.accent),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 20.dp),
+                        )
+                    }
+                }
+                AnimatedVisibility(
+                    visible = importError,
+                    enter = expandVertically(tween(200, easing = FastOutSlowInEasing)) +
+                        fadeIn(tween(200)),
+                    exit = shrinkVertically(tween(170, easing = FastOutSlowInEasing)) +
+                        fadeOut(tween(140)),
+                ) {
+                    Text(
+                        text = s.telegramImportInvalid,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.statusRed,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+                PrimaryPillButton(
+                    text = s.telegramImportBtn,
+                    onClick = {
+                        val parsed = app.subscanner.android.core.FeedUriParser
+                            .parse(importText)
+                        if (parsed == null ||
+                            !TelegramFeedRepository.importProfile(importText)
+                        ) {
+                            importError = true
+                        } else {
+                            onImported(parsed)
+                            importText = ""
+                            onDismiss()
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------
+// Labels / formatting
+// ---------------------------------------------------------------------
+
+private fun errorText(error: FeedError, s: Strings): String = when (error) {
+    is FeedError.DaemonMissing -> s.telegramErrorDaemonMissing
+    is FeedError.DaemonDied -> s.telegramErrorDaemonDied
+    is FeedError.Timeout -> s.telegramErrorTimeout
+    is FeedError.Remote -> s.telegramErrorRemote
+}
+
+private fun mediaLabel(kind: FeedMediaKind, s: Strings): String = when (kind) {
+    FeedMediaKind.IMAGE -> s.telegramMediaPhoto
+    FeedMediaKind.VIDEO -> s.telegramMediaVideo
+    FeedMediaKind.FILE -> s.telegramMediaFile
+    FeedMediaKind.AUDIO -> s.telegramMediaAudio
+    FeedMediaKind.STICKER -> s.telegramMediaSticker
+    FeedMediaKind.GIF -> s.telegramMediaGif
+    FeedMediaKind.POLL -> s.telegramMediaPoll
+    FeedMediaKind.CONTACT -> s.telegramMediaContact
+    FeedMediaKind.LOCATION -> s.telegramMediaLocation
+}
+
+private fun relativeLabel(timestampSec: Long, isFa: Boolean, s: Strings): String {
+    val nowSec = System.currentTimeMillis() / 1000L
+    return when (val rel = FeedTime.relative(timestampSec, nowSec)) {
+        is RelativeTime.Now -> s.telegramTimeNow
+        is RelativeTime.Minutes -> s.telegramTimeMinutes(rel.value)
+        is RelativeTime.Hours -> s.telegramTimeHours(rel.value)
+        is RelativeTime.Days -> s.telegramTimeDays(rel.value)
+        is RelativeTime.Absolute -> SimpleDateFormat(
+            "d MMM",
+            if (isFa) Locale("fa") else Locale.ENGLISH,
+        ).format(Date(timestampSec * 1000L))
+    }
+}
+
+private fun timeLabel(timestampSec: Long, isFa: Boolean): String =
+    SimpleDateFormat(
+        "HH:mm",
+        if (isFa) Locale("fa") else Locale.ENGLISH,
+    ).format(Date(timestampSec * 1000L))
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes < 1024L -> "$bytes B"
+    bytes < 1024L * 1024L -> "${bytes / 1024L} KB"
+    else -> String.format(Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+}

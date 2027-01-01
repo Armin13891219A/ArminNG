@@ -55,6 +55,7 @@ import app.subscanner.android.ui.screens.HomeScreen
 import app.subscanner.android.ui.screens.LogsScreen
 import app.subscanner.android.ui.screens.QrScanScreen
 import app.subscanner.android.ui.screens.SettingsScreen
+import app.subscanner.android.ui.screens.TelegramScreen
 import app.subscanner.android.ui.screens.SplitTunnelSheet
 import app.subscanner.android.ui.theme.LocalReducedMotion
 import app.subscanner.android.ui.theme.LocalStrings
@@ -178,6 +179,9 @@ private fun SubScannerRoot(
     var backupEnvelopeToImport by remember { mutableStateOf<String?>(null) }
     var backupErrorText by remember { mutableStateOf("") }
     var qrScanOpen by rememberSaveable { mutableStateOf(false) }
+    // Logs moved out of the bottom nav (Telegram took its slot); they
+    // open full-screen from the terminal icon in the Settings header.
+    var logsOpen by rememberSaveable { mutableStateOf(false) }
     val signerFingerprintHex = remember(context) {
         app.subscanner.android.core.SignerInfo.getInstalledSignerSha256(context)
     }
@@ -649,29 +653,35 @@ private fun SubScannerRoot(
                         if (!state.isRunning) ScanManager.startScan(context)
                     },
                 )
-                AppTab.LOGS -> LogsScreen(
-                    state = state,
-                    onCopyLogs = {
-                        val text = state.logs.joinToString("\n") { "[${it.timestamp}] ${it.message}" }
-                        ExportHelper.copyText(context, "logs", text)
-                        Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
-                    },
-                    onExportSanitizedLogs = {
-                        val sanitized = app.subscanner.android.core.BackupManager.formatSanitizedLogs(
-                            logs = state.logs,
-                            versionName = BuildConfig.VERSION_NAME,
-                            versionCode = BuildConfig.VERSION_CODE,
-                        )
-                        ExportHelper.shareTxtFile(
-                            context,
-                            "ArminNg_BugReport_${BuildConfig.VERSION_NAME}.txt",
-                            sanitized,
-                            if (isFa) "گزارش باگ پاک‌سازی‌شده" else "Sanitized bug report",
-                        )
-                    },
-                    onClearLogs = ScanManager::clearLogsOnly,
+                AppTab.TELEGRAM -> TelegramScreen(
+                    language = state.settings.language,
                 )
-                AppTab.SETTINGS -> SettingsScreen(
+                AppTab.SETTINGS -> if (logsOpen) {
+                    androidx.activity.compose.BackHandler { logsOpen = false }
+                    LogsScreen(
+                        state = state,
+                        onCopyLogs = {
+                            val text = state.logs.joinToString("\n") { "[${it.timestamp}] ${it.message}" }
+                            ExportHelper.copyText(context, "logs", text)
+                            Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
+                        },
+                        onExportSanitizedLogs = {
+                            val sanitized = app.subscanner.android.core.BackupManager.formatSanitizedLogs(
+                                logs = state.logs,
+                                versionName = BuildConfig.VERSION_NAME,
+                                versionCode = BuildConfig.VERSION_CODE,
+                            )
+                            ExportHelper.shareTxtFile(
+                                context,
+                                "ArminNg_BugReport_${BuildConfig.VERSION_NAME}.txt",
+                                sanitized,
+                                if (isFa) "گزارش باگ پاک‌سازی‌شده" else "Sanitized bug report",
+                            )
+                        },
+                        onClearLogs = ScanManager::clearLogsOnly,
+                        onBack = { logsOpen = false },
+                    )
+                } else SettingsScreen(
                     state = state,
                     updateState = updateState,
                     fxState = fxState,
@@ -722,13 +732,20 @@ private fun SubScannerRoot(
                         Toast.makeText(context, s.copiedToast, Toast.LENGTH_SHORT).show()
                     },
                     showMigrationBanner = BuildConfig.DEBUG,
+                    onOpenLogs = { logsOpen = true },
                 )
             }
         }
 
         // Layer 2: Floating sleek bottom navigation dock
         Box(modifier = Modifier.align(androidx.compose.ui.Alignment.BottomCenter)) {
-            BottomNavBar(current = currentTab, onSelect = { currentTab = it })
+            BottomNavBar(
+                current = currentTab,
+                onSelect = {
+                    if (it != AppTab.SETTINGS) logsOpen = false
+                    currentTab = it
+                },
+            )
         }
     }
 

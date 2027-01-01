@@ -1,0 +1,317 @@
+// feedcore is ArminNg's Telegram-feed daemon: JSON-lines over stdin/stdout
+// wrapping the vendored thefeed feed-reader subset (see ../../README.md).
+// It only reads public Telegram channel posts over DNS — no login, no
+// messenger, no X. Shipped as libfeedcore.so in jniLibs and exec'd by the
+// app, mirroring how libmihomo.so is used.
+package main
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"arminng/feedcore/client"
+	"arminng/feedcore/protocol"
+)
+
+type request struct {
+	ID     int             `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+}
+
+var (
+	outMu sync.Mutex
+	out   = bufio.NewWriter(os.Stdout)
+)
+
+func emit(v any) {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return
+	}
+	outMu.Lock()
+	out.Write(b)
+	out.WriteByte('\n')
+	out.Flush()
+	outMu.Unlock()
+}
+
+func logLine(msg string) {
+	emit(map[string]string{"log": msg})
+}
+
+type daemon struct {
+	fetcher  *client.Fetcher
+	cancel   context.CancelFunc
+	ctx      context.Context
+	scanDone atomic.Bool
+}
+
+func (d *daemon) stopFetcher() {
+	if d.cancel != nil {
+		d.cancel()
+		d.cancel = nil
+	}
+	d.fetcher = nil
+	d.ctx = nil
+}
+
+type initParams struct {
+	Domain       string   `json:"domain"`
+	Key          string   `json:"key"`
+	ServerKey    string   `json:"serverKey"`
+	ExtraDomains []string `json:"extraDomains"`
+	Resolvers    []string `json:"resolvers"`
+	QPS          float64  `json:"qps"`
+	TimeoutSec   int      `json:"timeoutSec"`
+	Scatter      int      `json:"scatter"`
+}
+
+func (d *daemon) init(p initParams) error {
+	if p.Domain == "" || p.Key == "" {
+		return fmt.Errorf("init: domain and key are required")
+	}
+	resolvers := p.Resolvers
+	if len(resolvers) == 0 {
+		resolvers = defaultResolvers()
+	}
+	f, err := client.NewFetcher(p.Domain, p.Key, resolvers)
+	if err != nil {
+		return err
+	}
+	if len(p.ExtraDomains) > 0 {
+		f.SetDomains(p.ExtraDomains)
+	}
+	if p.ServerKey != "" {
+		if err := f.SetServerPublicKey(p.ServerKey); err != nil {
+			return fmt.Errorf("init: serverKey: %w", err)
+		}
+	}
+	qps := p.QPS
+	if qps <= 0 {
+		qps = 20
+	}
+	f.SetRateLimit(qps)
+	timeout := p.TimeoutSec
+	if timeout <= 0 {
+		timeout = 8
+	}
+	f.SetTimeout(time.Duration(timeout) * time.Second)
+	scatter := p.Scatter
+	if scatter <= 0 {
+		scatter = 3
+	}
+	f.SetScatter(scatter)
+	f.SetLogFunc(logLine)
+
+	d.stopFetcher()
+	ctx, cancel := context.WithCancel(context.Background())
+	d.ctx, d.cancel, d.fetcher = ctx, cancel, f
+	f.Start(ctx)
+	// The fetcher starts with no active resolvers; the checker health-probes
+	// the bank and fills the active pool (upstream does the same). The first
+	// healthy resolver activates immediately so metadata need not wait for
+	// the whole pass.
+	checker := client.NewResolverChecker(f, time.Duration(timeout)*time.Second)
+	checker.SetLogFunc(logLine)
+	checker.SetAutoScan(true)
+	d.scanDone.Store(false)
+	checker.SetOnScanDone(func(healthy []string) { d.scanDone.Store(true) })
+	checker.SetOnFirstHealthy(func(healthy []string) {
+		if len(f.Resolvers()) == 0 {
+			f.SetActiveResolvers(healthy)
+		}
+	})
+	checker.StartAndNotify(ctx, nil)
+	return nil
+}
+
+// waitActive blocks until the resolver checker has found at least one
+// healthy resolver (or the deadline passes), so a metadata/channel call
+// right after init does not fail with "no active resolvers".
+func (d *daemon) waitActive(deadline time.Duration, minResolvers int, softWait time.Duration) error {
+	start := time.Now()
+	end := start.Add(deadline)
+	for len(d.fetcher.Resolvers()) < minResolvers && !d.scanDone.Load() {
+		// Soft cap: with at least one healthy resolver and softWait elapsed,
+		// proceed rather than holding the first channel fetch hostage to the
+		// full bank scan.
+		if softWait > 0 && len(d.fetcher.Resolvers()) >= 1 && time.Since(start) > softWait {
+			return nil
+		}
+		if time.Now().After(end) {
+			return fmt.Errorf("no healthy resolvers found yet (scan still running or all resolvers unreachable)")
+		}
+		select {
+		case <-d.ctx.Done():
+			return fmt.Errorf("daemon shutting down")
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+	return nil
+}
+
+func defaultResolvers() []string {
+	var rs []string
+	for _, line := range strings.Split(defaultProfileResolvers, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			rs = append(rs, line)
+		}
+	}
+	return rs
+}
+
+func (d *daemon) handle(req request) (any, error) {
+	switch req.Method {
+	case "hello":
+		profiles := make([]profile, len(defaultProfiles))
+		for i, p := range defaultProfiles {
+			if p.ExtraDomains == nil {
+				p.ExtraDomains = []string{}
+			}
+			profiles[i] = p
+		}
+		return map[string]any{
+			"version":   "1",
+			"profiles":  profiles,
+			"resolvers": defaultResolvers(),
+		}, nil
+
+	case "init":
+		var p initParams
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("init: bad params: %w", err)
+		}
+		if err := d.init(p); err != nil {
+			return nil, err
+		}
+		return map[string]any{"ok": true}, nil
+
+	case "metadata":
+		if d.fetcher == nil {
+			return nil, fmt.Errorf("metadata: not initialized")
+		}
+		if err := d.waitActive(120*time.Second, 1, 0); err != nil {
+			return nil, err
+		}
+		meta, err := d.fetcher.FetchMetadata(d.ctx)
+		if err != nil {
+			return nil, err
+		}
+		type channel struct {
+			Index       int    `json:"index"`
+			Name        string `json:"name"`
+			DisplayName string `json:"displayName"`
+			Blocks      int    `json:"blocks"`
+			LastMsgID   uint32 `json:"lastMsgId"`
+			ContentHash uint32 `json:"contentHash"`
+		}
+		channels := []channel{}
+		for i, ch := range meta.Channels {
+			if ch.ChatType != protocol.ChatTypeChannel {
+				continue // public Telegram channels only
+			}
+			channels = append(channels, channel{
+				// Wire channel numbers are 1-based: channel 0 is metadata
+				// itself, metadata.Channels[i] is fetched as channel i+1.
+				Index:       i + 1,
+				Name:        ch.Name,
+				DisplayName: ch.DisplayName,
+				Blocks:      int(ch.Blocks),
+				LastMsgID:   ch.LastMsgID,
+				ContentHash: ch.ContentHash,
+			})
+		}
+		return map[string]any{
+			"nextFetch": meta.NextFetch,
+			"channels":  channels,
+		}, nil
+
+	case "channel":
+		if d.fetcher == nil {
+			return nil, fmt.Errorf("channel: not initialized")
+		}
+		var p struct {
+			Index       int    `json:"index"`
+			Blocks      int    `json:"blocks"`
+			ContentHash uint32 `json:"contentHash"`
+		}
+		if err := json.Unmarshal(req.Params, &p); err != nil {
+			return nil, fmt.Errorf("channel: bad params: %w", err)
+		}
+		if err := d.waitActive(240*time.Second, 8, 15*time.Second); err != nil {
+			return nil, err
+		}
+		var msgs []protocol.Message
+		var err error
+		if p.ContentHash != 0 {
+			msgs, err = d.fetcher.FetchChannelVerified(d.ctx, p.Index, p.Blocks, p.ContentHash)
+		} else {
+			msgs, err = d.fetcher.FetchChannel(d.ctx, p.Index, p.Blocks)
+		}
+		if err != nil {
+			return nil, err
+		}
+		type message struct {
+			ID        uint32 `json:"id"`
+			Timestamp uint32 `json:"timestamp"`
+			Text      string `json:"text"`
+		}
+		out := make([]message, 0, len(msgs))
+		for _, m := range msgs {
+			out = append(out, message{ID: m.ID, Timestamp: m.Timestamp, Text: m.Text})
+		}
+		return map[string]any{"messages": out}, nil
+
+	case "stats":
+		if d.fetcher == nil {
+			return nil, fmt.Errorf("stats: not initialized")
+		}
+		responses, errs := d.fetcher.QueryTotals()
+		return map[string]any{
+			"responses": responses,
+			"errors":    errs,
+			"resolvers": d.fetcher.ResolverScoreboard(),
+		}, nil
+
+	case "shutdown":
+		return map[string]any{"ok": true}, nil
+	}
+	return nil, fmt.Errorf("unknown method %q", req.Method)
+}
+
+func main() {
+	d := &daemon{}
+	scanner := bufio.NewScanner(os.Stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
+	for scanner.Scan() {
+		line := strings.TrimSpace(scanner.Text())
+		if line == "" {
+			continue
+		}
+		var req request
+		if err := json.Unmarshal([]byte(line), &req); err != nil {
+			emit(map[string]any{"id": 0, "error": "bad request: " + err.Error()})
+			continue
+		}
+		result, err := d.handle(req)
+		if err != nil {
+			emit(map[string]any{"id": req.ID, "error": err.Error()})
+		} else {
+			emit(map[string]any{"id": req.ID, "result": result})
+		}
+		if req.Method == "shutdown" {
+			d.stopFetcher()
+			return
+		}
+	}
+	d.stopFetcher()
+}
