@@ -2,11 +2,12 @@
 
 # 🚀 ArminNg 🛰️
 
-### Android config scanner & VPN client — real tunnel tests, honest delay, signed updates ✨
+### Android & Windows config scanner & VPN client — real tunnel tests, honest delay, signed updates ✨
 
-[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B-3DDC84?logo=android&logoColor=white)](#install)
+[![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Version](https://img.shields.io/badge/version-1.3.4-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.4.1-success)](#install)
+[![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
 
@@ -20,16 +21,17 @@
 
 ## 🤔 Why ArminNg?
 
-Most config lists are full of dead nodes, and most "ping" numbers are fiction. ArminNg **actually tests every candidate through a real Xray tunnel** before showing it, so what you see is what connects ✅
+Most config lists are full of dead nodes, and most "ping" numbers are fiction. ArminNg **actually tests every candidate through a real tunnel** before showing it, so what you see is what connects ✅
 
 - ✅ **Verified, not guessed** — exit IP and country are probed from inside the tunnel
 - ✅ **Honest delay** — median warm HTTPS TTFB through the tunnel, no fake 1 ms ping
-- 🚀 **New in 1.2.0** — real in-tunnel speed test and a Material You widget
+- 🚀 **New in 1.4.x** — third engine: **mihomo** (MetaCubeX) with TUIC, AnyTLS, WireGuard/AmneziaWG, SSR, Mieru and Clash subscriptions
+- 🪟 **Windows too** — native Tauri/Rust desktop app (2.1.0) with the same look and scanner
 - ✅ **Three engines** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE, with auto-failover
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer fingerprint
 - ✅ **Persian & English** — full FA/EN UI with Vazirmatn and Material You
 
-> 📌 Current version **1.3.4** (versionCode 49). The display name is **ArminNg**; `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
+> 📌 Current versions: **Android 1.4.1** (versionCode 56) · **Windows 2.1.0** (x64). The display name is **ArminNg**; Android `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
 
 ## 🔄 How It Works
 
@@ -40,7 +42,7 @@ Configs / subscriptions
 Stage 1: DNS + TCP pre-check ──► dead hosts dropped fast ⚡
         │
         ▼
-Stage 2: real Xray tunnel test ──► exit IP 🌍 + country + HTTPS TTFB 📶
+Stage 2: real tunnel test (Xray/mihomo) ──► exit IP 🌍 + country + HTTPS TTFB 📶
         │
         ▼
 Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
@@ -49,7 +51,9 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 ## 💡 Features
 
 ### 🔍 Scan & test
-- ⚡ Two-stage scan: TCP pre-check + real Xray tunnel verification
+- ⚡ Two-stage scan: TCP pre-check + real tunnel verification (Xray/mihomo)
+- 🚄 Real in-tunnel speed test + Material You widget (3 sizes)
+- 🎚️ Latency test settings: cold/warm, HTTPS/TCP, concurrency 1–32
 - 🌍 Exit-IP and country detection from inside the tunnel
 - 📶 Median warm HTTPS TTFB delay measurement — honest numbers only
 - 🧪 Batch testing for pinned nodes and personal configs
@@ -59,11 +63,12 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 - 🧩 Base64 (incl. BOM, whitespace, missing padding), Double Base64, URL-encoded, JSON (Xray / Sing-box), Clash YAML
 - 📊 Usage, remaining/total traffic (GB), and days until expiry
 - 📌 Pin, copy, and connect straight from the config list
+- 📷 QR import (camera + gallery) and auto-detect file import (links/subs/Base64/Xray & sing-box JSON/Clash YAML/SIP008)
 
 ### 🔌 VPN connection
-- 🛠️ Protocols: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2** · **TUIC** · **AnyTLS** · **WireGuard/AmneziaWG** · **SSR** · **Mieru** (mihomo engine)
+- 🛠️ Protocols: **VLESS** · **VMess** · **Trojan** · **Shadowsocks** · **Hysteria2** · **TUIC** · **AnyTLS** · **WireGuard/AmneziaWG** · **SSR** · **Mieru** · **SOCKS5/HTTP** (TUIC and beyond via the mihomo engine)
 - 🔀 Engines: **Xray** · **mihomo** (MetaCubeX) · **Firefox VPN / Fastly MASQUE**
-- 🔄 Auto-failover when the active node drops
+- 🔄 Auto-failover when the active node drops, live engine switching and Next Node while connecting
 - ✂️ Split tunneling, Iran 🇮🇷 / LAN 🏠 bypass
 - 🌐 DNS/DoH, TLS fragment, QUIC blocking, local proxy, MTU setting
 - 🎛️ Quick Settings tile for one-tap connect
@@ -78,11 +83,16 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 <a id="install"></a>
 ## 🚀 Quick Start / Install
 
-1. Download the signed APK from [GitHub Releases](https://github.com/ArminDevA/ArminNG/releases) ⬇️
+**Android** 🤖
+1. Download the signed APK from the [v1.4.1 release](https://github.com/ArminDevA/ArminNG/releases/tag/v1.4.1) ⬇️
 2. Pick your ABI: `arm64-v8a` for most modern phones 📱, `armeabi-v7a` for older devices
 3. Install, approve the Android VPN permission, paste a config or subscription, scan, connect ✅
 
-**Requires:** Android 7.0 (API 24)+ 🤖
+**Requires:** Android 7.0 (API 24)+
+
+**Windows** 🪟
+1. Download `ArminNg_2.1.0_x64-setup.exe` from the [windows-v2.1.0 release](https://github.com/ArminDevA/ArminNG/releases/tag/windows-v2.1.0) ⬇️
+2. Run the installer (x64, Windows 10/11). If SmartScreen warns, only continue for a file downloaded from this official release page ⚠️
 
 > 🔎 **Verify before installing** — only trust APKs whose release signer matches:
 > - **Release APK Signer SHA-256:** `7a9cd99c9be36e9267ec879eb296e469110f68b695eea3ef623d1eae6ae64317`
@@ -92,7 +102,7 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 
 ## 🔄 Updates
 
-Updates are distributed through **GitHub Releases** — the old Google Drive update path is gone. The in-app updater checks the Ed25519-signed manifest, downloads the release (delta when possible), and only installs it if the APK signer fingerprint matches the pinned value above ⛔
+Updates are distributed through **GitHub Releases** with a Google Drive mirror as fallback — both serve the same Ed25519-signed manifest. The Android updater picks the newest plain `vX.Y.Z` release (ignoring `windows-*` tags), downloads it (delta when possible), and only installs it if the APK signer fingerprint matches the pinned value above ⛔ Windows updates use their own signed `windows-version-release.json` manifest.
 
 <a id="build-from-source"></a>
 ## 🛠️ Build from Source
@@ -103,7 +113,9 @@ Updates are distributed through **GitHub Releases** — the old Google Drive upd
 gradle testDebugUnitTest assembleDebug 🧪
 ```
 
-> 📦 **Note:** the Xray engine ships as `app/libs/libv2ray.aar`. Keep that file in place when building; without it the app cannot compile or run its Xray engine.
+> 📦 **Note:** the Xray engine ships as `app/libs/libv2ray.aar`. Keep that file in place when building; without it the app cannot compile or run its Xray engine. The mihomo core binary is **not committed** — build it first with `tools/build_mihomo.sh` (needs Go + Android NDK), which installs `libmihomo.so` into `jniLibs` for both ABIs.
+>
+> 🪟 **Windows build:** see [windows/README-WINDOWS.md](windows/README-WINDOWS.md) (Tauri 2 + Rust).
 
 ### ✍️ Signed release build
 
@@ -139,8 +151,11 @@ app/src/main/java/app/subscanner/android/
 │               #    secure storage, backup, updater, Ed25519 verification
 ├── scan/       # 🔍 two-stage scan manager + foreground scan service
 ├── vpn/        # 🔌 Android VPN service, connection manager, QS tile
-├── firefox/    # 🦊 Firefox VPN / Fastly MASQUE second engine
+├── firefox/    # 🦊 Firefox VPN / Fastly MASQUE engine
+├── mihomo/     # 🐱 mihomo (MetaCubeX) engine — loopback SOCKS bridge, Xray keeps TUN/routing
 └── ui/         # 🎨 Compose screens/components, theme, FA/EN strings
+
+windows/        # 🪟 Tauri 2 + Rust desktop app (renderer + src-tauri)
 ```
 
 <a id="faq"></a>
@@ -153,7 +168,10 @@ No — and the app says so. It is the median warm HTTPS time-to-first-byte throu
 So existing installs update in place and backups stay compatible after the rename to ArminNg.
 
 **Where do updates come from?** 🔄
-GitHub Releases only, verified by Ed25519 manifest signature and the pinned signer fingerprint.
+GitHub Releases first, Google Drive mirror as fallback — same Ed25519-signed manifest either way, plus the pinned signer fingerprint.
+
+**Is there a Windows version?** 🪟
+Yes — ArminNg 2.1.0 for Windows x64 (Tauri/Rust), in the `windows-v2.1.0` release above.
 
 **Can I build it myself?** 🛠️
 Yes — see Build from Source. Your own build will have your own signing key, so it will not accept official signed updates.
@@ -169,7 +187,7 @@ Contributions are welcome 🎉 Read [CONTRIBUTING.md](CONTRIBUTING.md) first, an
 
 Licensed under [GPL-3.0](LICENSE) ⚖️
 
-The mihomo engine uses the upstream [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), built from pinned source by `tools/build_mihomo.sh` with trim tags (`no_tailscale,no_zerotier,no_easytier,no_naive`) that drop embedded stacks the app cannot reach; its source is available from that repository at the pinned version.
+The mihomo engine uses the upstream [MetaCubeX/mihomo](https://github.com/MetaCubeX/mihomo) core (GPL-3.0), built from pinned source (v1.19.36) by `tools/build_mihomo.sh` with tags (`with_gvisor,no_tailscale,no_zerotier,no_easytier`) that drop embedded stacks the app cannot reach; its source is available from that repository at the pinned version.
 
 ---
 
