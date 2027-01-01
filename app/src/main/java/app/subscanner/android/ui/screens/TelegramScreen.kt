@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import android.widget.VideoView
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -73,6 +75,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -83,6 +86,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -105,6 +109,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
@@ -2877,6 +2882,11 @@ private fun MediaDownloadBlock(parsed: ParsedFeedText, isFa: Boolean) {
         )
         val file = savedFile
         if (file != null &&
+            (kind == FeedMediaKind.VIDEO || kind == FeedMediaKind.AUDIO)
+        ) {
+            InlineMediaPlayer(file = file, kind = kind)
+        }
+        if (file != null &&
             (kind == FeedMediaKind.IMAGE || kind == FeedMediaKind.STICKER ||
                 kind == FeedMediaKind.GIF)
         ) {
@@ -2895,6 +2905,175 @@ private fun MediaDownloadBlock(parsed: ParsedFeedText, isFa: Boolean) {
             }
         }
     }
+}
+
+
+/**
+ * Inline playback for downloaded voice/video posts using platform
+ * players only (VideoView / MediaPlayer): no extra media dependency,
+ * so APK size stays flat. Play/pause + seek; released on dispose.
+ */
+@Composable
+private fun InlineMediaPlayer(file: File, kind: FeedMediaKind) {
+    val c = LocalSubColors.current
+    val s = LocalStrings.current
+    var playing by remember(file.absolutePath) { mutableStateOf(false) }
+    var positionMs by remember(file.absolutePath) { mutableIntStateOf(0) }
+    var durationMs by remember(file.absolutePath) { mutableIntStateOf(0) }
+    var failed by remember(file.absolutePath) { mutableStateOf(false) }
+
+    val videoView = remember(file.absolutePath) {
+        if (kind != FeedMediaKind.VIDEO) null else VideoViewHolder()
+    }
+    val audioPlayer = remember(file.absolutePath) {
+        if (kind != FeedMediaKind.AUDIO) null else runCatching {
+            MediaPlayer().apply {
+                setDataSource(file.absolutePath)
+                setOnPreparedListener { durationMs = it.duration.coerceAtLeast(0) }
+                setOnCompletionListener {
+                    playing = false
+                    positionMs = durationMs
+                }
+                setOnErrorListener { _, _, _ -> failed = true; playing = false; true }
+                prepareAsync()
+            }
+        }.getOrElse { failed = true; null }
+    }
+    DisposableEffect(file.absolutePath) {
+        onDispose {
+            runCatching { videoView?.view?.stopPlayback() }
+            runCatching { audioPlayer?.release() }
+        }
+    }
+    LaunchedEffect(file.absolutePath, playing) {
+        while (true) {
+            positionMs = runCatching {
+                when (kind) {
+                    FeedMediaKind.VIDEO -> videoView?.view?.currentPosition ?: positionMs
+                    else -> audioPlayer?.currentPosition ?: positionMs
+                }
+            }.getOrDefault(positionMs)
+            delay(500)
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        if (kind == FeedMediaKind.VIDEO) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).also { view ->
+                        videoView?.view = view
+                        view.setVideoPath(file.absolutePath)
+                        view.setOnPreparedListener { mp ->
+                            durationMs = mp.duration.coerceAtLeast(0)
+                        }
+                        view.setOnCompletionListener {
+                            playing = false
+                            positionMs = durationMs
+                        }
+                        view.setOnErrorListener { _, _, _ ->
+                            failed = true
+                            playing = false
+                            true
+                        }
+                    }
+                },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 180.dp, max = 320.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color.Black),
+            )
+        }
+        if (failed) {
+            Text(
+                text = s.telegram.mediaFailed,
+                fontFamily = VazirmatnFontFamily,
+                color = c.statusRed,
+                fontSize = 11.sp,
+            )
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(c.accent.copy(alpha = if (c.isDark) 0.16f else 0.12f))
+                    .clickable(enabled = !failed) {
+                        runCatching {
+                            if (playing) {
+                                when (kind) {
+                                    FeedMediaKind.VIDEO -> videoView?.view?.pause()
+                                    else -> audioPlayer?.pause()
+                                }
+                                playing = false
+                            } else {
+                                if (durationMs > 0 && positionMs >= durationMs) {
+                                    when (kind) {
+                                        FeedMediaKind.VIDEO -> videoView?.view?.seekTo(0)
+                                        else -> audioPlayer?.seekTo(0)
+                                    }
+                                    positionMs = 0
+                                }
+                                when (kind) {
+                                    FeedMediaKind.VIDEO -> videoView?.view?.start()
+                                    else -> audioPlayer?.start()
+                                }
+                                playing = true
+                            }
+                        }.onFailure { failed = true; playing = false }
+                    }
+                    .padding(horizontal = 12.dp, vertical = 7.dp),
+            ) {
+                Text(
+                    text = if (playing) s.telegram.mediaPause else s.telegram.mediaPlay,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.accent,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+            Slider(
+                value = if (durationMs > 0) {
+                    positionMs.toFloat() / durationMs.toFloat()
+                } else {
+                    0f
+                },
+                onValueChange = { fraction ->
+                    if (durationMs > 0) {
+                        val target = (fraction * durationMs).toInt()
+                        positionMs = target
+                        runCatching {
+                            when (kind) {
+                                FeedMediaKind.VIDEO -> videoView?.view?.seekTo(target)
+                                else -> audioPlayer?.seekTo(target)
+                            }
+                        }
+                    }
+                },
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = formatPlaybackTime(positionMs) + " / " +
+                    formatPlaybackTime(durationMs),
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.sp,
+            )
+        }
+    }
+}
+
+private class VideoViewHolder {
+    var view: VideoView? = null
+}
+
+private fun formatPlaybackTime(ms: Int): String {
+    val totalSec = (ms.coerceAtLeast(0) / 1000)
+    return "%d:%02d".format(totalSec / 60, totalSec % 60)
 }
 
 private fun saveToDownloads(

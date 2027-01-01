@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.5.4-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.5.5-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -31,7 +31,7 @@ Most config lists are full of dead nodes, and most "ping" numbers are fiction. A
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer fingerprint
 - ✅ **Persian & English** — full FA/EN UI with Vazirmatn and Material You
 
-> 📌 Current versions: **Android 1.5.4** (versionCode 68) · **Windows 2.1.0** (x64). The display name is **ArminNg**; Android `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
+> 📌 Current versions: **Android 1.5.5** (versionCode 69) · **Windows 2.1.0** (x64). The display name is **ArminNg**; Android `applicationId` intentionally remains `app.subscanner.android` so updates and backups keep working.
 
 ## 🔄 How It Works
 
@@ -91,7 +91,7 @@ Verified nodes, sorted by delay ──► one-tap connect 🔐 (+ auto-failover)
 ## 🚀 Quick Start / Install
 
 **Android** 🤖
-1. Download the signed APK from the [v1.5.4 release](https://github.com/ArminDevA/ArminNG/releases/tag/v1.5.4) ⬇️
+1. Download the signed APK from the [v1.5.5 release](https://github.com/ArminDevA/ArminNG/releases/tag/v1.5.5) ⬇️
 2. Pick your ABI: `arm64-v8a` for most modern phones 📱, `armeabi-v7a` for older devices
 3. Install, approve the Android VPN permission, paste a config or subscription, scan, connect ✅
 

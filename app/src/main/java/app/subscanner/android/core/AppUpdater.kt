@@ -52,6 +52,12 @@ data class DeltaArtifact(
     val sizeBytes: Long,
     /** Optional signed Google Drive mirror URL for the same delta file. */
     val driveUrl: String? = null,
+    /** Drive file ID for this exact delta (extra multi-version deltas
+     * each have their own stable Drive file; never reuse primary). */
+    val driveFileId: String? = null,
+    /** True only for the previous-version delta mirrored at the
+     * embedded stable Drive delta ID. */
+    val primary: Boolean = false,
 )
 
 data class ApkArtifact(
@@ -225,7 +231,15 @@ object AppUpdater {
 
     fun driveFallbackUrlForDelta(abi: String, delta: DeltaArtifact): String? =
         delta.driveUrl?.takeIf { isDriveUpdateUrl(it) }
-            ?: DRIVE_DELTA_FILE_IDS[abi]?.let { driveDownloadUrl(it) }
+            ?: delta.driveFileId?.takeIf { it.isNotBlank() }?.let { driveDownloadUrl(it) }
+            // Embedded stable ID mirrors ONLY the primary previous-version
+            // delta. Using it for an older-version delta would download
+            // the wrong patch (SHA check would reject it, wasting data).
+            ?: if (delta.primary) {
+                DRIVE_DELTA_FILE_IDS[abi]?.let { driveDownloadUrl(it) }
+            } else {
+                null
+            }
 
     fun shouldStartDriveFallback(
         githubElapsedMs: Long,
@@ -323,8 +337,14 @@ object AppUpdater {
                 return "Update manifest APK SHA-256 for $abi is malformed"
             }
             if (artifact.sizeBytes < 0L) return "Update manifest APK size for $abi is invalid"
+            val deltaFromCodes = HashSet<Int>()
             for (delta in artifact.deltas) {
-                if (!isAllowedUpdateUrl(delta.url) ||
+                if (delta.fromVersionCode <= 0 ||
+                    (manifest.versionCode > 0 && delta.fromVersionCode >= manifest.versionCode) ||
+                    !deltaFromCodes.add(delta.fromVersionCode) ||
+                    delta.sizeBytes <= 0L ||
+                    (artifact.sizeBytes > 0L && delta.sizeBytes >= artifact.sizeBytes) ||
+                    !isAllowedUpdateUrl(delta.url) ||
                     (delta.driveUrl != null && !isDriveUpdateUrl(delta.driveUrl)) ||
                     !SignerInfo.isValidSha256Hex(delta.baseSha256) ||
                     !SignerInfo.isValidSha256Hex(delta.sha256) ||
@@ -385,10 +405,26 @@ object AppUpdater {
                     .takeIf { isDriveUpdateUrl(it) }
 
                 val deltas = ArrayList<DeltaArtifact>()
+                // Current schema: apks[abi].deltas[] (last five versions).
+                // Legacy schema: apks[abi].delta{} single object.
                 val dArr = item.optJSONArray("deltas")
+                val deltaObjects = ArrayList<JSONObject>()
                 if (dArr != null) {
                     for (i in 0 until dArr.length()) {
-                        val dObj = dArr.optJSONObject(i) ?: continue
+                        dArr.optJSONObject(i)?.let { deltaObjects.add(it) }
+                    }
+                }
+                item.optJSONObject("delta")?.let { legacy ->
+                    if (deltaObjects.none {
+                            it.optInt("fromVersionCode", -1) ==
+                                legacy.optInt("fromVersionCode", -2)
+                        }
+                    ) {
+                        deltaObjects.add(legacy)
+                    }
+                }
+                run {
+                    for (dObj in deltaObjects) {
                         val fromCode = dObj.optInt("fromVersionCode", -1)
                         val baseSha = dObj.optString("baseSha256", "").trim().lowercase()
                         val baseSignerSha = dObj.optString("baseSignerSha256", "").trim().lowercase()
@@ -398,6 +434,9 @@ object AppUpdater {
                         val resolvedDeltaUrl = dUrl.takeIf { isAllowedUpdateUrl(it) } ?: continue
                         val deltaDriveUrl = dObj.optString("driveUrl", "").trim()
                             .takeIf { isDriveUpdateUrl(it) }
+                        val deltaDriveFileId = dObj.optString("driveFileId", "").trim()
+                            .takeIf { it.isNotEmpty() }
+                        val deltaPrimary = dObj.optBoolean("primary", false)
                         if (fromCode > 0 && SignerInfo.isValidSha256Hex(baseSha) &&
                             SignerInfo.isValidSha256Hex(dSha) &&
                             (baseSignerSha.isEmpty() || SignerInfo.isValidSha256Hex(baseSignerSha))
@@ -411,17 +450,26 @@ object AppUpdater {
                                     sha256 = dSha,
                                     sizeBytes = dSize,
                                     driveUrl = deltaDriveUrl,
+                                    driveFileId = deltaDriveFileId,
+                                    primary = deltaPrimary,
                                 ),
                             )
                         }
                     }
                 }
 
+                // Old manifests carried exactly one delta and no primary
+                // flag; that sole delta is the embedded-ID primary.
+                val normalizedDeltas = if (deltas.size == 1 && !deltas[0].primary) {
+                    listOf(deltas[0].copy(primary = true))
+                } else {
+                    deltas
+                }
                 apks[abi] = ApkArtifact(
                     url = resolvedUrl,
                     sha256 = sha256,
                     sizeBytes = sizeBytes,
-                    deltas = deltas,
+                    deltas = normalizedDeltas,
                     driveUrl = driveUrl,
                 )
             }
@@ -459,14 +507,14 @@ object AppUpdater {
         if (!installedSignerSha256.equals(manifestSignerSha256, ignoreCase = true)) {
             return null
         }
-        return artifact.deltas.firstOrNull { d ->
+        return artifact.deltas.filter { d ->
             val signerOk = d.baseSignerSha256.isNotBlank() &&
                 d.baseSignerSha256.equals(installedSignerSha256, ignoreCase = true)
             signerOk &&
                 d.fromVersionCode == installedVersionCode &&
                 d.baseSha256.equals(installedBaseSha256.trim(), ignoreCase = true) &&
                 (artifact.sizeBytes <= 0L || d.sizeBytes < artifact.sizeBytes)
-        }
+        }.minByOrNull { it.sizeBytes }
     }
 
     fun compareVersionNames(a: String, b: String): Int {

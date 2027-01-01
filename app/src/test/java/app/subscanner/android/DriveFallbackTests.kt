@@ -132,7 +132,7 @@ class DriveFallbackTests {
 
         val delta = DeltaArtifact(
             fromVersionCode = 46, baseSha256 = shaB, baseSignerSha256 = pin,
-            url = "https://github.com/x/d.ssdelta", sha256 = shaA, sizeBytes = 1,
+            url = "https://github.com/x/d.ssdelta", sha256 = shaA, sizeBytes = 1, primary = true,
         )
         assertEquals(
             "https://drive.google.com/uc?export=download&id=1VznH7ZZgWeVKEO9dkkCYI-huCf79GWg6",

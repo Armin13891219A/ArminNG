@@ -1,3 +1,22 @@
+# ArminNg v1.5.5 (versionCode 69)
+
+Multi-version delta updates + inline media player:
+
+- **Skip versions without a full download:** every release manifest
+  now carries exact SSDLT1 deltas from the last five versionCodes
+  (this release: vc64–vc68) for both ABIs, each with GitHub and
+  Drive URLs, size and SHA-256. The updater picks the delta that
+  exactly matches the installed versionCode/base APK/signer and
+  falls back to the full APK otherwise. The previous-version delta
+  remains the primary entry for older updaters.
+- **Inline voice/video playback:** downloaded audio and video posts
+  play inside the Telegram tab with platform players (no new media
+  dependency), play/pause and seek controls; files still save to
+  Downloads as before.
+- Release tooling now generates and round-trip-verifies all
+  last-five deltas (`scripts/make_release_deltas.py`) and the
+  process is documented in `docs/RELEASE_DELTAS.md`.
+
 # ArminNg v1.5.4 (versionCode 68)
 
 Notification opt-in, channel swipe, data saver, Telegram backup:

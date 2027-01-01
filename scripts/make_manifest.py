@@ -6,7 +6,13 @@ Usage: make_manifest.py <versionName> <versionCode> <releaseNotes> <out.json> \\
     <arm64.apk> <arm64.ssdelta> <baseArm64Sha256> <armeabi.apk> <armeabi.ssdelta> <baseArmeabiSha256> \\
     [fromVersionCode] [--no-drive] \\
     [--drive-arm64-apk-id ID] [--drive-armeabi-apk-id ID] \\
-    [--drive-arm64-delta-id ID] [--drive-armeabi-delta-id ID]
+    [--drive-arm64-delta-id ID] [--drive-armeabi-delta-id ID] \
+    [--deltas-json deltas.json] [--delta-drive-ids-json ids.json]
+
+Multi-version deltas: --deltas-json is scripts/make_release_deltas.py
+output (last five versionCodes, both ABIs); --delta-drive-ids-json maps
+delta filename -> stable Drive file ID for every entry. The manifest
+carries apks[abi].deltas[] plus legacy apks[abi].delta (primary only).
 
 Drive mirror: the manifest/APK/delta files in Drive are replaced IN PLACE
 each release, so their file IDs never change and the defaults below (the
@@ -61,6 +67,8 @@ def main():
     a = sys.argv[1:]
     drive_ids = dict(DRIVE_IDS)
     use_drive = True
+    deltas_json = None
+    delta_drive_ids = {}
     positional = []
     i = 0
     while i < len(a):
@@ -71,6 +79,14 @@ def main():
             if i + 1 >= len(a) or not a[i + 1].strip():
                 print(__doc__); raise SystemExit(2)
             drive_ids[DRIVE_ID_FLAGS[a[i]]] = a[i + 1].strip()
+            i += 2
+        elif a[i] == "--deltas-json":
+            if i + 1 >= len(a): print(__doc__); raise SystemExit(2)
+            deltas_json = a[i + 1]; i += 2
+        elif a[i] == "--delta-drive-ids-json":
+            if i + 1 >= len(a): print(__doc__); raise SystemExit(2)
+            with open(a[i + 1], encoding="utf-8") as f:
+                delta_drive_ids = json.load(f)
             i += 2
         elif a[i].startswith("--"):
             print(f"unknown flag: {a[i]}\n{__doc__}"); raise SystemExit(2)
@@ -88,23 +104,61 @@ def main():
         ("arm64-v8a", a[4], a[5], a[6]),
         ("armeabi-v7a", a[7], a[8], a[9]),
     ):
-        delta_entry = {
-            "fromVersionCode": from_code,
-            "baseSha256": base_sha,
-            "baseSignerSha256": SIGNER,
-            "url": asset_url(tag, delta),
-            "sha256": sha256(delta),
-            "sizeBytes": os.path.getsize(delta),
-        }
+        if deltas_json:
+            with open(deltas_json, encoding="utf-8") as f:
+                all_deltas = json.load(f)
+            delta_entries = []
+            delta_dir = os.path.dirname(os.path.abspath(delta))
+            for d in sorted(
+                (x for x in all_deltas if x["abi"] == abi),
+                key=lambda x: x["fromVersionCode"],
+            ):
+                entry = {
+                    "fromVersionCode": d["fromVersionCode"],
+                    "baseSha256": d["baseSha256"],
+                    "baseSignerSha256": SIGNER,
+                    "url": asset_url(tag, d["file"]),
+                    "sha256": d["sha256"],
+                    "sizeBytes": d["sizeBytes"],
+                    "primary": bool(d.get("primary")),
+                }
+                # Cross-check metadata against the file on disk.
+                disk = os.path.join(delta_dir, d["file"])
+                if sha256(disk) != entry["sha256"] or os.path.getsize(disk) != entry["sizeBytes"]:
+                    raise SystemExit(f"delta metadata mismatch for {disk}")
+                if use_drive:
+                    file_id = delta_drive_ids.get(d["file"])
+                    if not file_id:
+                        raise SystemExit(f"missing Drive ID for {d['file']}")
+                    entry["driveFileId"] = file_id
+                    entry["driveUrl"] = drive_url(file_id)
+                delta_entries.append(entry)
+            if not delta_entries:
+                raise SystemExit(f"no deltas for {abi} in {deltas_json}")
+        else:
+            delta_entries = [{
+                "fromVersionCode": from_code,
+                "baseSha256": base_sha,
+                "baseSignerSha256": SIGNER,
+                "url": asset_url(tag, delta),
+                "sha256": sha256(delta),
+                "sizeBytes": os.path.getsize(delta),
+                "primary": True,
+            }]
+            if use_drive:
+                delta_entries[0]["driveFileId"] = drive_ids[(abi, "delta")]
+                delta_entries[0]["driveUrl"] = drive_url(drive_ids[(abi, "delta")])
+        primary = next((d for d in delta_entries if d.get("primary")), delta_entries[-1])
         apk_entry = {
             "url": asset_url(tag, apk),
             "sha256": sha256(apk),
             "sizeBytes": os.path.getsize(apk),
-            "deltas": [delta_entry],
+            "deltas": delta_entries,
+            # Legacy single-delta field for older updaters.
+            "delta": primary,
         }
         if use_drive:
             apk_entry["driveUrl"] = drive_url(drive_ids[(abi, "apk")])
-            delta_entry["driveUrl"] = drive_url(drive_ids[(abi, "delta")])
         apks[abi] = apk_entry
     manifest = {
         "versionCode": version_code,

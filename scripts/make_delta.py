@@ -19,74 +19,62 @@ def sha256_bytes(data: bytes) -> bytes:
 
 
 def build_delta(base: bytes, target: bytes, base_code: int, target_code: int) -> bytes:
-    # Index non-overlapping base blocks for fast exact matching
-    idx: dict[bytes, int] = {}
-    for off in range(0, len(base) - BLOCK + 1, BLOCK):
-        h = hashlib.blake2b(base[off:off + BLOCK], digest_size=8).digest()
-        idx.setdefault(h, off)
+    """Fast exact-match delta: 16-byte anchors indexed every 256 bytes
+    in the base, matches extended in chunks. Same SSDLT1 wire format
+    DeltaPatcher.kt applies; multi-version releases need 10 deltas,
+    so this must stay fast on ~50 MB APKs."""
+    index: dict[bytes, list[int]] = {}
+    for off in range(0, len(base) - 16, 256):
+        index.setdefault(base[off:off + 16], []).append(off)
+    ops = bytearray()
+    pending = bytearray()
 
-    ops = io.BytesIO()
-    literal = bytearray()
-
-    def flush_literal():
-        pos = 0
-        n = len(literal)
-        while pos < n:
-            chunk = literal[pos:pos + MAX_OP]
-            ops.write(struct.pack(">BI", OP_ADD, len(chunk)))
-            ops.write(chunk)
-            pos += len(chunk)
-        literal.clear()
-
-    def emit_copy(off: int, length: int):
-        pos = 0
-        while pos < length:
-            chunk_len = min(MAX_OP, length - pos)
-            ops.write(struct.pack(">BQI", OP_COPY, off + pos, chunk_len))
-            pos += chunk_len
+    def flush_add():
+        nonlocal pending
+        while pending:
+            chunk = bytes(pending[:1 << 20])
+            pending = pending[len(chunk):]
+            ops.extend(b"\x02" + struct.pack(">i", len(chunk)) + chunk)
 
     i = 0
-    tlen = len(target)
-    blen = len(base)
-    while i < tlen:
-        if i + BLOCK <= tlen:
-            h = hashlib.blake2b(target[i:i + BLOCK], digest_size=8).digest()
-            b_off = idx.get(h)
-            if b_off is not None and base[b_off:b_off + BLOCK] == target[i:i + BLOCK]:
-                # Extend match forward
-                match_len = BLOCK
-                while (
-                    i + match_len < tlen
-                    and b_off + match_len < blen
-                    and target[i + match_len:i + match_len + 256] == base[b_off + match_len:b_off + match_len + 256]
-                ):
-                    step = min(256, tlen - (i + match_len), blen - (b_off + match_len))
-                    if step <= 0:
+    while i < len(target):
+        best_off, best_len = -1, 0
+        if i + 16 <= len(target):
+            for off in index.get(target[i:i + 16], ()):
+                maxlen = min(len(base) - off, len(target) - i)
+                length = 16
+                while length < maxlen:
+                    step = min(8192, maxlen - length)
+                    if base[off + length:off + length + step] == target[i + length:i + length + step]:
+                        length += step
+                    else:
+                        lo = 0
+                        while lo < step and base[off + length + lo] == target[i + length + lo]:
+                            lo += 1
+                        length += lo
                         break
-                    match_len += step
-                # Byte-exact tail extend
-                while (
-                    i + match_len < tlen
-                    and b_off + match_len < blen
-                    and target[i + match_len] == base[b_off + match_len]
-                ):
-                    match_len += 1
-                flush_literal()
-                emit_copy(b_off, match_len)
-                i += match_len
-                continue
-        literal.append(target[i])
-        i += 1
-    flush_literal()
-    ops.write(bytes([OP_END]))
-
+                if length > best_len:
+                    best_off, best_len = off, length
+                    if best_len >= 1 << 20:
+                        break
+        if best_len >= 64:
+            flush_add()
+            ops.extend(b"\x01" + struct.pack(">qi", best_off, best_len))
+            i += best_len
+        else:
+            pending.append(target[i])
+            i += 1
+            if len(pending) >= (1 << 20):
+                flush_add()
+    flush_add()
+    ops.extend(b"\x00")
     out = io.BytesIO()
     out.write(MAGIC)
     out.write(struct.pack(">II", base_code, target_code))
     out.write(sha256_bytes(base))
     out.write(sha256_bytes(target))
-    out.write(struct.pack(">Q", tlen))
-    out.write(gzip.compress(ops.getvalue(), compresslevel=9))
+    out.write(struct.pack(">Q", len(target)))
+    out.write(gzip.compress(bytes(ops), compresslevel=9, mtime=0))
     return out.getvalue()
 
 
