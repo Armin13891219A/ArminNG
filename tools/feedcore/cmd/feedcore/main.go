@@ -69,6 +69,7 @@ type initParams struct {
 	ServerKey    string   `json:"serverKey"`
 	ExtraDomains []string `json:"extraDomains"`
 	Resolvers    []string `json:"resolvers"`
+	SeedResolvers []string `json:"seedResolvers"`
 	QPS          float64  `json:"qps"`
 	TimeoutSec   int      `json:"timeoutSec"`
 	Scatter      int      `json:"scatter"`
@@ -115,6 +116,25 @@ func (d *daemon) init(p initParams) error {
 	ctx, cancel := context.WithCancel(context.Background())
 	d.ctx, d.cancel, d.fetcher = ctx, cancel, f
 	f.Start(ctx)
+	// Seed the active pool with resolvers that were healthy last run so
+	// the first metadata fetch does not wait for the full bank scan.
+	// The checker still runs in the background and replaces the pool
+	// with freshly probed healthy resolvers when its pass completes.
+	if len(p.SeedResolvers) > 0 {
+		known := make(map[string]bool, len(resolvers))
+		for _, r := range resolvers {
+			known[r] = true
+		}
+		var seeds []string
+		for _, r := range p.SeedResolvers {
+			if known[r] {
+				seeds = append(seeds, r)
+			}
+		}
+		if len(seeds) > 0 {
+			f.SetActiveResolvers(seeds)
+		}
+	}
 	// The fetcher starts with no active resolvers; the checker health-probes
 	// the bank and fills the active pool (upstream does the same). The first
 	// healthy resolver activates immediately so metadata need not wait for

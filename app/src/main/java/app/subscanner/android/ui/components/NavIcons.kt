@@ -518,29 +518,36 @@ fun QrIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 18.dp) {
     }
 }
 
-/** Paper plane in a circle — Telegram tab, same monoline style as the nav. */
+/** Filled paper plane — Telegram tab. Bold silhouette, legible at 18dp. */
 @Composable
 fun TelegramPlaneIcon(color: Color, modifier: Modifier = Modifier, size: Dp = 22.dp) {
     Canvas(modifier = modifier.size(size)) {
         val w = this.size.width
-        val c = Offset(w / 2f, w / 2f)
-        val st = Stroke(width = w * 0.085f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        drawCircle(color, radius = w * 0.40f, center = c, style = st)
-        // Paper plane pointing up-right, centered in the circle.
-        val plane = Path().apply {
-            moveTo(w * 0.70f, w * 0.31f)          // nose
-            lineTo(w * 0.35f, w * 0.47f)          // left wing tip
-            lineTo(w * 0.47f, w * 0.55f)          // inner fold
-            lineTo(w * 0.52f, w * 0.70f)          // tail
-            lineTo(w * 0.59f, w * 0.58f)          // right fold
+        // Main plane body: nose up-right, swept left wing, folded tail.
+        val body = Path().apply {
+            moveTo(w * 0.96f, w * 0.06f)   // nose
+            lineTo(w * 0.04f, w * 0.40f)   // left wing tip
+            lineTo(w * 0.36f, w * 0.54f)   // inner fold
+            lineTo(w * 0.44f, w * 0.94f)   // tail bottom
+            lineTo(w * 0.62f, w * 0.64f)   // right fold
+            lineTo(w * 0.96f, w * 0.06f)
             close()
         }
-        drawPath(plane, color, style = st)
+        drawPath(body, color)
+        // Lower fold in a lighter tone for depth, like the real logo.
+        val fold = Path().apply {
+            moveTo(w * 0.36f, w * 0.54f)
+            lineTo(w * 0.44f, w * 0.94f)
+            lineTo(w * 0.62f, w * 0.64f)
+            close()
+        }
+        drawPath(fold, color.copy(alpha = 0.45f))
+        // Crease line from inner fold to nose, knocked out in alpha.
         drawLine(
-            color,
-            Offset(w * 0.47f, w * 0.55f),
-            Offset(w * 0.70f, w * 0.31f),
-            st.width,
+            color.copy(alpha = 0.35f),
+            Offset(w * 0.36f, w * 0.54f),
+            Offset(w * 0.96f, w * 0.06f),
+            w * 0.045f,
             StrokeCap.Round,
         )
     }

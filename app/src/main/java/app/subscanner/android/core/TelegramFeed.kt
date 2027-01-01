@@ -531,9 +531,9 @@ private class FeedDaemon(context: Context) {
                         if (trimmed.isEmpty()) return@forEachLine
                         val obj = runCatching { JSONObject(trimmed) }.getOrNull()
                         if (obj == null) {
-                            // Non-JSON stdout is a daemon bug; surface it
-                            // in the log instead of swallowing it.
-                            forwardLog(trimmed)
+                            // Non-JSON stdout: swallowed, feed logs
+                            // are never shown (Armin's request).
+                            lastLogLine = trimmed
                             return@forEachLine
                         }
                         when {
@@ -542,7 +542,6 @@ private class FeedDaemon(context: Context) {
                                 if (msg.isNotEmpty() && msg != lastForwarded) {
                                     lastForwarded = msg
                                     lastLogLine = msg
-                                    forwardLog(msg)
                                 }
                             }
                             obj.has("id") -> {
@@ -588,8 +587,10 @@ private class FeedDaemon(context: Context) {
                     .forEachLine { line ->
                         val trimmed = line.trim()
                         if (trimmed.isNotEmpty()) {
+                            // Feed logs are never shown to the user
+                            // (Armin's request); keep only the last line
+                            // for the in-tab error message if daemon dies.
                             lastLogLine = trimmed
-                            forwardLog(trimmed)
                         }
                     }
             }
@@ -599,17 +600,6 @@ private class FeedDaemon(context: Context) {
         t.start()
     }
 
-    private fun forwardLog(message: String) {
-        runCatching {
-            val level = when {
-                message.contains("error", ignoreCase = true) ||
-                    message.contains("fail", ignoreCase = true) ||
-                    message.contains("panic", ignoreCase = true) -> LogLevel.WARN
-                else -> LogLevel.INFO
-            }
-            ScanManager.logExternal("feed: ${message.take(220)}", level)
-        }
-    }
 }
 
 // ---------------------------------------------------------------------
@@ -621,11 +611,13 @@ object TelegramFeedRepository {
     private const val KEY_SELECTED = "feed_selected_profile"
     private const val KEY_IMPORTED = "feed_imported_profiles"
     private const val KEY_SEEN = "feed_seen_last_msg"
+    private const val KEY_HEALTHY = "feed_healthy_resolvers"
 
-    // thefeed's own defaults: 6 queries/sec, scatter over 2 resolvers.
-    private const val QPS = 6.0
-    private const val TIMEOUT_SEC = 10
-    private const val SCATTER = 2
+    // Upstream thefeed defaults (qps 20, scatter 3, timeout 8s). The
+    // earlier 6/2/10 throttle made channel loading visibly slow.
+    private const val QPS = 20.0
+    private const val TIMEOUT_SEC = 8
+    private const val SCATTER = 3
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val _state = MutableStateFlow(TelegramFeedState())
@@ -667,6 +659,37 @@ object TelegramFeedRepository {
 
     fun refresh() {
         scope.launch { refreshInternal() }
+    }
+
+    /**
+     * Background warm-up shortly after app start: daemon start +
+     * resolver scan + metadata fetch happen before the user opens the
+     * Telegram tab. Silent on failure; never blocks UI or VPN.
+     */
+    fun warmUp(context: Context) {
+        runCatching { ensureLoaded(context) }
+    }
+
+    private fun loadHealthyResolvers(): List<String> {
+        val ctx = appContext ?: return emptyList()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_HEALTHY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            (0 until arr.length()).mapNotNull { arr.optString(it).takeIf { a -> a.isNotBlank() } }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun saveHealthyResolvers(stats: List<FeedResolverStat>) {
+        val ctx = appContext ?: return
+        val healthy = stats
+            .filter { it.success > 0 && it.addr.isNotBlank() }
+            .sortedByDescending { it.score }
+            .take(24)
+            .map { it.addr }
+        if (healthy.isEmpty()) return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString(KEY_HEALTHY, JSONArray(healthy).toString()).apply()
     }
 
     fun selectProfile(profile: FeedProfile) {
@@ -876,6 +899,7 @@ object TelegramFeedRepository {
     private suspend fun ensureInitialized(profile: FeedProfile) {
         if (initializedProfileId == profile.id && daemon().isAlive) return
         val resolvers = (profile.resolvers + bankResolvers).distinct()
+        val seeds = loadHealthyResolvers().filter { it in resolvers }
         daemon().request(
             "init",
             JSONObject().apply {
@@ -884,6 +908,7 @@ object TelegramFeedRepository {
                 put("serverKey", profile.serverKey)
                 put("extraDomains", JSONArray(profile.extraDomains))
                 put("resolvers", JSONArray(resolvers))
+                put("seedResolvers", JSONArray(seeds))
                 put("qps", QPS)
                 put("timeoutSec", TIMEOUT_SEC)
                 put("scatter", SCATTER)
@@ -908,6 +933,7 @@ object TelegramFeedRepository {
                         avgMs = it.optDouble("avgMs", 0.0),
                     )
                 }
+            saveHealthyResolvers(resolvers)
             _state.update {
                 it.copy(
                     stats = FeedStats(

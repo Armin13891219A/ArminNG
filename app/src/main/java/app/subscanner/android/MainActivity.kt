@@ -92,6 +92,14 @@ class MainActivity : ComponentActivity() {
                 pendingSharedText.value = extractIncomingSharedText(intent)
             }
         }
+        // Warm the Telegram feed (daemon + resolver scan) in the
+        // background so the tab is ready when opened. Silent, and
+        // delayed so it never competes with first composition.
+        val appCtx = applicationContext
+        Thread {
+            Thread.sleep(1_500)
+            app.subscanner.android.core.TelegramFeedRepository.warmUp(appCtx)
+        }.apply { isDaemon = true; name = "feed-warmup" }.start()
         setContent {
             val uiState by ScanManager.state.collectAsStateWithLifecycle()
             SubScannerTheme(
