@@ -1,3 +1,32 @@
+# ArminNg v1.5.2 (versionCode 66)
+
+Offline translation, all feed collections, add-as-config:
+
+- **Offline translation (optional, off by default):** enable it in
+  Telegram settings and the Persian/English language packs download
+  once (~30 MB each); after that, long-press → «Translate» renders
+  the translation under the original post, fully on-device with
+  zero network (ML Kit). Packs can be deleted from the same sheet.
+- **All thefeed collections:** the profile picker now carries all
+  five upstream default profiles — «اخبار و تحلیل», «فیلترشکن»,
+  «توییتر», «پیامرسان | messenger» and «پروکسی تلگرام | telegram
+  proxy» — read-only feed access over DNS like the first two.
+- **Add to app as config:** long-pressing a post that contains
+  config links (vless/vmess/trojan/ss/hysteria2/tuic/…) offers
+  «Add to app as config», importing them straight into the single
+  «Pasted» section with an added/duplicate count toast.
+- **Clear downloaded content:** Telegram settings show the size of
+  downloaded media + avatars + post cache and can clear them with
+  confirmation; bookmarks, pins, hidden channels and settings stay.
+- **AMOLED black** theme option for the Telegram tab only, and
+  **per-channel notification mute** (long-press a channel; pinned
+  new-post notifications respect the mute).
+- **Widget direction fixed:** FA headlines right-aligned RTL, EN
+  left-aligned LTR, header follows the app language.
+- **Telegram settings reorganized** into collapsible sections:
+  display & appearance, downloads & storage, translation,
+  notifications, widget — nothing removed.
+
 # ArminNg v1.5.1 (versionCode 65)
 
 Media download fix + link menu + widget settings:

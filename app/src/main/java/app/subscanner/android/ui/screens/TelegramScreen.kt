@@ -134,6 +134,9 @@ import app.subscanner.android.core.FeedMessage
 import app.subscanner.android.core.FeedAvatarKey
 import app.subscanner.android.core.FeedBookmark
 import app.subscanner.android.core.FeedGlobalSearch
+import app.subscanner.android.core.ImportDetector
+import app.subscanner.android.core.TelegramTranslate
+import app.subscanner.android.scan.ScanManager
 import app.subscanner.android.core.FeedPostSearch
 import app.subscanner.android.core.FeedSearchMessageHit
 import app.subscanner.android.core.FeedRichText
@@ -247,10 +250,37 @@ fun TelegramScreen(language: AppLanguage) {
     val openChannel = state.channels.firstOrNull { it.name == openChannelName }
     BackHandler(enabled = openChannel != null) { openChannelName = null }
 
+    // AMOLED pure-black for the Telegram tab only (1.5.2, opt-in):
+    // override the color tokens for this subtree, accent preserved.
+    val baseColors = LocalSubColors.current
+    val telegramColors = if (state.amoledBlack) {
+        baseColors.copy(
+            isDark = true,
+            canvas = Color.Black,
+            surface = Color(0xFF050505),
+            sheetSurface = Color(0xFF0A0A0A),
+            surfaceElevated = Color(0xFF111111),
+            dockSurface = Color(0xFF0A0A0A),
+            hairline = Color(0xFF262626),
+            inkPrimary = Color.White,
+            inkSecondary = Color(0xFFD6D6D6),
+            inkMuted = Color(0xFF9A9A9A),
+            chipMuted = Color(0xFF1A1A1A),
+            activeNavBg = Color(0xFF1A1A1A),
+            consoleBg = Color.Black,
+            mapSurface = Color(0xFF0A0A0A),
+        )
+    } else {
+        baseColors
+    }
+
+    CompositionLocalProvider(LocalSubColors provides telegramColors) {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color.Transparent),
+            .background(
+                if (state.amoledBlack) Color.Black else Color.Transparent,
+            ),
     ) {
         AnimatedContent(
             targetState = openChannel?.name,
@@ -300,6 +330,7 @@ fun TelegramScreen(language: AppLanguage) {
                 )
             }
         }
+    }
     }
 }
 
@@ -793,6 +824,19 @@ private fun TelegramChannelList(
                         )
                     }
                     TextButton(onClick = {
+                        TelegramFeedRepository.toggleMuteChannel(menuChannel)
+                        menuChannelName = null
+                    }) {
+                        Text(
+                            if (menuChannel.name in state.mutedChannels) {
+                                s.telegram.unmuteChannel
+                            } else {
+                                s.telegram.muteChannel
+                            },
+                            fontFamily = VazirmatnFontFamily,
+                        )
+                    }
+                    TextButton(onClick = {
                         TelegramFeedRepository.hideChannel(menuChannel)
                         menuChannelName = null
                     }) {
@@ -1000,6 +1044,8 @@ private fun TelegramTimeline(
                 isFa = isFa,
                 fontSizeSp = state.postFontSizeSp,
                 bubbleStyle = state.bubbleStyle,
+                translateReady = state.translateEnabled &&
+                    state.translatePackState == "ready",
                 footerChannel = item.channel,
                 footerAvatarPath = state.avatars[FeedAvatarKey.of(item.channel.name)],
                 // Tap anywhere except media/links: open the channel
@@ -1071,6 +1117,8 @@ private fun TelegramBookmarks(
                     isFa = isFa,
                     fontSizeSp = state.postFontSizeSp,
                     bubbleStyle = state.bubbleStyle,
+                    translateReady = state.translateEnabled &&
+                        state.translatePackState == "ready",
                 )
             }
         }
@@ -1224,6 +1272,17 @@ private fun ChannelRow(
                             text = s.telegram.pinnedBadge,
                             fontFamily = VazirmatnFontFamily,
                             color = c.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                        )
+                    }
+                    if (channel.name in state.mutedChannels) {
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = s.telegram.mutedBadge,
+                            fontFamily = VazirmatnFontFamily,
+                            color = c.inkMuted,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -1789,6 +1848,8 @@ private fun TelegramChannelView(
                                     highlighted = highlightedMessageId == msg.id,
                                     fontSizeSp = state.postFontSizeSp,
                                     bubbleStyle = state.bubbleStyle,
+                                    translateReady = state.translateEnabled &&
+                                        state.translatePackState == "ready",
                                     onReplyClick = { replyToId ->
                                         if (FeedReplyTarget.indexOf(messages, replyToId) < 0) {
                                             Toast.makeText(
@@ -1903,6 +1964,8 @@ private fun PostCard(
     onFooterChannelClick: (() -> Unit)? = null,
     /** Timeline tap: open channel at this post. Null in channel view. */
     onCardClick: (() -> Unit)? = null,
+    /** Offline translation ready (enabled + packs downloaded). */
+    translateReady: Boolean = false,
 ) {
     val c = LocalSubColors.current
     val s = LocalStrings.current
@@ -1914,9 +1977,19 @@ private fun PostCard(
     // menu — never the Android selection toolbar alongside it.
     var selecting by rememberSaveable(message.id) { mutableStateOf(false) }
     var linkMenuUrl by rememberSaveable(message.id) { mutableStateOf<String?>(null) }
+    // Offline translation result under the original (1.5.2).
+    var translatedText by remember(message.id) { mutableStateOf<String?>(null) }
+    var translating by remember(message.id) { mutableStateOf(false) }
+    val postScope = rememberCoroutineScope()
     val parsed = remember(message.id, message.text) { FeedTextParser.parse(message.text) }
     val replyParsed = remember(replyTarget?.id, replyTarget?.text) {
         replyTarget?.let { FeedTextParser.parse(it.text) }
+    }
+    // «Add to app as config» shows only when the post actually
+    // contains config links (any channel, 1.5.2).
+    val hasConfigLinks = remember(message.id, parsed.body) {
+        parsed.body.isNotBlank() &&
+            ImportDetector.detect(parsed.body).configLines.isNotEmpty()
     }
     BackHandler(enabled = selecting) { selecting = false }
 
@@ -2114,6 +2187,34 @@ private fun PostCard(
                 }
             }
 
+            if (translating || translatedText != null) {
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(1.dp)
+                        .background(c.hairline.copy(alpha = 0.7f)),
+                )
+                Text(
+                    text = if (translating) {
+                        s.telegram.postTranslating
+                    } else {
+                        s.telegram.postTranslatedLabel
+                    },
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.accent,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+                translatedText?.let { translated ->
+                    Text(
+                        text = translated,
+                        fontFamily = VazirmatnFontFamily,
+                        color = c.inkSecondary,
+                        fontSize = fontSizeSp.sp,
+                    )
+                }
+            }
+
             if (footerChannel != null) {
                 // All-timeline footer (Armin): post text on top, then
                 // relative time small at the bottom-LEFT and the
@@ -2240,8 +2341,8 @@ private fun PostCard(
             cardWidth = cardWidth,
             cardHeight = cardHeight,
             onDismiss = { actionsOpen = false },
-            items = listOf(
-                PostMenuItem(
+            items = buildList {
+                add(PostMenuItem(
                     label = if (bookmarked) {
                         s.telegram.postUnbookmark
                     } else {
@@ -2255,8 +2356,8 @@ private fun PostCard(
                         if (bookmarked) s.telegram.bookmarkRemoved else s.telegram.bookmarkSaved,
                         Toast.LENGTH_SHORT,
                     ).show()
-                },
-                PostMenuItem(
+                })
+                add(PostMenuItem(
                     label = s.telegram.postCopy,
                     icon = { CopyIcon(color = c.inkSecondary, size = 19.dp) },
                 ) {
@@ -2264,8 +2365,8 @@ private fun PostCard(
                         as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("post", body))
                     Toast.makeText(context, s.telegram.postCopied, Toast.LENGTH_SHORT).show()
-                },
-                PostMenuItem(
+                })
+                add(PostMenuItem(
                     label = s.telegram.postSelectText,
                     icon = {
                         Text(
@@ -2278,8 +2379,8 @@ private fun PostCard(
                     },
                 ) {
                     selecting = true
-                },
-                PostMenuItem(
+                })
+                add(PostMenuItem(
                     label = s.telegram.postShare,
                     icon = { ShareIcon(color = c.inkSecondary, size = 19.dp) },
                 ) {
@@ -2290,16 +2391,67 @@ private fun PostCard(
                     runCatching {
                         context.startActivity(Intent.createChooser(send, s.telegram.postShare))
                     }
-                },
-                PostMenuItem(
+                })
+                add(PostMenuItem(
                     label = s.telegram.postOpenInTelegram,
                     icon = { TelegramPlaneIcon(color = c.inkSecondary, size = 19.dp) },
                 ) {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(postUrl)))
                     }
-                },
-            ),
+                })
+                if (translateReady && body.isNotBlank()) {
+                    add(
+                        PostMenuItem(
+                            label = s.telegram.postTranslate,
+                            icon = {
+                                Text(
+                                    text = "文",
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.accent,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            },
+                        ) {
+                            translating = true
+                            postScope.launch {
+                                val result = TelegramTranslate.translate(body)
+                                translating = false
+                                if (result != null) {
+                                    translatedText = result
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        s.telegram.postTranslateFailed,
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            }
+                        },
+                    )
+                }
+                if (hasConfigLinks) {
+                    add(
+                        PostMenuItem(
+                            label = s.telegram.addAsConfig,
+                            icon = { TelegramPlaneIcon(color = c.accent, size = 19.dp) },
+                        ) {
+                            ScanManager.importConfigsFromPost(body) { added, dup ->
+                                Toast.makeText(
+                                    context,
+                                    if (added == 0 && dup == 0) {
+                                        s.telegram.addAsConfigNone
+                                    } else {
+                                        s.telegram.addAsConfigDone(added, dup)
+                                    },
+                                    Toast.LENGTH_LONG,
+                                ).show()
+                            }
+                        },
+                    )
+                }
+            },
         )
     }
 
@@ -2823,6 +2975,45 @@ private fun PostSkeletonCard() {
 // Display settings + media gallery sheets (batch 3)
 // ---------------------------------------------------------------------
 
+/**
+ * Collapsible Telegram-settings section header (1.5.2): the sheet
+ * was one long tangled list; settings now live in clear sections
+ * (display / downloads / translation / notifications / widget).
+ */
+@Composable
+private fun TelegramSettingsSection(
+    title: String,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+) {
+    val c = LocalSubColors.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(c.surfaceElevated)
+            .clickable { onToggle() }
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = title,
+            fontFamily = VazirmatnFontFamily,
+            color = c.inkPrimary,
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Bold,
+        )
+        Text(
+            text = if (expanded) "▾" else "▸",
+            fontFamily = VazirmatnFontFamily,
+            color = c.accent,
+            fontSize = 16.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun TelegramDisplaySheet(
@@ -2832,6 +3023,10 @@ private fun TelegramDisplaySheet(
     val c = LocalSubColors.current
     val s = LocalStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var clearConfirmOpen by remember { mutableStateOf(false) }
+    var openSection by rememberSaveable { mutableStateOf("display") }
+    val sheetContext = LocalContext.current
+    LaunchedEffect(Unit) { TelegramFeedRepository.refreshDownloadedSize() }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
@@ -2852,6 +3047,14 @@ private fun TelegramDisplaySheet(
                 fontSize = 18.sp,
                 fontWeight = FontWeight.Bold,
             )
+            TelegramSettingsSection(
+                title = s.telegram.settingsSectionDisplay,
+                expanded = openSection == "display",
+                onToggle = {
+                    openSection = if (openSection == "display") "" else "display"
+                },
+            )
+            if (openSection == "display") {
             Text(
                 text = s.telegram.fontSizeLabel,
                 fontFamily = VazirmatnFontFamily,
@@ -2897,6 +3100,42 @@ private fun TelegramDisplaySheet(
                 )
             }
 
+            // ---- AMOLED black, Telegram tab only (1.5.2) ----
+            Text(
+                text = s.telegram.amoledLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkSecondary,
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Text(
+                text = s.telegram.amoledHint,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.translateOff,
+                    selected = !state.amoledBlack,
+                    onClick = { TelegramFeedRepository.setAmoledBlack(false) },
+                )
+                FeedViewChip(
+                    label = s.telegram.translateOn,
+                    selected = state.amoledBlack,
+                    onClick = { TelegramFeedRepository.setAmoledBlack(true) },
+                )
+            }
+
+            }
+            TelegramSettingsSection(
+                title = s.telegram.settingsSectionDownloads,
+                expanded = openSection == "downloads",
+                onToggle = {
+                    openSection = if (openSection == "downloads") "" else "downloads"
+                },
+            )
+            if (openSection == "downloads") {
             // ---- Auto-download photos (1.5.1, default off) ----
             Text(
                 text = s.telegram.autoDownloadLabel,
@@ -2952,6 +3191,208 @@ private fun TelegramDisplaySheet(
                 }
             }
 
+            // ---- Clear downloaded content (1.5.2) ----
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+            Text(
+                text = s.telegram.clearDownloadsLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = s.telegram.clearDownloadsSize(
+                    formatBytes(state.downloadedBytes),
+                ),
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 12.sp,
+            )
+            PrimaryPillButton(
+                text = s.telegram.clearDownloadsBtn,
+                onClick = { clearConfirmOpen = true },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (clearConfirmOpen) {
+                AlertDialog(
+                    onDismissRequest = { clearConfirmOpen = false },
+                    title = {
+                        Text(
+                            s.telegram.clearDownloadsConfirmTitle,
+                            fontFamily = VazirmatnFontFamily,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    },
+                    text = {
+                        Text(
+                            s.telegram.clearDownloadsConfirmBody,
+                            fontFamily = VazirmatnFontFamily,
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            clearConfirmOpen = false
+                            TelegramFeedRepository.clearDownloadedContent()
+                            Toast.makeText(
+                                sheetContext,
+                                s.telegram.clearDownloadsDone,
+                                Toast.LENGTH_SHORT,
+                            ).show()
+                        }) {
+                            Text(
+                                s.telegram.clearDownloadsBtn,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.statusRed,
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { clearConfirmOpen = false }) {
+                            Text(
+                                s.telegram.cancel,
+                                fontFamily = VazirmatnFontFamily,
+                            )
+                        }
+                    },
+                )
+            }
+
+            }
+            TelegramSettingsSection(
+                title = s.telegram.settingsSectionTranslate,
+                expanded = openSection == "translate",
+                onToggle = {
+                    openSection = if (openSection == "translate") "" else "translate"
+                },
+            )
+            if (openSection == "translate") {
+            // ---- Offline translation (1.5.2, opt-in, default off) ----
+            Box(Modifier.fillMaxWidth().height(1.dp).background(c.hairline))
+            Text(
+                text = s.telegram.translateLabel,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkPrimary,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = s.telegram.translateHint,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FeedViewChip(
+                    label = s.telegram.translateOff,
+                    selected = !state.translateEnabled,
+                    onClick = { TelegramFeedRepository.setTranslateEnabled(false) },
+                )
+                FeedViewChip(
+                    label = s.telegram.translateOn,
+                    selected = state.translateEnabled,
+                    onClick = { TelegramFeedRepository.setTranslateEnabled(true) },
+                )
+            }
+            if (state.translateEnabled) {
+                Text(
+                    text = when (state.translatePackState) {
+                        "ready" -> s.telegram.translateReady
+                        "error" -> s.telegram.translateFailed
+                        else -> s.telegram.translateDownloading
+                    },
+                    fontFamily = VazirmatnFontFamily,
+                    color = if (state.translatePackState == "error") {
+                        c.statusRed
+                    } else {
+                        c.accent
+                    },
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                if (state.translatePackState == "error") {
+                    PrimaryPillButton(
+                        text = s.telegram.retry,
+                        onClick = {
+                            TelegramFeedRepository.setTranslateEnabled(true)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            }
+            TextButton(onClick = {
+                TelegramFeedRepository.deleteTranslatePacks()
+                Toast.makeText(
+                    sheetContext,
+                    s.telegram.translatePackDeleted,
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }) {
+                Text(
+                    s.telegram.translateDeletePack,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.statusRed,
+                )
+            }
+
+            }
+            TelegramSettingsSection(
+                title = s.telegram.settingsSectionNotifications,
+                expanded = openSection == "notifications",
+                onToggle = {
+                    openSection = if (openSection == "notifications") "" else "notifications"
+                },
+            )
+            if (openSection == "notifications") {
+            Text(
+                text = s.telegram.notificationsHint,
+                fontFamily = VazirmatnFontFamily,
+                color = c.inkMuted,
+                fontSize = 11.5.sp,
+            )
+            if (state.mutedChannels.isEmpty()) {
+                Text(
+                    text = s.telegram.noMutedChannels,
+                    fontFamily = VazirmatnFontFamily,
+                    color = c.inkMuted,
+                    fontSize = 12.sp,
+                )
+            } else {
+                state.channels
+                    .filter { it.name in state.mutedChannels }
+                    .forEach { channel ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = channel.title,
+                                fontFamily = VazirmatnFontFamily,
+                                color = c.inkPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            TextButton(onClick = {
+                                TelegramFeedRepository.toggleMuteChannel(channel)
+                            }) {
+                                Text(
+                                    s.telegram.unmuteChannel,
+                                    fontFamily = VazirmatnFontFamily,
+                                    color = c.accent,
+                                )
+                            }
+                        }
+                    }
+            }
+            }
+            TelegramSettingsSection(
+                title = s.telegram.settingsSectionWidget,
+                expanded = openSection == "widget",
+                onToggle = {
+                    openSection = if (openSection == "widget") "" else "widget"
+                },
+            )
+            if (openSection == "widget") {
             // ---- Home-screen widget settings (1.5.1) ----
             val ws = state.widgetSettings
             fun updateWidget(
@@ -3134,6 +3575,7 @@ private fun TelegramDisplaySheet(
                 onClick = { TelegramFeedRepository.refreshWidgetNow() },
                 modifier = Modifier.fillMaxWidth(),
             )
+            }
         }
     }
 }

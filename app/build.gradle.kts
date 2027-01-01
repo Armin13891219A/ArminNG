@@ -28,8 +28,8 @@ android {
         applicationId = "app.subscanner.android"
         minSdk = 24
         targetSdk = 35
-        versionCode = 65
-        versionName = "1.5.1"
+        versionCode = 66
+        versionName = "1.5.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -154,6 +154,12 @@ dependencies {
     implementation("androidx.glance:glance-appwidget:1.1.1")
     implementation("androidx.glance:glance-material3:1.1.1")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // Offline on-device translation (opt-in, default off; language
+    // packs download only when the user enables it in Telegram
+    // settings). ML Kit translate has no Play-services unbundled
+    // variant, so this bundles libtranslate_jni.so (~6.8 MB); in
+    // exchange translation works with no Play services dependency.
+    implementation("com.google.mlkit:translate:17.0.3")
 
     // QR scanning (CameraX preview/analysis + ZXing decode)
     val cameraXVersion = "1.3.4"

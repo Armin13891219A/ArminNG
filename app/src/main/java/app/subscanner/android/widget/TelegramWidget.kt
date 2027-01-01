@@ -42,6 +42,7 @@ import app.subscanner.android.core.FeedMessage
 import app.subscanner.android.core.FeedRichText
 import app.subscanner.android.core.FeedTextParser
 import app.subscanner.android.core.FeedWidgetFilter
+import app.subscanner.android.core.FeedTextDirection
 import app.subscanner.android.core.TelegramWidgetSettings
 import java.io.File
 import java.security.MessageDigest
@@ -283,49 +284,36 @@ private fun HeadlinesContent(
             .padding(16.dp),
     ) {
         Column(modifier = GlanceModifier.fillMaxSize()) {
+            // Header follows the app language direction (1.5.2): FA is
+            // RTL (title right, refresh left), EN is LTR. Glance rows
+            // have no layout-direction, so order is explicit.
             Row(
                 modifier = GlanceModifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = GlanceModifier
-                        .size(8.dp)
-                        .cornerRadius(99.dp)
-                        .background(ColorProvider(Color(palette.accent))),
-                ) {}
-                Spacer(GlanceModifier.width(8.dp))
-                HeadlineText(
-                    context,
-                    if (isFa) "تلگرام" else "Telegram",
-                    palette.onSurface,
-                    15f,
-                    bold = true,
-                    maxWidthDp = textMaxWidth - 44f,
-                )
-                Spacer(GlanceModifier.defaultWeight())
-                Box(
-                    modifier = GlanceModifier
-                        .size(30.dp)
-                        .cornerRadius(99.dp)
-                        .background(
-                            ColorProvider(
-                                Color(palette.accent).copy(alpha = 0.16f),
-                            ),
-                        )
-                        .clickable(
-                            actionRunCallback<RefreshTelegramWidgetAction>(),
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
+                if (isFa) {
+                    RefreshButton(context, palette)
+                    Spacer(GlanceModifier.defaultWeight())
                     HeadlineText(
-                        context, "↻", palette.accent, 15f,
-                        bold = true, maxWidthDp = 26f,
+                        context, "تلگرام", palette.onSurface, 15f,
+                        bold = true, maxWidthDp = textMaxWidth - 44f,
                     )
+                    Spacer(GlanceModifier.width(8.dp))
+                    AccentDot(palette)
+                } else {
+                    AccentDot(palette)
+                    Spacer(GlanceModifier.width(8.dp))
+                    HeadlineText(
+                        context, "Telegram", palette.onSurface, 15f,
+                        bold = true, maxWidthDp = textMaxWidth - 44f,
+                    )
+                    Spacer(GlanceModifier.defaultWeight())
+                    RefreshButton(context, palette)
                 }
             }
             Spacer(GlanceModifier.height(10.dp))
             if (headlines.isEmpty()) {
-                HeadlineText(
+                AlignedHeadlineText(
                     context,
                     if (isFa) {
                         "هنوز پستی ذخیره نشده — تب تلگرام رو باز کن"
@@ -335,25 +323,31 @@ private fun HeadlinesContent(
                     palette.muted,
                     12f,
                     maxWidthDp = textMaxWidth,
+                    rtl = isFa,
                 )
             } else {
                 headlines.take(maxRows).forEachIndexed { index, headline ->
                     if (index > 0) Spacer(GlanceModifier.height(9.dp))
-                    HeadlineText(
+                    // Each line aligns by its own script (1.5.2): FA
+                    // headlines right-aligned RTL, EN left-aligned LTR,
+                    // even when channel title and post differ.
+                    AlignedHeadlineText(
                         context,
                         headline.channelTitle,
                         palette.accent,
                         11f,
                         bold = true,
                         maxWidthDp = textMaxWidth,
+                        rtl = FeedTextDirection.isRtl(headline.channelTitle),
                     )
                     Spacer(GlanceModifier.height(1.dp))
-                    HeadlineText(
+                    AlignedHeadlineText(
                         context,
                         headline.text,
                         palette.onSurface,
                         12.5f,
                         maxWidthDp = textMaxWidth,
+                        rtl = FeedTextDirection.isRtl(headline.text),
                     )
                 }
             }
@@ -378,4 +372,52 @@ private fun HeadlineText(
         contentDescription = text,
         modifier = GlanceModifier.size(width = dims.first.dp, height = dims.second.dp),
     )
+}
+
+@Composable
+private fun AccentDot(palette: WidgetArt.Palette) {
+    Box(
+        modifier = GlanceModifier
+            .size(8.dp)
+            .cornerRadius(99.dp)
+            .background(ColorProvider(Color(palette.accent))),
+    ) {}
+}
+
+@Composable
+private fun RefreshButton(context: Context, palette: WidgetArt.Palette) {
+    Box(
+        modifier = GlanceModifier
+            .size(30.dp)
+            .cornerRadius(99.dp)
+            .background(
+                ColorProvider(Color(palette.accent).copy(alpha = 0.16f)),
+            )
+            .clickable(actionRunCallback<RefreshTelegramWidgetAction>()),
+        contentAlignment = Alignment.Center,
+    ) {
+        HeadlineText(
+            context, "↻", palette.accent, 15f,
+            bold = true, maxWidthDp = 26f,
+        )
+    }
+}
+
+/** Headline text pinned to the right for RTL, left for LTR (1.5.2). */
+@Composable
+private fun AlignedHeadlineText(
+    context: Context,
+    text: String,
+    color: Int,
+    sizeSp: Float,
+    bold: Boolean = false,
+    maxWidthDp: Float = 280f,
+    rtl: Boolean,
+) {
+    Box(
+        modifier = GlanceModifier.fillMaxWidth(),
+        contentAlignment = if (rtl) Alignment.CenterEnd else Alignment.CenterStart,
+    ) {
+        HeadlineText(context, text, color, sizeSp, bold, maxWidthDp)
+    }
 }

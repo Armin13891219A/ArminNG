@@ -6,7 +6,7 @@
 
 [![Platform](https://img.shields.io/badge/platform-Android%207.0%2B%20%C2%B7%20Windows%20x64-3DDC84?logo=android&logoColor=white)](#install)
 [![Kotlin](https://img.shields.io/badge/Kotlin-Compose-7F52FF?logo=kotlin&logoColor=white)](#architecture)
-[![Android](https://img.shields.io/badge/Android-1.5.1-success)](#install)
+[![Android](https://img.shields.io/badge/Android-1.5.2-success)](#install)
 [![Windows](https://img.shields.io/badge/Windows-2.1.0-0078D4?logo=windows&logoColor=white)](#install)
 [![License](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
 [![Downloads](https://img.shields.io/github/downloads/ArminDevA/ArminNG/total)](https://github.com/ArminDevA/ArminNG/releases)
@@ -30,7 +30,7 @@
 - ✅ **ثلاثة محركات** — Xray-core + mihomo + Firefox VPN / Fastly MASQUE مع Auto-Failover 🔀
 - ✅ **Signed updates** — GitHub Releases + Ed25519 manifest + pinned signer ✍️
 
-> 📌 الإصدارات: **أندرويد 1.5.1** ‏(versionCode 65) · **ويندوز 2.1.0** ‏(x64). يبقى `applicationId` لأندرويد `app.subscanner.android` لتوافق التحديثات والنسخ الاحتياطية.
+> 📌 الإصدارات: **أندرويد 1.5.2** ‏(versionCode 66) · **ويندوز 2.1.0** ‏(x64). يبقى `applicationId` لأندرويد `app.subscanner.android` لتوافق التحديثات والنسخ الاحتياطية.
 
 <a id="features"></a>
 ## 💡 الميزات
@@ -53,7 +53,7 @@
 <a id="install"></a>
 ## 🚀 التثبيت
 
-**أندرويد** 🤖 نزّل APK الموقّع من [إصدار v1.5.1](https://github.com/ArminDevA/ArminNG/releases/tag/v1.5.1) ‏(`arm64-v8a` / `armeabi-v7a`، أندرويد 7.0+)، ثبّته، وافق على إذن VPN، الصق إعداداً أو اشتراكاً، امسح واتصل ✅
+**أندرويد** 🤖 نزّل APK الموقّع من [إصدار v1.5.2](https://github.com/ArminDevA/ArminNG/releases/tag/v1.5.2) ‏(`arm64-v8a` / `armeabi-v7a`، أندرويد 7.0+)، ثبّته، وافق على إذن VPN، الصق إعداداً أو اشتراكاً، امسح واتصل ✅
 
 **ويندوز** 🪟 نزّل `ArminNg_2.1.0_x64-setup.exe` من [إصدار windows-v2.1.0](https://github.com/ArminDevA/ArminNG/releases/tag/windows-v2.1.0) ‏(x64، ويندوز 10/11)؛ إذا حذّر SmartScreen فلا تتابع إلا لملف من صفحة الإصدار الرسمية ⚠️
 

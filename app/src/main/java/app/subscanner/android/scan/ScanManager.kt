@@ -846,6 +846,29 @@ object ScanManager {
     }
 
     /**
+     * Imports config links found in a Telegram post directly into
+     * the single «Pasted» section (1.5.2). Reports (added, duplicates)
+     * so the UI can toast exactly what happened.
+     */
+    fun importConfigsFromPost(
+        rawText: String,
+        onDone: (added: Int, duplicates: Int) -> Unit,
+    ) {
+        val extracted = ImportDetector.detect(rawText).configLines
+        if (extracted.isEmpty()) {
+            onDone(0, 0)
+            return
+        }
+        val existing = _state.value.importedFiles
+            .firstOrNull { it.id == PASTED_SOURCE_ID }
+            ?.cachedConfigs?.toSet().orEmpty()
+        val duplicates = extracted.count { it in existing }
+        addPastedConfigsAsSub("Pasted configs", extracted.joinToString("\n")) {
+            onDone(extracted.size - duplicates, duplicates)
+        }
+    }
+
+    /**
      * Deletes one config from the «Pasted» section (persisted to its
      * file; the section itself disappears when it becomes empty).
      */

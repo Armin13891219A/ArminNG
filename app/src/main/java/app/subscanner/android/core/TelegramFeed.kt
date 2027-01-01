@@ -225,6 +225,16 @@ data class TelegramFeedState(
     val autoDownloadPhotos: Boolean = false,
     /** Auto-download cap in KB when enabled. */
     val autoDownloadMaxKb: Int = 500,
+    /** Offline translation enabled (opt-in, default OFF — 1.5.2). */
+    val translateEnabled: Boolean = false,
+    /** "off" | "downloading" | "ready" | "error" (language packs). */
+    val translatePackState: String = "off",
+    /** Bytes of downloaded media + avatars + feed cache on disk. */
+    val downloadedBytes: Long = 0L,
+    /** Pure-black AMOLED theme for the Telegram tab only (1.5.2). */
+    val amoledBlack: Boolean = false,
+    /** Channel names muted for notifications (selected profile). */
+    val mutedChannels: Set<String> = emptySet(),
 ) {
     val selectedProfile: FeedProfile?
         get() = profiles.firstOrNull { it.id == selectedProfileId } ?: profiles.firstOrNull()
@@ -486,13 +496,16 @@ object FeedNotificationPolicy {
         notified: Map<String, Long>,
         telegramTabOpen: Boolean,
         permissionGranted: Boolean,
+        muted: Set<String> = emptySet(),
     ): List<FeedChannel> {
         if (previous.isEmpty() || pinned.isEmpty()) return emptyList()
         if (telegramTabOpen || !permissionGranted) return emptyList()
         val previousByName = previous.associateBy { it.name }
         val pinnedNames = pinned.toSet()
         return current.filter { channel ->
-            if (channel.name !in pinnedNames || channel.lastMsgId <= 0L) {
+            if (channel.name !in pinnedNames || channel.name in muted ||
+                channel.lastMsgId <= 0L
+            ) {
                 false
             } else {
                 val before = previousByName[channel.name]?.lastMsgId ?: 0L
@@ -501,6 +514,52 @@ object FeedNotificationPolicy {
                     channel.lastMsgId > (notified[channel.name] ?: 0L)
             }
         }
+    }
+}
+
+/** Script direction for mixed FA/EN feed text (widget + posts). */
+object FeedTextDirection {
+    /** True when [text] is predominantly Persian/Arabic script. */
+    fun isRtl(text: String): Boolean {
+        var fa = 0
+        var latin = 0
+        for (ch in text) {
+            when (ch) {
+                in '\u0600'..'\u06FF', in '\uFB50'..'\uFDFF',
+                in '\uFE70'..'\uFEFF',
+                -> fa++
+                in 'a'..'z', in 'A'..'Z' -> latin++
+            }
+        }
+        return fa > 0 && fa >= latin
+    }
+}
+
+/**
+ * Downloaded-content accounting (1.5.2): media, avatars and the feed
+ * post cache under filesDir. Pure file math, unit-tested; clearing
+ * never touches bookmarks/pins/hidden/settings (those live in prefs).
+ */
+object FeedDownloadedContent {
+    fun totalBytes(dirs: List<File>): Long = dirs.sumOf { dir ->
+        if (!dir.isDirectory) {
+            0L
+        } else {
+            dir.walkTopDown().filter { it.isFile }.sumOf { it.length() }
+        }
+    }
+
+    /** Deletes every file under [dirs]; returns bytes freed. */
+    fun clear(dirs: List<File>): Long {
+        var freed = 0L
+        for (dir in dirs) {
+            if (!dir.isDirectory) continue
+            dir.walkTopDown().filter { it.isFile }.forEach { file ->
+                val len = file.length()
+                if (file.delete()) freed += len
+            }
+        }
+        return freed
     }
 }
 
@@ -1265,6 +1324,9 @@ object TelegramFeedRepository {
     private const val KEY_WIDGET_TAP = "feed_widget_tap"
     private const val KEY_AUTO_DL = "feed_auto_download_photos"
     private const val KEY_AUTO_DL_KB = "feed_auto_download_max_kb"
+    private const val KEY_TRANSLATE = "feed_translate_enabled"
+    private const val KEY_AMOLED = "feed_amoled_black"
+    private const val KEY_MUTED = "feed_muted_channels"
     private const val NOTIFICATION_CHANNEL_ID = "telegram_feed_new_posts"
     private const val NOTIFICATION_ID = 4107
 
@@ -1338,6 +1400,128 @@ object TelegramFeedRepository {
         ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().putString(KEY_BUBBLE_STYLE, style).apply()
         _state.update { it.copy(bubbleStyle = style) }
+    }
+
+    /**
+     * Offline translation toggle (1.5.2, opt-in, default OFF).
+     * Enabling downloads the FA/EN packs once; disabling keeps the
+     * packs (delete is a separate explicit action in settings).
+     */
+    fun setTranslateEnabled(enabled: Boolean) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_TRANSLATE, enabled).apply()
+        if (!enabled) {
+            _state.update {
+                it.copy(translateEnabled = false, translatePackState = "off")
+            }
+            return
+        }
+        _state.update {
+            it.copy(translateEnabled = true, translatePackState = "downloading")
+        }
+        scope.launch {
+            val ready = TelegramTranslate.packsDownloaded() ||
+                TelegramTranslate.downloadPacks()
+            _state.update {
+                if (!it.translateEnabled) {
+                    it
+                } else {
+                    it.copy(
+                        translatePackState = if (ready) "ready" else "error",
+                    )
+                }
+            }
+        }
+    }
+
+    /** Deletes the translation language packs and turns the feature off. */
+    fun deleteTranslatePacks() {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_TRANSLATE, false).apply()
+        _state.update {
+            it.copy(translateEnabled = false, translatePackState = "off")
+        }
+        scope.launch { TelegramTranslate.deletePacks() }
+    }
+
+    /** AMOLED pure-black theme for the Telegram tab (persisted). */
+    fun setAmoledBlack(enabled: Boolean) {
+        val ctx = appContext ?: return
+        ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putBoolean(KEY_AMOLED, enabled).apply()
+        _state.update { it.copy(amoledBlack = enabled) }
+    }
+
+    /** Mutes/unmutes one channel's new-post notifications (per profile). */
+    fun toggleMuteChannel(channel: FeedChannel) {
+        val profile = _state.value.selectedProfile ?: return
+        val current = _state.value.mutedChannels
+        val next = if (channel.name in current) {
+            current - channel.name
+        } else {
+            current + channel.name
+        }
+        _state.update { it.copy(mutedChannels = next) }
+        saveMuted(profile.id, next)
+    }
+
+    private fun loadMuted(profileId: String): Set<String> {
+        val ctx = appContext ?: return emptySet()
+        val raw = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(KEY_MUTED, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONObject(raw).optJSONArray(profileId) ?: JSONArray()
+            (0 until arr.length())
+                .mapNotNull { arr.optString(it).takeIf { n -> n.isNotBlank() } }
+                .toSet()
+        }.getOrDefault(emptySet())
+    }
+
+    private fun saveMuted(profileId: String, muted: Set<String>) {
+        val ctx = appContext ?: return
+        val prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val root = runCatching {
+            JSONObject(prefs.getString(KEY_MUTED, "{}") ?: "{}")
+        }.getOrDefault(JSONObject())
+        root.put(profileId, JSONArray(muted.toList()))
+        prefs.edit().putString(KEY_MUTED, root.toString()).apply()
+    }
+
+    /** Directories counted as downloaded content. */
+    private fun downloadedDirs(ctx: Context): List<File> = listOf(
+        File(ctx.filesDir, "telegram_media"),
+        File(ctx.filesDir, "telegram_avatars"),
+        File(ctx.filesDir, "telegram_feed"),
+    )
+
+    /** Recomputes downloaded-content size for the settings sheet. */
+    fun refreshDownloadedSize() {
+        val ctx = appContext ?: return
+        scope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                FeedDownloadedContent.totalBytes(downloadedDirs(ctx))
+            }
+            _state.update { it.copy(downloadedBytes = bytes) }
+        }
+    }
+
+    /**
+     * Clears downloaded media, avatars and the post cache (1.5.2).
+     * Bookmarks, pins, hidden/muted channels and settings stay.
+     */
+    fun clearDownloadedContent() {
+        val ctx = appContext ?: return
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                FeedDownloadedContent.clear(downloadedDirs(ctx))
+            }
+            _state.update {
+                it.copy(downloadedBytes = 0L, avatars = emptyMap())
+            }
+            refreshDownloadedSize()
+        }
     }
 
     /** Widget settings (persisted); widget redraws immediately. */
@@ -1467,6 +1651,7 @@ object TelegramFeedRepository {
                 selectedProfileId = profile.id,
                 hiddenChannels = loadHidden(profile.id),
                 pinnedChannels = loadPinned(profile.id),
+                mutedChannels = loadMuted(profile.id),
                 bookmarks = FeedBookmarks.forProfile(loadBookmarks(), profile.id),
                 channels = emptyList(),
                 messages = emptyMap(),
@@ -1754,6 +1939,7 @@ object TelegramFeedRepository {
             notified = notified,
             telegramTabOpen = telegramTabOpen && appForeground,
             permissionGranted = permissionGranted,
+            muted = st.mutedChannels,
         )
         if (targets.isEmpty()) return
         val isFa = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -1959,6 +2145,7 @@ object TelegramFeedRepository {
                 selectedProfileId = selected,
                 hiddenChannels = selected?.let { loadHidden(it) } ?: st.hiddenChannels,
                 pinnedChannels = selected?.let { loadPinned(it) } ?: st.pinnedChannels,
+                mutedChannels = selected?.let { loadMuted(it) } ?: st.mutedChannels,
                 bookmarks = selected?.let {
                     FeedBookmarks.forProfile(loadBookmarks(), it)
                 } ?: st.bookmarks,
@@ -2215,6 +2402,14 @@ object TelegramFeedRepository {
                 ).sanitized(),
                 hiddenChannels = savedSelected?.let { id -> loadHidden(id) } ?: emptySet(),
                 pinnedChannels = savedSelected?.let { id -> loadPinned(id) } ?: emptyList(),
+                mutedChannels = savedSelected?.let { id -> loadMuted(id) } ?: emptySet(),
+                translateEnabled = prefs.getBoolean(KEY_TRANSLATE, false),
+                translatePackState = if (prefs.getBoolean(KEY_TRANSLATE, false)) {
+                    "downloading"
+                } else {
+                    "off"
+                },
+                amoledBlack = prefs.getBoolean(KEY_AMOLED, false),
                 bookmarks = savedSelected?.let { id ->
                     FeedBookmarks.forProfile(loadBookmarks(), id)
                 } ?: emptyList(),
@@ -2225,6 +2420,23 @@ object TelegramFeedRepository {
         // refresh path re-saves — load what we can right now).
         _state.value.selectedProfile?.let { loadCacheFor(it) }
         scanAvatars()
+        refreshDownloadedSize()
+        if (_state.value.translateEnabled) {
+            // Packs were downloaded in a previous session; verify
+            // they are still there (no download without the toggle).
+            scope.launch {
+                val ready = TelegramTranslate.packsDownloaded()
+                _state.update {
+                    if (!it.translateEnabled) {
+                        it
+                    } else {
+                        it.copy(
+                            translatePackState = if (ready) "ready" else "error",
+                        )
+                    }
+                }
+            }
+        }
     }
 
     private fun loadImported(ctx: Context): List<FeedProfile> {
